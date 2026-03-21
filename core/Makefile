@@ -1,8 +1,7 @@
-/*
- * ANYA: Passage Maze Axiom Implementation
- * Copyright (C) 2026 Diptopal Basu (embeddedfreedom)
- * License: MIT (Logic remains MIT, Core is GPL v2)
- */
+# * ANYA: Passage Maze Axiom Implementation
+# Copyright (C) 2026 Diptopal Basu (embeddedfreedom)
+# License: MIT (Logic remains MIT, Core is GPL v2)
+
 
 CC = gcc
 # Added -mavx for Ryzen or -mfpu=neon for ARM

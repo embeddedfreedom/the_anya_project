@@ -1,6 +1,6 @@
 # ANYA: Amodal Networked Yield Architecture
 
-**A High-Fidelity 3D-FFT Resonance Engine & Control Suite**
+**A High-Fidelity 3D-FFT Resonance Engine**
 
 *Senior Embedded Architect | Bangalore, India*
 
@@ -16,7 +16,7 @@ This project uses a split-licensing model to protect the core engine while allow
 
 ## 1. Project Philosophy
 
-ANYA is a paradigm shift in AI and control systems. Unlike traditional neural networks, ANYA operates on a **Sovereign 100MB Shared Memory Matrix**, using a **3D-FFT Resonance Engine** to interpret spatial voxels as frequency vibrations. This allows for a "Self-Healing Absolute Timeline" and "Lockstep Architecture" at 1kHz/20kHz timing loops.
+**ANYA** represents a fundamental departure from probabilistic, transformer-based AI. Rather than relying on massive, opaque neural weights and statistical "next-token" guessing, ANYA is a **Sovereign Deterministic Engine**. She operates on the principle of **Axiomatic Resonance**, where intelligence is a byproduct of high-fidelity signal processing and geometric integrity within a strictly defined physical state.
 
 ## 2. Structural Architecture
 
@@ -48,21 +48,37 @@ The project is split into three distinct legal and functional zones:
 
 ---
 
-This layout solidifies the "Sovereign" nature of the project. By separating the **Heart** (Core) from the **Mind** (Axioms), you've ensured that the high-speed physics and memory management stay protected while the logic remains modular.
+## 4. Technical Foundations
 
-Would you like me to now generate the **`Makefile`** that orchestrates the building of both the GPL Core and the MIT Axioms into the `bin/` directory?
+#### 1. The Sovereign Memory Matrix
 
-ANYA perceives the world through a **State-Encoded Matrix**:
+At the core of the architecture is a **100MB Shared Memory (SHM) Matrix**. This is not a "hidden state" but a literal, addressable volumetric map. Every entity—be it a Chess piece, a Go stone, or a behavioral frequency—is represented as a **Voxel Cluster**. This ensures that the agent's world is rooted in **Substance** and **Spatial Fact**, eliminating the "hallucination" inherent in stateless models.
 
-- `0x00`: VOID (Empty Space)
+#### 2. 3D-FFT Resonance Engine
 
-- `0xFF`: WALL (Static Matter / High Impedance)
+Cognition in ANYA is achieved through **Spectral Analysis**. By executing a **3D Fast Fourier Transform (FFT)** across the Voxel Stage, the system interprets spatial arrangements as **Frequency Vibrations**.
 
-- `0xAA`: CREATURE (Kinetic Entity / Active Resonance)
+- **Strategic Tension:** Represented as constructive or destructive interference within the 3D field.
 
-- `0x55`: GATE (Logical Barrier / Conditional)
+- **Axiomatic Matching:** The system seeks "Harmonic Alignment" between the live stage and the **Axiom Bank**—a Content-Addressable Memory (CAM) containing the "Laws" of the environment.
 
-- `0x99`: GOAL (Teleological Target)
+#### 3. The Scratchpad: Simulated Verification
+
+To ensure **Operational Sovereignty**, ANYA utilizes an isolated **Scratchpad Buffer**. Before committing to a transformation in the primary Matrix, the agent performs "Spectral Jittering"—simulating potential actions to observe their resonant yield. An action is only executed if it satisfies the **Axiomatic Constraints** defined by the Human Trainer, ensuring every move is mathematically validated.
+
+#### 4. Active Inquiry & Axiomatic Expansion
+
+Unlike "Black Box" models that provide a high-probability guess when faced with unknown data, ANYA features an **Active Inquiry Loop**. When the 3D-FFT yields a "Zero-Resonance" signature (an unknown object or state), the system enters a **Cognitive Stasis** and queries the Human Trainer for a definition.
+
+- The Trainer provides the **Metadata/Axiom**.
+
+- The system appends this new signature to its **100MB CAM**.
+
+- The agent's cognition is expanded permanently and deterministically, without the need for retraining.
+
+#### 5. The Paradigm Shift
+
+ANYA is engineered for environments where **Determinism** is non-negotiable. By moving the "Switch" of intelligence exclusively into the **Axiom Layer**, the architect maintains absolute control over the system's logic. It is not a machine that *simulates* a game or a behavior; it is a machine that **becomes the physics** of the domain it inhabits.
 
 ## 4. Quick Start (Ryzen/ARM)
 

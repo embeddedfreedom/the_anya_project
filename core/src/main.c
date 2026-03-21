@@ -10,7 +10,7 @@
 #include <signal.h>
 #include <dlfcn.h>
 #include <time.h>
-#include "../include/anya_core.h"
+#include "anya_core.h"
 
 // Global context for the signal handler
 static anya_context_t *g_ctx = NULL;
@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
     printf("[ANYA] Running: %s (ID: 0x%X)\n", master->name, master->id);
 
     while (ctx.running) {
-        // Run the entire logic tree (Passage, Creatures, Gates)
+        // Run the entire logic tree
         execute_axiom_tree(master, ctx.shm);
         
         ctx.shm->heartbeat_count++; // Update Sovereign clock

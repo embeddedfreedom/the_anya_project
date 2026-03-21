@@ -10,8 +10,8 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#include "../include/anya_core.h"
-#include "../../common/include/anya_shared_memory.h"
+#include "anya_core.h"
+#include "anya_shared_memory.h"
 
 anya_shm_t* anya_init_shm(const char* name) {
     int shm_fd;
