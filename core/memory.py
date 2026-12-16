@@ -258,23 +258,18 @@ class AgentModel:
         self.last_updated = time.time()
 
     def predict(self, state_hash: str) -> str | None:
-        """Return the most frequent action observed in this state, or None.
-
-        Falls back to the most recent action when no exact state match exists
-        (Section 8.5: board profiles repeat the last action).
-        """
+        """Return the most frequent action observed in this state, or None."""
+        # Simple state-keyed prediction: most common action paired with this
+        # state hash in observed history.
         matching = [
             obs for obs in self.observations if obs.state_hash == state_hash
         ]
-        if matching:
-            counts: dict[str, int] = {}
-            for obs in matching:
-                counts[obs.action] = counts.get(obs.action, 0) + 1
-            return max(counts, key=lambda a: (counts[a], a))
-        # Fallback: repeat the agent's last observed action.
-        if self.observations:
-            return self.observations[-1].action
-        return None
+        if not matching:
+            return None
+        counts: dict[str, int] = {}
+        for obs in matching:
+            counts[obs.action] = counts.get(obs.action, 0) + 1
+        return max(counts, key=lambda a: (counts[a], a))
 
     def record_strategy_shift(
         self, old_pattern: str, new_pattern: str, episode_id: str
