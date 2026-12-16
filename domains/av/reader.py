@@ -1,0 +1,50 @@
+"""AV perception reader (Section 5.1).
+
+Converts structured perception input (bounding boxes, trajectories,
+traffic state) into vehicle/pedestrian/traffic_light objects. Signatures
+are filled by the core signature extractors (shape/movement/acceleration).
+"""
+
+from typing import Any
+
+from core.reader import PerceptionPlugin, PerceptionResult
+from domains.av.objects import build_objects
+
+DEFAULT_VEHICLES: list[dict[str, Any]] = []
+DEFAULT_PEDESTRIANS: list[dict[str, Any]] = []
+DEFAULT_TRAFFIC_LIGHTS: list[dict[str, Any]] = []
+
+
+class AVReader(PerceptionPlugin):
+    name = "av_perception_reader"
+    version = "0.1"
+    modalities = ["structured", "visual"]
+    supported_domains = ["av"]
+
+    def read(self, raw_input: Any, context: dict[str, Any]) -> PerceptionResult:
+        vehicles = raw_input.get("vehicles", []) if isinstance(raw_input, dict) else []
+        pedestrians = raw_input.get("pedestrians", []) if isinstance(raw_input, dict) else []
+        traffic_lights = raw_input.get("traffic_lights", []) if isinstance(raw_input, dict) else []
+
+        if raw_input is None:
+            vehicles = DEFAULT_VEHICLES
+            pedestrians = DEFAULT_PEDESTRIANS
+            traffic_lights = DEFAULT_TRAFFIC_LIGHTS
+
+        try:
+            objects = build_objects(vehicles, pedestrians, traffic_lights)
+        except Exception as exc:
+            return PerceptionResult(
+                frame_id="frame_0",
+                timestamp=0.0,
+                objects=[],
+                degraded=True,
+                errors=[str(exc)],
+            )
+        return PerceptionResult(
+            frame_id="frame_0",
+            timestamp=0.0,
+            objects=list(objects.values()),
+            degraded=False,
+            errors=[],
+        )
