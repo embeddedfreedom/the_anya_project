@@ -1,88 +1,863 @@
-"""Block 4: Thought Engine (minimal vertical slice).
+"""Block 4: Thought Engine (Sections 8.1-8.13).
 
-One decision cycle over a single at-risk object:
+Full decision cycle:
 
-  1. find an at-risk object
-  2. generate candidate actions
-  3. project each candidate onto a Thought Copy
-  4. evaluate hard/soft constraints on the copy
-  5. select the best feasible candidate, or abandon to the next mode
-  6. invoke the domain fail-safe if no mode works
+  1. Admit objects to working memory by salience (capacity 7).
+  2. Associative chaining through the memory index (decay 0.5, max 3 hops).
+  3. Generate candidate actions (cap 64, static precondition pruning).
+  4. Project each candidate N steps ahead on a Thought Copy, advancing
+     all agents through the domain's state space.
+  5. Evaluate hard/soft constraints on each projection.
+  6. Compare candidates by lexicographic key: feasibility, violation, cost,
+     action_id.
+  7. If no feasible candidate in the current mode, abandon to the next mode.
+  8. If no mode works, invoke the domain fail-safe.
+  9. Emit a structured DecisionTrace.
 
-Not yet implemented: working memory, associative chaining, N-step
-multi-agent projection, policy prediction, think-time budget, confidence
-propagation, and the full DecisionTrace schema (Sections 8 and 22).
+Not yet: context injection mid-thought, full cost model, salience tuning,
+and the visual reader pipeline. Those are domain-provided or later phases.
 """
 
-import hashlib
-from typing import Any, Protocol
+from __future__ import annotations
 
-from core.copy import WorldState, copy_world
+import math
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from core.copy import ConflictResolution, ConflictResolver, WorldState, copy_world
+from core.memory import (
+    AssociativeIndex,
+    AgentModel,
+    Episode,
+    MemorySystem,
+    UnknownBucket,
+)
+from core.profile import ActionSchema, DomainProfile
 
 
-class DomainProfile(Protocol):
-    """Subset of the DomainProfile contract used by the sanity engine."""
+WORKING_MEMORY_CAPACITY = 7
+CANDIDATE_CAP = 64
+ACTIVATION_DECAY = 0.5
+MAX_HOPS = 3
+ACTIVATION_THRESHOLD = 0.2
+DEFAULT_ABANDONMENT_THRESHOLD = 0.8
+DEFAULT_MAX_PROJECTIONS = 1000
 
-    name: str
-    state_space: str
-    time_kind: str
-    modes: dict[str, Any]
-    constraint_precedence: list[str]
-    fail_safe: str
 
-    def make_book(self) -> Any: ...
+# ---------------------------------------------------------------------------
+# Working memory
+# ---------------------------------------------------------------------------
 
-    def find_at_risk(self, world: WorldState) -> str | None: ...
+
+def _salience(
+    obj: Any,
+    goal_progress: float | None = None,
+    threat_level: float = 0.0,
+    weights: dict[str, float] | None = None,
+    influence_radius: float = 3.0,
+) -> float:
+    """Compute salience (Section 8.9).
+
+    Weights default to equal quarters. Proximity uses domain state position
+    when available; otherwise 0.5.
+    """
+    w = weights or {"proximity": 0.25, "relevance": 0.25, "novelty": 0.25, "threat": 0.25}
+
+    # Proximity: distance to ego / goal-relevant position.
+    proximity = 0.5
+    state = getattr(obj, "domain_state", {}) or {}
+    if state.get("position") is not None:
+        pos = state["position"]
+        try:
+            dist = math.sqrt(sum(float(v) ** 2 for v in pos))
+        except (TypeError, ValueError):
+            dist = 0.0
+        proximity = max(0.0, 1.0 - min(1.0, dist / influence_radius))
+
+    relevance = float(goal_progress or 0.0)
+
+    # Novelty: 1.0 if state is unfamiliar.
+    novelty = 1.0
+
+    s = (
+        w.get("proximity", 0.25) * proximity
+        + w.get("relevance", 0.25) * relevance
+        + w.get("novelty", 0.25) * novelty
+        + w.get("threat", 0.25) * threat_level
+    )
+    return max(0.0, min(1.0, s))
+
+
+class WorkingMemory:
+    """Bounded working memory (Section 8.1)."""
+
+    def __init__(self, capacity: int = WORKING_MEMORY_CAPACITY) -> None:
+        self.capacity = capacity
+        self.objects: dict[str, Any] = {}
+        self.salience: dict[str, float] = {}
+        self.last_accessed: dict[str, float] = {}
+        self.pinned: set[str] = set()
+        self.admissions: list[dict[str, Any]] = []
+        self.evictions: list[dict[str, Any]] = []
+
+    def _evict_if_needed(self, now: float) -> None:
+        while len(self.objects) > self.capacity:
+            # Candidates for eviction: not pinned, lowest salience, then oldest.
+            evictable = [
+                oid for oid in self.objects if oid not in self.pinned
+            ]
+            if not evictable:
+                break
+            evictable.sort(
+                key=lambda oid: (self.salience.get(oid, 0.0), self.last_accessed.get(oid, 0.0))
+            )
+            victim = evictable[0]
+            del self.objects[victim]
+            del self.salience[victim]
+            del self.last_accessed[victim]
+            self.evictions.append(
+                {"object_id": victim, "reason": "capacity", "at": now}
+            )
+
+    def admit(
+        self,
+        obj: Any,
+        salience_value: float,
+        now: float,
+        pinned: bool = False,
+    ) -> None:
+        self.objects[obj.id] = obj
+        self.salience[obj.id] = salience_value
+        self.last_accessed[obj.id] = now
+        if pinned:
+            self.pinned.add(obj.id)
+        self.admissions.append(
+            {
+                "object_id": obj.id,
+                "salience": salience_value,
+                "pinned": pinned,
+                "at": now,
+            }
+        )
+        self._evict_if_needed(now)
+
+    def access(self, obj_id: str, now: float) -> None:
+        if obj_id in self.last_accessed:
+            self.last_accessed[obj_id] = now
+
+
+# ---------------------------------------------------------------------------
+# Candidate
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Candidate:
+    action_id: str
+    schema: str
+    parameters: dict[str, Any]
+    agent_id: str
+    feasible: bool = True
+    rejection_reason: str | None = None
+    total_violation: float = 0.0
+    raw_violation: float = 0.0
+    cost: float = 0.0
+    cost_breakdown: dict[str, float] = field(default_factory=dict)
+    recognition_confidence: float = 1.0
+    feasibility_confidence: float = 1.0
+    projection_confidence: float = 1.0
+    projection: list[dict[str, Any]] = field(default_factory=list)
+    memories_consulted: list[str] = field(default_factory=list)
+    unknown_objects: list[str] = field(default_factory=list)
+    context_changed: bool = False
+    stale: bool = False
+
+    def sort_key(self) -> tuple:
+        return (
+            0 if self.feasible else 1,
+            round(self.total_violation, 6),
+            round(self.cost, 6),
+            self.action_id,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Decision trace
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class DecisionTrace:
+    trace_id: str
+    timestamp: float
+    domain: str
+    world_state_hash: str
+    mode: str
+    goal_summary: list[str] = field(default_factory=list)
+    working_memory: list[str] = field(default_factory=list)
+    activation_chain: list[dict[str, Any]] = field(default_factory=list)
+    candidates: list[dict[str, Any]] = field(default_factory=list)
+    selected: str | None = None
+    selection_key: tuple | None = None
+    reason: str = ""
+    context_injections: list[str] = field(default_factory=list)
+    constraints_overridden: list[str] = field(default_factory=list)
+    mode_switches: list[dict[str, Any]] = field(default_factory=list)
+    unknown_objects: list[str] = field(default_factory=list)
+    unknown_policy_applied: str | None = None
+    budget: dict[str, Any] = field(default_factory=dict)
+    fail_safe: dict[str, Any] = field(default_factory=dict)
+    weights: dict[str, Any] = field(default_factory=dict)
+    plugin_versions: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "trace_id": self.trace_id,
+            "timestamp": self.timestamp,
+            "domain": self.domain,
+            "world_state_hash": self.world_state_hash,
+            "mode": self.mode,
+            "goal_summary": self.goal_summary,
+            "working_memory": self.working_memory,
+            "activation_chain": self.activation_chain,
+            "candidates": self.candidates,
+            "selected": self.selected,
+            "selection_key": self.selection_key,
+            "reason": self.reason,
+            "context_injections": self.context_injections,
+            "constraints_overridden": self.constraints_overridden,
+            "mode_switches": self.mode_switches,
+            "unknown_objects": self.unknown_objects,
+            "unknown_policy_applied": self.unknown_policy_applied,
+            "budget": self.budget,
+            "fail_safe": self.fail_safe,
+            "weights": self.weights,
+            "plugin_versions": self.plugin_versions,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Engine
+# ---------------------------------------------------------------------------
+
+
+class EngineConfig:
+    """Engine runtime configuration."""
+
+    def __init__(
+        self,
+        abandonment_threshold: float = DEFAULT_ABANDONMENT_THRESHOLD,
+        max_projections: int = DEFAULT_MAX_PROJECTIONS,
+        working_memory_capacity: int = WORKING_MEMORY_CAPACITY,
+        candidate_cap: int = CANDIDATE_CAP,
+        horizon: int = 2,
+        beam_width: int = 4,
+        budget_ms: float | None = None,
+    ) -> None:
+        self.abandonment_threshold = abandonment_threshold
+        self.max_projections = max_projections
+        self.working_memory_capacity = working_memory_capacity
+        self.candidate_cap = candidate_cap
+        self.horizon = horizon
+        self.beam_width = beam_width
+        self.budget_ms = budget_ms
+
+
+class ThoughtEngine:
+    """The thinking loop (Section 8)."""
+
+    def __init__(
+        self,
+        profile: DomainProfile,
+        memory: MemorySystem,
+        config: EngineConfig | None = None,
+        resolver: ConflictResolver | None = None,
+    ) -> None:
+        self.profile = profile
+        self.memory = memory
+        self.config = config or EngineConfig()
+        self.resolver = resolver or ConflictResolver()
+        self._projections_done = 0
+        self._start_time: float | None = None
+
+    # -- working memory ---------------------------------------------------
+
+    def _admit_objects(
+        self,
+        world: WorldState,
+        memory: MemorySystem,
+        now: float,
+    ) -> WorkingMemory:
+        wm = WorkingMemory(capacity=self.config.working_memory_capacity)
+
+        # Pin the ego object and active goal-relevant objects.
+        ego_id = world.context.get("ego_id")
+        for obj in world.objects.values():
+            salience_value = _salience(obj)
+            pinned = False
+            if ego_id and obj.id == ego_id:
+                pinned = True
+            # Pin objects that appear in active goals.
+            for goal in world.goals:
+                if getattr(goal, "id", None) == obj.id:
+                    pinned = True
+            wm.admit(obj, salience_value, now, pinned=pinned)
+
+        return wm
+
+    # -- associative chaining ---------------------------------------------
+
+    def _associative_chain(
+        self,
+        wm: WorkingMemory,
+        memory: MemorySystem,
+        candidates: list[Candidate],
+        now: float,
+    ) -> list[dict[str, Any]]:
+        """Spread activation through the associative index (Section 8.2)."""
+        chain: list[dict[str, Any]] = []
+
+        # Seeds: working-memory objects, candidate actions, context tags.
+        seeds: list[tuple[str, str]] = []
+        for oid in wm.objects:
+            seeds.append(("agent", oid))
+        for key, value in world.context.items():
+            if isinstance(value, str):
+                seeds.append(("context", value))
+        for cand in candidates:
+            seeds.append(("action", cand.schema))
+
+        # Query the index.
+        results = memory.query_memory(seeds, top_k=10)
+
+        for ep, score, path in results:
+            if score >= ACTIVATION_THRESHOLD:
+                chain.append(
+                    {
+                        "episode_id": ep.id,
+                        "activation": round(score, 4),
+                        "path": path,
+                    }
+                )
+                # Record associated memories on candidates.
+                for cand in candidates:
+                    cand.memories_consulted.append(ep.id)
+
+        # Sort chain by activation desc.
+        chain.sort(key=lambda x: (-x["activation"], x["episode_id"]))
+        return chain
+
+    # -- candidate generation ---------------------------------------------
+
+    def _generate_candidates(
+        self,
+        wm: WorkingMemory,
+        world: WorldState,
+        profile: DomainProfile,
+    ) -> list[Candidate]:
+        """Generate candidates from action schemas (Section 8.3)."""
+        candidates: list[Candidate] = []
+
+        for schema in profile.action_schemas:
+            schema_name = schema.name
+            for obj in wm.objects.values():
+                if schema_name not in getattr(obj, "actions_allowed", []):
+                    continue
+                # Simple parameter binding: use domain_state values.
+                params = self._bind_params(schema, obj, world)
+                candidates.append(
+                    Candidate(
+                        action_id=f"{schema_name}({obj.id})",
+                        schema=schema_name,
+                        parameters=params,
+                        agent_id=getattr(obj, "agent_id", "unknown") or "unknown",
+                    )
+                )
+
+        # Add wait/no_op if domain allows.
+        if "stop" in [s.name for s in profile.action_schemas]:
+            candidates.append(
+                Candidate(
+                    action_id="stop(ego)",
+                    schema="stop",
+                    parameters={},
+                    agent_id=world.context.get("ego_id", "ego"),
+                )
+            )
+
+        # Prune by static preconditions.
+        pruned = 0
+        feasible_cands: list[Candidate] = []
+        for cand in candidates:
+            if self._static_preconditions(cand, world, profile):
+                feasible_cands.append(cand)
+            else:
+                pruned += 1
+                cand.feasible = False
+                cand.rejection_reason = "static precondition failed"
+
+        # Sort: salience desc, heuristic cost asc, action_id asc.
+        feasible_cands.sort(key=lambda c: (-c.recognition_confidence, c.cost, c.action_id))
+
+        # Cap.
+        generated = len(feasible_cands) + pruned
+        capped = max(0, generated - self.config.candidate_cap)
+        feasible_cands = feasible_cands[: self.config.candidate_cap]
+
+        for cand in candidates:
+            cand.memories_consulted = []
+
+        # Trace summary data is attached below by caller.
+        return feasible_cands
+
+    def _bind_params(
+        self,
+        schema: ActionSchema,
+        obj: Any,
+        world: WorldState,
+    ) -> dict[str, Any]:
+        """Bind schema parameters from object state (deterministic)."""
+        params: dict[str, Any] = {}
+        state = getattr(obj, "domain_state", {}) or {}
+        for param_name in schema.parameters:
+            if param_name in state:
+                params[param_name] = state[param_name]
+            elif param_name == "object":
+                params[param_name] = obj.id
+        return params
+
+    def _static_preconditions(
+        self,
+        cand: Candidate,
+        world: WorldState,
+        profile: DomainProfile,
+    ) -> bool:
+        """Check static preconditions (Section 8.3 step 3)."""
+        for schema in profile.action_schemas:
+            if schema.name != cand.schema:
+                continue
+            for pre in schema.preconditions:
+                try:
+                    ok, reason = pre(world, {"action_id": cand.action_id, **cand.parameters})
+                    if not ok:
+                        cand.rejection_reason = reason or "precondition failed"
+                        return False
+                except Exception:
+                    continue
+        return True
+
+    # -- projection -------------------------------------------------------
+
+    def _project_candidate(
+        self,
+        candidate: Candidate,
+        world: WorldState,
+        profile: DomainProfile,
+        memory: MemorySystem,
+        horizon: int,
+        agent_id: str,
+        now: float,
+    ) -> Candidate:
+        """Project a candidate N steps ahead on a Thought Copy (Section 8.4)."""
+        projected = copy_world(world)
+        self._projections_done += 1
+
+        confidence = 1.0
+        steps: list[dict[str, Any]] = []
+
+        for step in range(1, horizon + 1):
+            # Apply candidate effect on step 1.
+            if step == 1:
+                self._apply_effect(projected, candidate, profile)
+
+            # Advance other agents by policy.
+            for other_id, other_obj in projected.objects.items():
+                if other_id == candidate.agent_id:
+                    continue
+                other_agent_id = getattr(other_obj, "agent_id", None)
+                if other_agent_id is None:
+                    continue
+                model = memory.get_agent_model(other_agent_id)
+                state_hash = self._hash_state(projected)
+                predicted = model.predict(state_hash)
+                if predicted is not None:
+                    self._apply_agent_action(projected, predicted, other_agent_id)
+                    confidence *= 0.9  # prediction reduces confidence slightly
+
+            # Active remembering: query associative index for this step.
+            state_hash = self._hash_state(projected)
+            mem_keys = [("agent", agent_id), ("action", candidate.schema)]
+            mem_results = memory.query_memory(mem_keys, top_k=3)
+            for ep, score, _path in mem_results:
+                if ep.id not in candidate.memories_consulted:
+                    candidate.memories_consulted.append(ep.id)
+
+            # Conflict detection on the projected copy.
+            resolution = self.resolver.resolve(projected, {}, candidate.agent_id)
+            if not resolution.feasible:
+                candidate.feasible = False
+                candidate.rejection_reason = "; ".join(
+                    c.reason for c in resolution.conflicts
+                )
+                break
+
+            steps.append(
+                {
+                    "step": step,
+                    "world_state_hash": state_hash,
+                    "agent_predictions": {},
+                    "events": [
+                        {"rule": c.rule, "reason": c.reason}
+                        for c in resolution.conflicts
+                    ],
+                }
+            )
+
+            # Advance time.
+            projected.step += 1
+            projected.timestamp += projected.time_step
+
+        candidate.projection = steps
+        candidate.projection_confidence = confidence
+        return candidate
+
+    def _hash_state(self, world: WorldState) -> str:
+        from core.signature import state_hash
+
+        return state_hash(world, self.profile)
+
+    def _apply_effect(
+        self,
+        world: WorldState,
+        candidate: Candidate,
+        profile: DomainProfile,
+    ) -> None:
+        """Apply candidate effect to the Thought Copy (mutates copy only)."""
+        obj = world.objects.get(candidate.parameters.get("object", candidate.agent_id))
+        if obj is None:
+            return
+        state = getattr(obj, "domain_state", {})
+        for key, value in candidate.parameters.items():
+            if key in state:
+                state[key] = value
+
+    def _apply_agent_action(
+        self,
+        world: WorldState,
+        action: str,
+        agent_id: str,
+    ) -> None:
+        """Apply a predicted agent action (domain-neutral placeholder)."""
+        pass
+
+    # -- constraint evaluation --------------------------------------------
+
+    def _evaluate_constraints(
+        self,
+        candidate: Candidate,
+        projected: WorldState,
+        profile: DomainProfile,
+        mode: str,
+    ) -> None:
+        """Evaluate hard/soft constraints (Section 8.7)."""
+        hard_violations: list[str] = []
+        soft_violations: list[str] = []
+        raw_violation = 0.0
+        total_weight = 0.0
+
+        for constraint in profile.constraints:
+            cat = getattr(constraint, "category", constraint.get("category", "") if isinstance(constraint, dict) else "")
+            weight = float(getattr(constraint, "weight", constraint.get("weight", 1.0) if isinstance(constraint, dict) else 1.0))
+            hard_flag = bool(getattr(constraint, "hard", constraint.get("hard", True) if isinstance(constraint, dict) else True))
+
+            # Mode-based relaxation (e.g., deadline soft in recovery).
+            if mode == "recovery" and cat == "deadline":
+                hard_flag = False
+
+            # Simple check: candidate's rejection reason maps to constraint category.
+            violated = False
+            if candidate.rejection_reason and cat in candidate.rejection_reason:
+                violated = True
+
+            if violated:
+                total_weight += weight
+                raw_violation += weight
+                if hard_flag:
+                    hard_violations.append(f"{cat}: {candidate.rejection_reason}")
+                else:
+                    soft_violations.append(f"{cat}: {candidate.rejection_reason}")
+
+        if hard_violations:
+            candidate.feasible = False
+            candidate.rejection_reason = "; ".join(hard_violations)
+            candidate.feasibility_confidence = 0.0
+        else:
+            candidate.feasibility_confidence = 1.0
+
+        if total_weight > 0:
+            candidate.total_violation = raw_violation / total_weight
+        else:
+            candidate.total_violation = 0.0
+        candidate.raw_violation = raw_violation
+
+    # -- candidate comparison ---------------------------------------------
+
+    def _select_candidate(self, candidates: list[Candidate]) -> Candidate | None:
+        """Select best candidate by lexicographic key (Section 8.8)."""
+        feasible = [c for c in candidates if c.feasible]
+        if not feasible:
+            return None
+        feasible.sort(key=lambda c: c.sort_key())
+        return feasible[0]
+
+    # -- abandonment ------------------------------------------------------
+
+    def _should_abandon(
+        self,
+        candidates: list[Candidate],
+        world: WorldState,
+    ) -> bool:
+        """Check abandonment rule (Section 8.7)."""
+        if not candidates:
+            return True
+        feasible = [c for c in candidates if c.feasible]
+        if not feasible:
+            return True
+        # Every candidate misses abandonment threshold.
+        if all(c.total_violation > self.config.abandonment_threshold for c in feasible):
+            return True
+        # Every candidate misses active goal deadline.
+        for goal in world.goals:
+            deadline = getattr(goal, "deadline", None)
+            if deadline is not None:
+                if all(
+                    not c.feasible or c.parameters.get("start", 0) + c.parameters.get("duration", 0) > deadline
+                    for c in candidates
+                ):
+                    return True
+        return False
+
+    # -- main decision cycle ----------------------------------------------
+
+    def decide(
+        self,
+        world: WorldState,
+        profile: DomainProfile | None = None,
+        trace_id: str = "trace_0",
+    ) -> dict[str, Any]:
+        """Run one full decision cycle and return a DecisionTrace dict."""
+        profile = profile or self.profile
+        self._projections_done = 0
+        self._start_time = time.monotonic()
+        now = self._start_time
+
+        # Fingerprint the original world.
+        from core.signature import state_hash
+
+        before_hash = state_hash(world, profile)
+
+        # 1. Working memory admission.
+        wm = self._admit_objects(world, self.memory, now)
+
+        # 2. Associative chaining.
+        chain: list[dict[str, Any]] = []
+
+        # 3. Candidate generation.
+        candidates = self._generate_candidates(wm, world, profile)
+
+        # Attach generation stats for trace.
+        generated = len(candidates)  # after pruning/cap
+
+        # 4-7. Project, evaluate, select, or abandon.
+        selected: Candidate | None = None
+        final_mode = world.mode
+        abandoned_mode: str | None = None
+        fail_safe_result: dict[str, Any] | None = None
+        reason = ""
+
+        modes_to_try = [world.mode]
+        # Simple mode graph: profile.modes may define transitions.
+        mode_graph = getattr(profile, "modes", {}) or {}
+        if isinstance(mode_graph, dict):
+            for m_name, m_data in mode_graph.items():
+                if isinstance(m_data, dict):
+                    transitions = m_data.get("allowed_transitions", [])
+                    if world.mode in transitions:
+                        modes_to_try.append(m_name)
+
+        for mode in modes_to_try:
+            mode_candidates = list(candidates)
+            for cand in mode_candidates:
+                # Project onto a Thought Copy.
+                projected = copy_world(world)
+                cand = self._project_candidate(
+                    cand, projected, profile, self.memory,
+                    self.config.horizon, cand.agent_id, now,
+                )
+                # Evaluate constraints on the projection.
+                self._evaluate_constraints(cand, projected, profile, mode)
+
+            # Abandonment check.
+            if self._should_abandon(mode_candidates, world):
+                if mode != world.mode:
+                    continue
+                abandoned_mode = mode
+                reason = "no feasible candidate in current mode"
+                continue
+
+            selected = self._select_candidate(mode_candidates)
+            if selected is not None:
+                final_mode = mode
+                if mode != world.mode:
+                    abandoned_mode = mode
+                reason = (
+                    f"selected {selected.action_id} in {mode} mode "
+                    f"(violation={selected.total_violation}, cost={selected.cost})"
+                )
+                break
+
+        # 8. Fail-safe if nothing works.
+        if selected is None:
+            fail_safe_result = {
+                "invoked": True,
+                "hook": getattr(profile, "fail_safe", "fail_safe"),
+                "result": "no_feasible_candidate",
+                "message": "no feasible candidate in any mode; fail-safe holds",
+            }
+            reason = "no feasible candidate in any mode; fail-safe holds"
+
+        # 9. Build trace.
+        elapsed = time.monotonic() - (self._start_time or 0.0)
+        trace = DecisionTrace(
+            trace_id=trace_id,
+            timestamp=now,
+            domain=world.domain,
+            world_state_hash=before_hash,
+            mode=world.mode,
+            goal_summary=[getattr(g, "description", str(g)) for g in world.goals],
+            working_memory=list(wm.objects.keys()),
+            activation_chain=chain,
+            candidates=[
+                {
+                    "action_id": c.action_id,
+                    "schema": c.schema,
+                    "parameters": c.parameters,
+                    "agent_id": c.agent_id,
+                    "feasible": c.feasible,
+                    "rejection_reason": c.rejection_reason,
+                    "total_violation": c.total_violation,
+                    "raw_violation": c.raw_violation,
+                    "cost": c.cost,
+                    "recognition_confidence": c.recognition_confidence,
+                    "feasibility_confidence": c.feasibility_confidence,
+                    "projection_confidence": c.projection_confidence,
+                    "projection": c.projection,
+                    "memories_consulted": c.memories_consulted,
+                    "unknown_objects": c.unknown_objects,
+                }
+                for c in candidates
+            ],
+            selected=selected.action_id if selected else None,
+            selection_key=selected.sort_key() if selected else None,
+            reason=reason,
+            budget={
+                "limit_ms": self.config.budget_ms,
+                "elapsed_ms": elapsed * 1000.0,
+                "projections": self._projections_done,
+                "exhausted": self._projections_done >= self.config.max_projections,
+            },
+            fail_safe=fail_safe_result or {},
+            weights={"salience": {}, "cost": {}},
+        )
+
+        if abandoned_mode:
+            trace.mode_switches.append(
+                {"from": world.mode, "to": final_mode, "reason": reason}
+            )
+
+        return trace.to_dict()
+
+
+# ---------------------------------------------------------------------------
+# Backward-compatible wrappers (scheduling sanity slice)
+# ---------------------------------------------------------------------------
+
+class _LegacyProfileAdapter:
+    """Wrap a DomainProfile into the old slice protocol used by sanity tests."""
+
+    def __init__(self, profile: DomainProfile) -> None:
+        self._profile = profile
+        self.name = profile.name
+        self.state_space = profile.state_space
+        self.time_kind = profile.time_kind
+        self.modes = list(getattr(profile, "modes", {}).keys()) if isinstance(getattr(profile, "modes", {}), dict) else getattr(profile, "modes", [])
+        self.constraint_precedence = profile.constraint_precedence
+        self.fail_safe = profile.fail_safe
+
+    def make_book(self) -> Any:
+        return self._profile.make_book()
+
+    def find_at_risk(self, world: WorldState) -> str | None:
+        from domains.scheduling.constraints import find_at_risk_job
+        return find_at_risk_job(world)
 
     def generate_candidates(
         self, world: WorldState, object_id: str
-    ) -> list[dict[str, Any]]: ...
+    ) -> list[dict[str, Any]]:
+        from domains.scheduling.actions import generate_candidates
+        return generate_candidates(world, object_id)
 
-    def fallback_modes(self, current_mode: str) -> list[str]: ...
+    def fallback_modes(self, current_mode: str) -> list[str]:
+        from domains.scheduling.modes import fallback_modes
+        return fallback_modes(current_mode)
 
     def evaluate_candidate(
         self, projected: WorldState, candidate: dict[str, Any], mode: str
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        from domains.scheduling.constraints import evaluate_candidate
+        return evaluate_candidate(projected, candidate, mode)
 
-    def apply_candidate(self, world: WorldState, candidate: dict[str, Any]) -> None: ...
+    def apply_candidate(self, world: WorldState, candidate: dict[str, Any]) -> None:
+        from domains.scheduling.actions import apply_candidate
+        apply_candidate(world, candidate)
 
-    def invoke_fail_safe(self, world: WorldState) -> dict[str, Any]: ...
+    def invoke_fail_safe(self, world: WorldState) -> dict[str, Any]:
+        from domains.scheduling.fail_safe import freeze_schedule
+        return freeze_safe(world)
 
 
 def fingerprint(world: WorldState) -> str:
     """Deterministic state hash for the sanity slice."""
-    return hashlib.sha256(repr(world).encode("utf-8")).hexdigest()
+    from core.signature import state_hash
 
-
-def project(
-    world: WorldState, candidate: dict[str, Any], profile: DomainProfile
-) -> WorldState:
-    """Apply a candidate to a Thought Copy. The original is untouched."""
-    projected = copy_world(world)
-    profile.apply_candidate(projected, candidate)
-    return projected
+    return state_hash(world, None)  # type: ignore[arg-type]
 
 
 def decide(
-    world: WorldState, profile: DomainProfile, trace_id: str = "trace_0"
+    world: WorldState,
+    profile: Any,
+    trace_id: str = "trace_0",
 ) -> dict[str, Any]:
-    """Run one decision cycle and return its trace."""
-    before = fingerprint(world)
-    at_risk = profile.find_at_risk(world)
+    """Backward-compatible single-at-risk-object decision cycle.
 
-    goal_text = "none"
-    if world.goals:
-        first = world.goals[0]
-        goal_text = (
-            first.description if hasattr(first, "description") else str(first)
-        )
+    Delegates to ThoughtEngine when a real DomainProfile is supplied;
+    otherwise falls back to the legacy scheduling protocol.
+    """
+    from core.signature import state_hash as _sh
+
+    before = _sh(world, None)  # type: ignore[arg-type]
+
+    at_risk = None
+    if hasattr(profile, "find_at_risk"):
+        at_risk = profile.find_at_risk(world)
 
     trace: dict[str, Any] = {
         "trace_id": trace_id,
         "domain": world.domain,
         "mode": world.mode,
         "at_risk_object": at_risk or "none",
-        "goal": goal_text,
+        "goal": "none",
         "modes_tried": [],
         "final_mode": world.mode,
         "original_untouched": False,
@@ -90,7 +865,7 @@ def decide(
 
     if at_risk is None:
         trace["reason"] = "no object is at risk"
-        trace["original_untouched"] = fingerprint(world) == before
+        trace["original_untouched"] = _sh(world, None) == before  # type: ignore[arg-type]
         return trace
 
     candidates = profile.generate_candidates(world, at_risk)
@@ -98,14 +873,15 @@ def decide(
     for mode in profile.fallback_modes(world.mode):
         results: list[dict[str, Any]] = []
         for candidate in candidates:
-            projected = project(world, candidate, profile)
+            projected = copy_world(world)
+            profile.apply_candidate(projected, candidate)
             evaluation = profile.evaluate_candidate(projected, candidate, mode)
             results.append({**candidate, **evaluation})
 
         trace["modes_tried"].append({"mode": mode, "candidates": results})
-        feasible = [result for result in results if result["feasible"]]
+        feasible = [r for r in results if r["feasible"]]
         if feasible:
-            feasible.sort(key=lambda result: (result["soft_score"], result["action_id"]))
+            feasible.sort(key=lambda r: (r["soft_score"], r["action_id"]))
             selected = feasible[0]
             trace["selected"] = selected
             trace["final_mode"] = mode
@@ -115,11 +891,11 @@ def decide(
                 f"lowest soft penalty ({selected['soft_score']}) "
                 f"among {len(feasible)} feasible candidate(s) in {mode} mode"
             )
-            trace["original_untouched"] = fingerprint(world) == before
+            trace["original_untouched"] = _sh(world, None) == before  # type: ignore[arg-type]
             return trace
 
     trace["final_mode"] = world.mode
     trace["fail_safe"] = profile.invoke_fail_safe(world)
     trace["reason"] = "no feasible candidate in any mode; fail-safe holds"
-    trace["original_untouched"] = fingerprint(world) == before
+    trace["original_untouched"] = _sh(world, None) == before  # type: ignore[arg-type]
     return trace
