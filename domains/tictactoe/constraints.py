@@ -15,7 +15,7 @@ from typing import Any
 from core.constraint import Constraint
 from core.copy import WorldState, copy_world
 
-from domains.tictactoe.actions import occupied_by
+from domains.tictactoe.actions import occupied_by, has_won
 from domains.tictactoe.objects import make_mark_object
 
 CONSTRAINTS = [
@@ -99,6 +99,18 @@ def evaluate_candidate(
         if _would_win(projected, color, square):
             soft.append(f"strategic: {color} completes a winning line")
             soft_score += 1.0
+
+    # Opponent win: if the projected state (after this move + opponent's
+    # predicted response) shows the opponent has won, this move is a loss.
+    opponent = "O" if color == "X" else "X"
+    if color is not None and has_won(projected, opponent):
+        hard.append(f"legality: {opponent} wins after this move — candidate is a loss")
+
+    # Ego win bonus: if this move leads to ego winning during projection,
+    # prefer it (negative soft score = bonus).
+    if color is not None and has_won(projected, color):
+        soft.append(f"strategic: {color} wins during projection")
+        soft_score -= 0.5
 
     # Center preference: taking square "5".
     if square == "5":

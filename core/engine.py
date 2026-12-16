@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from core.copy import ConflictResolution, ConflictResolver, WorldState, copy_world
+from core.learner import AutonomousLearner
 from core.memory import (
     AssociativeIndex,
     AgentModel,
@@ -485,23 +486,84 @@ class ThoughtEngine:
         steps: list[dict[str, Any]] = []
 
         for step in range(1, horizon + 1):
-            # Apply candidate effect on step 1.
+            # Apply candidate effect on step 1 (ego's move).
             if step == 1:
                 self._apply_effect(projected, candidate, profile)
+            else:
+                # Alternating turn order: only the side to move acts on this
+                # step. This lets ego reply to the opponent (forward thinking)
+                # and lets the opponent reply to ego.
+                side_to_move = projected.context.get("side_to_move", "X")
+                ego_side = agent_id[len("agent_"):] if agent_id.startswith("agent_") else agent_id
 
-            # Advance other agents by policy.
-            for other_id, other_obj in projected.objects.items():
-                if other_id == candidate.agent_id:
-                    continue
-                other_agent_id = getattr(other_obj, "agent_id", None)
-                if other_agent_id is None:
-                    continue
-                model = memory.get_agent_model(other_agent_id)
-                state_hash = self._hash_state(projected)
-                predicted = model.predict(state_hash)
-                if predicted is not None:
-                    self._apply_agent_action(projected, predicted, other_agent_id)
-                    confidence *= 0.9  # prediction reduces confidence slightly
+                if side_to_move == ego_side:
+                    # Ego's turn: generate candidates and apply the best
+                    # feasible response (thinking ahead — reply to opponent).
+                    raw_ego_cands: list[dict[str, Any]] = []
+                    if hasattr(profile, "generate_candidates"):
+                        try:
+                            raw_ego_cands = profile.generate_candidates(projected, agent_id)
+                        except Exception:
+                            raw_ego_cands = []
+                    if raw_ego_cands:
+                        best = None
+                        best_key: tuple | None = None
+                        for ec in raw_ego_cands:
+                            proj_test = copy_world(projected)
+                            ev_cand = Candidate(
+                                action_id=ec.get("action_id", "unknown"),
+                                schema=ec.get("action", "move"),
+                                parameters={k: v for k, v in ec.items()
+                                           if k not in ("action_id", "action", "agent_id")},
+                                agent_id=ec.get("agent_id", agent_id),
+                            )
+                            self._apply_effect(proj_test, ev_cand, profile)
+                            self._evaluate_constraints(ev_cand, proj_test, profile, side_to_move)
+                            if ev_cand.feasible:
+                                key = (0, round(ev_cand.total_violation, 6), ec.get("action_id", ""))
+                            else:
+                                key = (1, round(ev_cand.total_violation, 6), ec.get("action_id", ""))
+                            if best_key is None or key < best_key:
+                                best_key = key
+                                best = ec
+                        if best is not None:
+                            proj_apply = copy_world(projected)
+                            ev_apply = Candidate(
+                                action_id=best.get("action_id", "unknown"),
+                                schema=best.get("action", "move"),
+                                parameters={k: v for k, v in best.items()
+                                           if k not in ("action_id", "action", "agent_id")},
+                                agent_id=best.get("agent_id", agent_id),
+                            )
+                            self._apply_effect(projected, ev_apply, profile)
+                else:
+                    # Opponent's turn: generate candidates and apply the best
+                    # feasible response (opponent thinks ahead too).
+                    for other_id, other_obj in list(projected.objects.items()):
+                        other_agent_id = getattr(other_obj, "agent_id", None)
+                        if other_agent_id is None:
+                            continue
+                        other_side = (
+                            other_agent_id[len("agent_"):]
+                            if other_agent_id.startswith("agent_")
+                            else other_agent_id
+                        )
+                        if projected.context.get("side_to_move") != other_side:
+                            continue
+                        best = self._select_best_response(
+                            projected, other_agent_id, profile, side_to_move
+                        )
+                        if best is not None:
+                            ev_best = Candidate(
+                                action_id=best.get("action_id", "unknown"),
+                                schema=best.get("action", "move"),
+                                parameters={k: v for k, v in best.items()
+                                           if k not in ("action_id", "action", "agent_id")},
+                                agent_id=best.get("agent_id", other_agent_id),
+                            )
+                            self._apply_effect(projected, ev_best, profile)
+                            confidence *= 0.9
+                        break  # one agent moves per turn
 
             # Active remembering: query associative index for this step.
             state_hash = self._hash_state(projected)
@@ -545,13 +607,70 @@ class ThoughtEngine:
 
         return state_hash(world, self.profile)
 
+    def _select_best_response(
+        self,
+        world: WorldState,
+        agent_id: str,
+        profile: DomainProfile,
+        side_to_move: str,
+    ) -> dict[str, Any] | None:
+        """Generate candidates for ``agent_id`` and return the best feasible one.
+
+        Used during projection so every agent (ego and opponent) thinks ahead:
+        replies to the opponent's last move, blocks threats, and avoids moves
+        that let the opponent win. Domain-agnostic — uses the profile's
+        ``generate_candidates`` and ``evaluate_candidate`` hooks.
+        """
+        if not hasattr(profile, "generate_candidates"):
+            return None
+        try:
+            raw_cands = profile.generate_candidates(world, agent_id)
+        except Exception:
+            return None
+        if not raw_cands:
+            return None
+
+        best = None
+        best_key: tuple | None = None
+        for ec in raw_cands:
+            proj_test = copy_world(world)
+            ev_cand = Candidate(
+                action_id=ec.get("action_id", "unknown"),
+                schema=ec.get("action", "move"),
+                parameters={k: v for k, v in ec.items()
+                           if k not in ("action_id", "action", "agent_id")},
+                agent_id=ec.get("agent_id", agent_id),
+            )
+            self._apply_effect(proj_test, ev_cand, profile)
+            self._evaluate_constraints(ev_cand, proj_test, profile, side_to_move)
+            if ev_cand.feasible:
+                key = (0, round(ev_cand.total_violation, 6), ec.get("action_id", ""))
+            else:
+                key = (1, round(ev_cand.total_violation, 6), ec.get("action_id", ""))
+            if best_key is None or key < best_key:
+                best_key = key
+                best = ec
+        return best
+
     def _apply_effect(
         self,
         world: WorldState,
         candidate: Candidate,
         profile: DomainProfile,
     ) -> None:
-        """Apply candidate effect to the Thought Copy (mutates copy only)."""
+        """Apply candidate effect to the Thought Copy (mutates copy only).
+
+        Delegates to the domain's ``apply_candidate`` when available so the
+        projection actually advances the board/state (e.g. move a chess piece,
+        place a tic-tac-toe mark). Falls back to generic domain-state field
+        assignment for domains without a custom applier.
+        """
+        if hasattr(profile, "apply_candidate"):
+            try:
+                profile.apply_candidate(world, self._candidate_to_dict(candidate))
+                return
+            except Exception:
+                pass
         obj = world.objects.get(candidate.parameters.get("object", candidate.agent_id))
         if obj is None:
             return
@@ -560,14 +679,42 @@ class ThoughtEngine:
             if key in state:
                 state[key] = value
 
+    def _candidate_to_dict(self, candidate: Candidate) -> dict[str, Any]:
+        """Flatten a Candidate into the dict form domain apply_candidate expects."""
+        return {
+            "action_id": candidate.action_id,
+            "action": candidate.schema,
+            "agent_id": candidate.agent_id,
+            **candidate.parameters,
+        }
+
     def _apply_agent_action(
         self,
         world: WorldState,
         action: str,
         agent_id: str,
     ) -> None:
-        """Apply a predicted agent action (domain-neutral placeholder)."""
-        pass
+        """Apply a predicted agent action to the Thought Copy.
+
+        Looks up the agent's generated candidate matching ``action`` and
+        delegates to the domain's ``apply_candidate`` so the opponent's piece
+        actually advances on the board. Falls back to a no-op when no
+        matching candidate exists.
+        """
+        if not hasattr(self.profile, "generate_candidates"):
+            return
+        try:
+            candidates = self.profile.generate_candidates(world, agent_id)
+        except Exception:
+            return
+        for cand in candidates:
+            if cand.get("action_id") == action or cand.get("action") == action:
+                if hasattr(self.profile, "apply_candidate"):
+                    try:
+                        self.profile.apply_candidate(world, cand)
+                    except Exception:
+                        pass
+                return
 
     # -- constraint evaluation --------------------------------------------
 
@@ -793,6 +940,76 @@ class ThoughtEngine:
             trace.mode_switches.append(
                 {"from": world.mode, "to": final_mode, "reason": reason}
             )
+
+        # --- Block 5: periodic autonomous learner trigger (Section 9.7) ---
+        try:
+            if len(self.memory.episodes) > 0 and len(self.memory.episodes) % 100 == 0:
+                learner = AutonomousLearner()
+                # Mine the most recent 100 episodes for patterns.
+                recent = self.memory.episodes[-100:]
+                for ep in recent:
+                    key = f"{ep.mode}:{ep.outcome}:{ep.domain}"
+                    learner.seed_pattern(
+                        pattern_key=key,
+                        description=f"mined {ep.mode} -> {ep.outcome}",
+                        supporting_episode_ids=[ep.id] if ep.outcome == "success" else [],
+                        contradicting_episode_ids=[ep.id] if ep.outcome != "success" else [],
+                    )
+        except Exception:
+            pass
+
+        # --- Block 5: record episode + observe agents (learning loop) -----
+        try:
+            after_world = copy_world(world)
+            selected_action_id = trace.selected
+            if selected_action_id:
+                for c in trace.candidates:
+                    if c.get("action_id") == selected_action_id:
+                        apply_params = c.get("parameters", {})
+                        obj = after_world.objects.get(
+                            apply_params.get("object", apply_params.get("piece_id", c.get("agent_id")))
+                        )
+                        if obj is not None:
+                            for key, value in apply_params.items():
+                                if key in obj.domain_state:
+                                    obj.domain_state[key] = value
+                        break
+            ego_id = world.context.get("side_to_move", world.context.get("ego_id", "ego"))
+            # Board-game domains store side as a color ("X", "O", "white",
+            # "black") but mark/piece objects use agent_id "agent_<color>".
+            if ego_id in ("X", "O", "white", "black"):
+                ego_id = "agent_" + ego_id
+            outcome = "fail_safe" if (trace.fail_safe or {}).get("invoked") else "success"
+            self.memory.observe(
+                ego_id,
+                before_hash,
+                selected_action_id or "no_op",
+                outcome,
+            )
+            episode = Episode(
+                id=f"ep_{int(time.time()*1000)}",
+                timestamp=time.time(),
+                domain=world.domain,
+                mode=final_mode,
+                world_state_before_hash=before_hash,
+                world_state_after_hash=state_hash(after_world, profile),
+                thought_chain=trace.activation_chain,
+                agent_observations=[
+                    {
+                        "agent_id": ego_id,
+                        "state_hash": before_hash,
+                        "action": selected_action_id or "no_op",
+                        "outcome": outcome,
+                    }
+                ],
+                self_actions=[{"action_id": selected_action_id or "no_op", "outcome": outcome}],
+                outcome=outcome,
+                decision_trace_id=trace_id,
+            )
+            self.memory.add_episode(episode)
+        except Exception:
+            # Never let recording break a decision.
+            pass
 
         return trace.to_dict()
 
