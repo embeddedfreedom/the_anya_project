@@ -293,12 +293,20 @@ class ThoughtEngine:
 
         # Pin the ego object and active goal-relevant objects.
         ego_id = world.context.get("ego_id")
-        for obj in world.objects.values():
+
+        # Admit actor objects (actions_allowed non-empty) first so they are
+        # not evicted by passive context objects (squares, context facts).
+        # Passive objects are not deeply simulated in v1 (Section 8.1).
+        actors = [
+            obj for obj in world.objects.values()
+            if getattr(obj, "actions_allowed", [])
+        ]
+
+        for obj in actors:
             salience_value = _salience(obj)
             pinned = False
             if ego_id and obj.id == ego_id:
                 pinned = True
-            # Pin objects that appear in active goals.
             for goal in world.goals:
                 if getattr(goal, "id", None) == obj.id:
                     pinned = True
@@ -356,35 +364,49 @@ class ThoughtEngine:
         world: WorldState,
         profile: DomainProfile,
     ) -> list[Candidate]:
-        """Generate candidates from action schemas (Section 8.3)."""
+        """Generate candidates from action schemas (Section 8.3).
+
+        Uses the domain profile's ``generate_candidates`` when available;
+        otherwise falls back to a generic schema-based generator over
+        working-memory objects.
+        """
         candidates: list[Candidate] = []
 
-        for schema in profile.action_schemas:
-            schema_name = schema.name
-            for obj in wm.objects.values():
-                if schema_name not in getattr(obj, "actions_allowed", []):
-                    continue
-                # Simple parameter binding: use domain_state values.
-                params = self._bind_params(schema, obj, world)
-                candidates.append(
-                    Candidate(
-                        action_id=f"{schema_name}({obj.id})",
-                        schema=schema_name,
-                        parameters=params,
-                        agent_id=getattr(obj, "agent_id", "unknown") or "unknown",
-                    )
-                )
+        agent_id = world.context.get("side_to_move", world.context.get("ego_id", "unknown"))
 
-        # Add wait/no_op if domain allows.
-        if "stop" in [s.name for s in profile.action_schemas]:
+        raw_candidates: list[dict[str, Any]] = []
+        if hasattr(profile, "generate_candidates"):
+            try:
+                raw_candidates = profile.generate_candidates(world, agent_id)
+            except Exception:
+                raw_candidates = []
+
+        for raw in raw_candidates:
             candidates.append(
                 Candidate(
-                    action_id="stop(ego)",
-                    schema="stop",
-                    parameters={},
-                    agent_id=world.context.get("ego_id", "ego"),
+                    action_id=raw.get("action_id", "unknown"),
+                    schema=raw.get("action", "move"),
+                    parameters={k: v for k, v in raw.items() if k not in ("action_id", "action", "agent_id")},
+                    agent_id=raw.get("agent_id", agent_id),
                 )
             )
+
+        # Fallback: generic generation over working-memory objects.
+        if not candidates:
+            for schema in profile.action_schemas:
+                schema_name = schema.name
+                for obj in wm.objects.values():
+                    if schema_name not in getattr(obj, "actions_allowed", []):
+                        continue
+                    params = self._bind_params(schema, obj, world)
+                    candidates.append(
+                        Candidate(
+                            action_id=f"{schema_name}({obj.id})",
+                            schema=schema_name,
+                            parameters=params,
+                            agent_id=getattr(obj, "agent_id", "unknown") or "unknown",
+                        )
+                    )
 
         # Prune by static preconditions.
         pruned = 0
@@ -405,10 +427,6 @@ class ThoughtEngine:
         capped = max(0, generated - self.config.candidate_cap)
         feasible_cands = feasible_cands[: self.config.candidate_cap]
 
-        for cand in candidates:
-            cand.memories_consulted = []
-
-        # Trace summary data is attached below by caller.
         return feasible_cands
 
     def _bind_params(
