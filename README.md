@@ -1,97 +1,74 @@
-# ANYA: Amodal Networked Yield Architecture
+# ANYA — Amodal Networked Yield Architecture
 
-**A High-Fidelity 3D-FFT Resonance Engine**
+Python 3.11+ implementation of the domain-neutral classical-recognition
+framework specified in [ANYA_FOUNDATION.md](ANYA_FOUNDATION.md).
 
-*Senior Embedded Architect | Bangalore, India*
+## Principles
 
-This project uses a split-licensing model to protect the core engine while allowing modular logic:
+- No neural networks, LLMs, learned embeddings, or gradient training.
+- Objects carry explicit `domain_state` and travel with thought.
+- Every decision emits an explainable `DecisionTrace`.
+- The core is domain-neutral; chess, Go, and AV are reference profiles.
+- Python standard library first.
 
-- **GPL v2**: Applies to all files within `/core` and `/common`. (See `LICENSE.GPL`)
+## Project layout
 
-- **MIT**: Applies to all files within `/axioms`, `/scenes`, and `/visualiser`. (See `LICENSE.MIT`)
-
-**Copyright (C) 2026 Diptopal Basu (embeddedfreedom)**
-
----
-
-## 1. Project Philosophy
-
-**ANYA** represents a fundamental departure from probabilistic, transformer-based AI. Rather than relying on massive, opaque neural weights and statistical "next-token" guessing, ANYA is a **Sovereign Deterministic Engine**. She operates on the principle of **Axiomatic Resonance**, where intelligence is a byproduct of high-fidelity signal processing and geometric integrity within a strictly defined physical state.
-
-## 2. Structural Architecture
-
-The project is split into three distinct legal and functional zones:
-
-- **CORE (GPL v2)**: The Engine. Handles SHM allocation, 3D-FFT Vibration, and the 1kHz heartbeat.
-
-- **COMMON (GPL v2)**: The Interface. Shared headers (`anya_shm_t`, `anya_axiom_t`) that define the contract between Core and Logic.
-
-- **AXIOMS (MIT)**: The Logic. Pluggable shared objects (`.so`) that define the "Laws" of the current reality (e.g., Passage Maze, Furuta Pendulum).
-
-## 3. Directory Tree
-
+```text
+├── core/                 # domain-neutral records and blocks
+│   ├── object.py         # Object record (§16)
+│   ├── profile.py        # DomainProfile contract (§4.1, §10)
+│   ├── reader.py         # Block 1 plugin contract (§5.1)
+│   ├── signature.py      # Block 1 signatures, extraction, hashes (§11)
+│   ├── tracking.py       # Block 1 tracks, permanence, agent ids (§7.2)
+│   ├── book.py           # Block 2 Object Book minima (§6)
+│   ├── copy.py           # Block 3 WorldState, Thought Copy (§7.1)
+│   ├── relations.py      # Block 3 derived relations (§7.3)
+│   ├── engine.py         # Block 4 decision cycle slice (§8)
+│   ├── goal.py           # Goal record (§13)
+│   ├── constraint.py     # Constraint record (§14)
+│   ├── mode.py           # Mode record (§18.3)
+│   ├── errors.py         # error hierarchy (§9.9)
+│   ├── policy.py         # §8.5 — not implemented yet
+│   ├── memory.py         # §9.1-9.3 — not implemented yet
+│   ├── learner.py        # §9.7 — not implemented yet
+│   ├── teacher.py        # §9.5-9.6 — not implemented yet
+│   └── persistence.py    # §9.8 — not implemented yet
+├── domains/
+│   ├── scheduling/       # non-physical reference profile (§18.6)
+│   ├── chess/            # not implemented yet
+│   ├── go/               # not implemented yet
+│   └── av/               # not implemented yet
+├── trace/
+│   └── log.py            # DecisionTrace renderer
+├── config/
+│   └── settings.py       # framework defaults
+├── tests/                # unit tests
+└── main.py               # scheduling sanity entry point
 ```
-.
-├── core/                # The Heart (GPL v2)
-│   ├── src/             # main.c, anya_resonance.c (FFT), anya_init_shm.c
-│   └── include/         # anya_core.h
-├── axioms/              # The Mind (MIT)
-│   └── passage_maze/    # Logic for 3D maze navigation
-├── common/              # The Contract (GPL v2)
-│   └── include/         # anya_shared_memory.h, anya_types.h
-├── tools/               # The Hands (MIT)
-│   ├── injector.py      # Scene Generation & Cognitive Probe
-│   └── spectator.py     # Real-time OpenGL 3D Visualizer
-├── bin/                 # Compiled Binaries (anya_core, *.so)
-└── Makefile             # Root Orchestration
+
+Current status:
+
+- **Phase 1 (core foundation)** is implemented: `DomainProfile` contract,
+  signature channels/validation/metrics, pure-Python shape/movement/
+  acceleration extraction from contours/trajectories, `state_hash` and
+  `action_hash`, tracking with lost/reacquire, and derived relations.
+- **Scheduling sanity slice** (reader → Object Book symbolic path → Thought
+  Copy → engine → trace → commit) is implemented.
+- **Not yet implemented:** full Object Book matching/versioning/persistence
+  (Phase 2), Memory (Phase 3), conflict resolver (Phase 4), full Thought Engine
+  and trace schema (Phase 5), chess/Go/AV profiles, teacher, and autonomous
+  learning. Visual image preprocessing (grayscale/blur/Canny) belongs to the
+  later visual reader profile; the core extractors accept contours and
+  trajectories.
+
+## Run
+
+```bash
+python3 main.py
 ```
 
----
+## Test
 
-## 4. Technical Foundations
-
-#### 1. The Sovereign Memory Matrix
-
-At the core of the architecture is a **100MB Shared Memory (SHM) Matrix**. This is not a "hidden state" but a literal, addressable volumetric map. Every entity—be it a Chess piece, a Go stone, or a behavioral frequency—is represented as a **Voxel Cluster**. This ensures that the agent's world is rooted in **Substance** and **Spatial Fact**, eliminating the "hallucination" inherent in stateless models.
-
-#### 2. 3D-FFT Resonance Engine
-
-Cognition in ANYA is achieved through **Spectral Analysis**. By executing a **3D Fast Fourier Transform (FFT)** across the Voxel Stage, the system interprets spatial arrangements as **Frequency Vibrations**.
-
-- **Strategic Tension:** Represented as constructive or destructive interference within the 3D field.
-
-- **Axiomatic Matching:** The system seeks "Harmonic Alignment" between the live stage and the **Axiom Bank**—a Content-Addressable Memory (CAM) containing the "Laws" of the environment.
-
-#### 3. The Scratchpad: Simulated Verification
-
-To ensure **Operational Sovereignty**, ANYA utilizes an isolated **Scratchpad Buffer**. Before committing to a transformation in the primary Matrix, the agent performs "Spectral Jittering"—simulating potential actions to observe their resonant yield. An action is only executed if it satisfies the **Axiomatic Constraints** defined by the Human Trainer, ensuring every move is mathematically validated.
-
-#### 4. Active Inquiry & Axiomatic Expansion
-
-Unlike "Black Box" models that provide a high-probability guess when faced with unknown data, ANYA features an **Active Inquiry Loop**. When the 3D-FFT yields a "Zero-Resonance" signature (an unknown object or state), the system enters a **Cognitive Stasis** and queries the Human Trainer for a definition.
-
-- The Trainer provides the **Metadata/Axiom**.
-
-- The system appends this new signature to its **100MB CAM**.
-
-- The agent's cognition is expanded permanently and deterministically, without the need for retraining.
-
-#### 5. The Paradigm Shift
-
-ANYA is engineered for environments where **Determinism** is non-negotiable. By moving the "Switch" of intelligence exclusively into the **Axiom Layer**, the architect maintains absolute control over the system's logic. It is not a machine that *simulates* a game or a behavior; it is a machine that **becomes the physics** of the domain it inhabits.
-
-## 4. Quick Start (Ryzen/ARM)
-
-1. **Build**: Run `make` from the root directory to compile the Core and Axioms.
-
-2. **Initialize**: Start the Core: `./bin/anya_core ./bin/passage_logic.so`
-
-3. **Visualize**: Run the spectator: `python3 tools/spectator.py`
-
-4. **Inject**: Populate the reality: `python3 tools/injector.py`
-
-## 5. Licensing
-
-- The **Core Engine** and **Shared Definitions** are licensed under **GPL v2**.
-
-- The **Axioms**, **Tools**, and **Simulators** are licensed under **MIT**.
+```bash
+python3 -m unittest discover -s tests -t .
+```

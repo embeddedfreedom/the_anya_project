@@ -1,0 +1,157 @@
+"""Domain-neutral DomainProfile contract (Section 4.1).
+
+Every domain supplies one of these. The five core blocks read only these
+fields and hooks; they never import a domain module.
+"""
+
+import json
+import math
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+# Section 10.1: the portable core vocabulary. Domains may register custom
+# primitives in ``DomainProfile.configuration`` and validate them themselves.
+CANONICAL_PRIMITIVES = frozenset(
+    {
+        "move",
+        "rotate",
+        "scale",
+        "stop",
+        "attach",
+        "detach",
+        "insert",
+        "mode_switch",
+    }
+)
+
+Predicate = Callable[[Any, dict[str, Any]], tuple[bool, str]]
+Effect = Callable[[Any], None]
+
+
+@dataclass(frozen=True)
+class SignatureChannel:
+    """A named fixed-length vector channel (Section 11)."""
+
+    name: str
+    length: int
+    extractor: Callable[..., Any] | None = None
+    metric: str = "weighted_l2"
+    weight: float = 1.0
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValueError("signature channel name must be non-empty")
+        if self.length <= 0:
+            raise ValueError("signature channel length must be positive")
+        if self.weight < 0.0:
+            raise ValueError("signature channel weight must be non-negative")
+
+
+@dataclass
+class ActionSchema:
+    """Action schema record (Section 10.3)."""
+
+    name: str
+    primitive: str
+    parameters: dict[str, Any] = field(default_factory=dict)
+    preconditions: list[Predicate] = field(default_factory=list)
+    effects: list[Effect] = field(default_factory=list)
+    cost_spec: dict[str, Any] = field(default_factory=dict)
+    supported_domains: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValueError("action schema name must be non-empty")
+        if not self.primitive:
+            raise ValueError("action schema primitive must be non-empty")
+
+
+def validate_action_schema(
+    schema: ActionSchema, supported_primitives: set[str] | frozenset[str] | None = None
+) -> None:
+    """Reject unsupported primitives at schema validation (Sections 10.1, 10.5)."""
+    if schema.primitive not in CANONICAL_PRIMITIVES:
+        custom = schema.primitive.startswith("custom:")
+        if not custom:
+            raise ValueError(
+                f"unknown primitive {schema.primitive!r}; custom primitives use "
+                "the 'custom:' prefix"
+            )
+    if supported_primitives is not None and schema.primitive not in supported_primitives:
+        raise ValueError(
+            f"primitive {schema.primitive!r} is not supported by this profile"
+        )
+
+
+@dataclass
+class ConflictRule:
+    """Domain-registered conflict rule descriptor (Section 7.4)."""
+
+    name: str
+    predicate: Any = None
+    description: str = ""
+
+
+def canonicalize_value(value: Any) -> Any:
+    """Return a deterministic JSON-compatible representation of ``value``."""
+    if isinstance(value, dict):
+        return {
+            str(key): canonicalize_value(item)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+        }
+    if isinstance(value, (list, tuple)):
+        return [canonicalize_value(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        items = [canonicalize_value(item) for item in value]
+        return sorted(items, key=lambda item: json.dumps(item, sort_keys=True, default=str))
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
+        if value == 0.0:
+            return 0.0
+    if isinstance(value, bytes):
+        return value.hex()
+    return value
+
+
+_canonicalize = canonicalize_value
+
+
+@dataclass
+class DomainProfile:
+    """The single extension point for a domain (Section 4.1)."""
+
+    name: str
+    state_schema: dict[str, Any]
+    state_space: str  # metric | grid | graph | symbolic | schedule | ...
+    time_kind: str  # continuous | discrete | event
+
+    signature_channels: dict[str, SignatureChannel] = field(default_factory=dict)
+    relation_vocabulary: dict[str, Any] = field(default_factory=dict)
+    action_schemas: list[ActionSchema] = field(default_factory=list)
+    conflict_rules: list[Any] = field(default_factory=list)
+    policy_features: dict[str, Any] = field(default_factory=dict)
+    teacher_predicates: dict[str, Any] = field(default_factory=dict)
+    modes: dict[str, Any] = field(default_factory=dict)
+    constraints: list[Any] = field(default_factory=list)
+    constraint_precedence: list[str] = field(
+        default_factory=lambda: ["physical", "contextual", "personal"]
+    )
+    fail_safe: str = ""
+    configuration: dict[str, Any] = field(default_factory=dict)
+
+    def canonical_state(self, state: dict[str, Any]) -> Any:
+        """Return the canonical JSON-compatible representation of ``domain_state``."""
+        canonicalizer = self.state_schema.get("canonicalizer")
+        if callable(canonicalizer):
+            return canonicalize_value(canonicalizer(state))
+        data: dict[str, Any] = dict(state)
+        fields = self.state_schema.get("fields")
+        if fields is not None:
+            data = {key: data[key] for key in fields if key in data}
+        exclude = self.state_schema.get("exclude") or []
+        for key in exclude:
+            data.pop(key, None)
+        return canonicalize_value(data)

@@ -1,24 +1,4 @@
-# ==============================================================================
-# ANYA Project: .gitignore
-# Copyright (C) 2026 Diptopal Basu (embeddedfreedom)
-# ==============================================================================
-
-# Compiled Binaries & Objects
-bin/
-build/
-*.o
-*.so
-*.a
-*.exe
-core/anya_core
-axioms/passage_maze/*.so
-
-# Shared Memory Artifacts (The Matrix)
-# Prevents accidental tracking of memory-mapped files if dumped to disk
-/dev/shm/anya_matrix_*
-*.shm
-
-# Python & Environment
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
@@ -27,7 +7,7 @@ env/
 venv/
 .env
 
-# Editor & System Files
+# Editor & system files
 .vscode/
 .idea/
 *.swp
@@ -35,7 +15,7 @@ venv/
 .DS_Store
 Thumbs.db
 
-# Logs & Temporary Data
+# Logs & temporary data
 logs/
 *.log
 temp/
