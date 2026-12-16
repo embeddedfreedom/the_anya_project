@@ -1,0 +1,47 @@
+"""Go board reader (Section 5.1).
+
+Converts a grid of stone placements into stone objects. Symbolic reader
+for a discrete grid domain.
+"""
+
+from typing import Any
+
+from core.reader import PerceptionPlugin, PerceptionResult
+from domains.go.objects import build_objects
+
+DEFAULT_STONES: list[dict[str, Any]] = []
+
+BOARD_SIZE = 19
+DEFAULT_INTERSECTIONS = [
+    f"{chr(ord('a') + c)}{r + 1}"
+    for r in range(BOARD_SIZE)
+    for c in range(BOARD_SIZE)
+]
+
+
+class GoReader(PerceptionPlugin):
+    name = "go_board_reader"
+    version = "0.1"
+    modalities = ["structured"]
+    supported_domains = ["go"]
+
+    def read(self, raw_input: Any, context: dict[str, Any]) -> PerceptionResult:
+        stones = raw_input if raw_input is not None else DEFAULT_STONES
+        intersections = context.get("intersections", DEFAULT_INTERSECTIONS)
+        try:
+            objects = build_objects(stones, intersections)
+        except Exception as exc:
+            return PerceptionResult(
+                frame_id="frame_0",
+                timestamp=0.0,
+                objects=[],
+                degraded=True,
+                errors=[str(exc)],
+            )
+        return PerceptionResult(
+            frame_id="frame_0",
+            timestamp=0.0,
+            objects=list(objects.values()),
+            degraded=False,
+            errors=[],
+        )
