@@ -9,6 +9,10 @@ from typing import Any
 from core.errors import FailSafeRequired, PerceptionError, PluginError
 from core.object import Object
 
+# Universal hardening bounds.
+MAX_FAILURE_LOG = 10000
+MAX_PLUGINS = 256
+
 
 @dataclass
 class PerceptionResult:
@@ -46,6 +50,9 @@ class ReaderRegistry:
         self.failure_log: list[dict[str, Any]] = []
 
     def register(self, plugin: PerceptionPlugin) -> None:
+        # Hardening: cap registered plugins.
+        if len(self.plugins) >= MAX_PLUGINS:
+            raise PluginError(f"reader registry exceeds {MAX_PLUGINS} plugins")
         for attr in self.REQUIRED_ATTRIBUTES:
             if not getattr(plugin, attr, None):
                 raise PluginError(
@@ -101,6 +108,9 @@ class ReaderRegistry:
                 "consecutive_failures": self.consecutive_failures,
             }
         )
+        # Hardening: cap failure_log size.
+        if len(self.failure_log) > MAX_FAILURE_LOG:
+            self.failure_log = self.failure_log[-MAX_FAILURE_LOG:]
         if self.consecutive_failures >= 3:
             raise FailSafeRequired(
                 f"{self.consecutive_failures} consecutive perception failures; "

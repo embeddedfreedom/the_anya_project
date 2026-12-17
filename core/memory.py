@@ -43,6 +43,12 @@ class Episode:
     decision_trace_id: str = ""
     learning_weight: float = 1.0
     supersedes: str | None = None
+    # Hardening diagnostics (Section 19).
+    projection_depth: int = 0
+    decision_latency_ms: float = 0.0
+    transpo_hits: int = 0
+    projection_count: int = 0
+    budget_exhausted: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -171,6 +177,50 @@ class AssociativeIndex:
                     self._adjacency.setdefault(b, {})[a] = (
                         self._adjacency.setdefault(b, {}).get(a, 0) + 1
                     )
+
+    def add_episode(self, episode: Episode) -> None:
+        """Incrementally add one episode to the index (hardening).
+
+        Avoids a full rebuild when a single new episode arrives.
+        """
+        if episode.id in self._episodes:
+            return  # dedup: never index the same episode twice
+        self._episodes[episode.id] = episode
+        self.episode_count = len(self._episodes)
+        keys = _make_keys(episode)
+        full_keys = [key_type + ":" + key_value for key_type, key_value in keys]
+        for full_key in full_keys:
+            posting = self._postings.setdefault(full_key, [])
+            if episode.id not in posting:
+                posting.append(episode.id)
+        for i in range(len(full_keys)):
+            for j in range(i + 1, len(full_keys)):
+                a, b = sorted((full_keys[i], full_keys[j]))
+                pair = (a, b)
+                self._cooccurrence[pair] = self._cooccurrence.get(pair, 0) + 1
+                self._adjacency.setdefault(a, {})[b] = (
+                    self._adjacency.setdefault(a, {}).get(b, 0) + 1
+                )
+                self._adjacency.setdefault(b, {})[a] = (
+                    self._adjacency.setdefault(b, {}).get(a, 0) + 1
+                )
+
+    def clear(self) -> None:
+        """Clear all index entries (hardening)."""
+        self._postings.clear()
+        self._episodes.clear()
+        self._cooccurrence.clear()
+        self._adjacency.clear()
+        self.episode_count = 0
+
+    def stats(self) -> dict[str, Any]:
+        """Return index diagnostics (hardening)."""
+        return {
+            "episode_count": self.episode_count,
+            "posting_keys": len(self._postings),
+            "cooccurrence_pairs": len(self._cooccurrence),
+            "adjacency_nodes": len(self._adjacency),
+        }
 
     def _key_score(self, key_type: str) -> float:
         return KEY_WEIGHTS.get(key_type, 0.5)
@@ -744,11 +794,36 @@ class UnknownBucket:
 
 
 class MemorySystem:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        max_episodes: int = 100000,
+        max_episode_age_seconds: float | None = None,
+    ) -> None:
         self.episodes: list[Episode] = []
         self.index = AssociativeIndex()
         self.agent_models: dict[str, AgentModel] = {}
         self.bucket = UnknownBucket()
+        self.max_episodes = int(max_episodes)
+        self.max_episode_age_seconds = (
+            float(max_episode_age_seconds) if max_episode_age_seconds else None
+        )
+        self._evicted_count = 0
+
+    def _evict_if_needed(self) -> None:
+        """Evict oldest episodes when the cap is exceeded (hardening)."""
+        while len(self.episodes) > self.max_episodes:
+            removed = self.episodes.pop(0)
+            self._evicted_count += 1
+        if self.max_episode_age_seconds is not None:
+            now = time.time()
+            cutoff = now - self.max_episode_age_seconds
+            surviving: list[Episode] = []
+            for ep in self.episodes:
+                if ep.timestamp >= cutoff:
+                    surviving.append(ep)
+                else:
+                    self._evicted_count += 1
+            self.episodes = surviving
 
     def _update_models_from_episode(self, episode: Episode) -> None:
         for observation in episode.agent_observations:
@@ -785,13 +860,28 @@ class MemorySystem:
     def add_episode(self, episode: Episode) -> None:
         self.episodes.append(episode)
         self._update_models_from_episode(episode)
-        self.index.rebuild(self.episodes)
+        # Incremental index update instead of full rebuild (hardening).
+        self.index.add_episode(episode)
+        self._evict_if_needed()
 
     def add_episodes(self, episodes: list[Episode]) -> None:
         for episode in episodes:
             self.episodes.append(episode)
             self._update_models_from_episode(episode)
+        # Single rebuild after batch load is cheaper than N incremental adds.
         self.index.rebuild(self.episodes)
+        self._evict_if_needed()
+
+    def stats(self) -> dict[str, Any]:
+        """Return memory diagnostics (hardening)."""
+        return {
+            "episode_count": len(self.episodes),
+            "max_episodes": self.max_episodes,
+            "evicted_count": self._evicted_count,
+            "agent_model_count": len(self.agent_models),
+            "bucket_cluster_count": len(self.bucket.clusters),
+            "index_stats": self.index.stats(),
+        }
 
     def get_agent_model(self, agent_id: str) -> AgentModel:
         if agent_id not in self.agent_models:

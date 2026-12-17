@@ -16,6 +16,13 @@ from typing import Any
 
 from core.errors import ConceptError
 
+# Universal hardening bounds.
+MAX_PREDICATES_PER_RULE = 256
+MAX_RULE_CHARS = 65536
+MAX_PREDICATE_ARGS = 64
+MAX_RULES_PER_CONCEPT = 1024
+MAX_ACTIONS_PER_RULE = 256
+
 
 @dataclass
 class Predicate:
@@ -149,6 +156,11 @@ def parse_rule(text: str) -> RuleAST:
     Pure deterministic parsing.  Every syntax or validation error includes
     the 1-based line and column.
     """
+    # Hardening: cap total rule length.
+    if len(text) > MAX_RULE_CHARS:
+        raise TeacherError(
+            f"line 1, column 1: rule exceeds {MAX_RULE_CHARS} characters"
+        )
     raw_lines = text.splitlines()
     lines: list[tuple[int, str]] = []
     for line_no, raw in enumerate(raw_lines, start=1):
@@ -205,6 +217,12 @@ def parse_rule(text: str) -> RuleAST:
                     f"line {line_no}, column 6: missing predicate after 'when'"
                 )
             for part in _split_conjunction(rest, line_no, line.find(rest) + 1):
+                # Hardening: cap predicates per rule.
+                if len(when) + len(must_not) >= MAX_PREDICATES_PER_RULE:
+                    raise TeacherError(
+                        f"line {line_no}, column 1: rule exceeds "
+                        f"{MAX_PREDICATES_PER_RULE} predicates total"
+                    )
                 when.append(_parse_predicate(part, line_no, line.find(rest) + 1))
         elif keyword == "must_not":
             rest = line[len("must_not"):].strip()
@@ -213,6 +231,12 @@ def parse_rule(text: str) -> RuleAST:
                     f"line {line_no}, column 10: missing predicate after 'must_not'"
                 )
             for part in _split_conjunction(rest, line_no, line.find(rest) + 1):
+                # Hardening: cap predicates per rule.
+                if len(when) + len(must_not) >= MAX_PREDICATES_PER_RULE:
+                    raise TeacherError(
+                        f"line {line_no}, column 1: rule exceeds "
+                        f"{MAX_PREDICATES_PER_RULE} predicates total"
+                    )
                 must_not.append(_parse_predicate(part, line_no, line.find(rest) + 1))
         elif keyword == "properties":
             rest = line[len("properties"):].strip()
@@ -246,6 +270,12 @@ def parse_rule(text: str) -> RuleAST:
             inner = rest[1:-1].strip()
             if inner:
                 actions = [item.strip() for item in inner.split(",") if item.strip()]
+                # Hardening: cap actions per rule.
+                if len(actions) > MAX_ACTIONS_PER_RULE:
+                    raise TeacherError(
+                        f"line {line_no}, column 9: rule exceeds "
+                        f"{MAX_ACTIONS_PER_RULE} actions"
+                    )
                 for action in actions:
                     if not re.match(r"^[A-Za-z_]\w*$", action):
                         raise TeacherError(

@@ -18,6 +18,14 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+# Universal hardening bounds (Section 19: resource safety under load).
+MAX_OBSERVATIONS = 10000
+MAX_PATTERN_TABLE_ENTRIES = 5000
+MAX_STRATEGY_SHIFTS = 1000
+MAX_NEAREST_SCAN = 2000
+PREDICTION_CONFIDENCE_FLOOR = 0.0
+PREDICTION_CONFIDENCE_CAP = 1.0
+
 
 @dataclass
 class AgentObservation:
@@ -102,6 +110,9 @@ class AgentModel:
                 pattern_key=key,
             )
         )
+        # Hardening: cap observations list to prevent unbounded growth.
+        if len(self.observations) > MAX_OBSERVATIONS:
+            self.observations = self.observations[-MAX_OBSERVATIONS:]
         self.pattern_counts[action] = self.pattern_counts.get(action, 0) + 1
         self.outcome_counts[outcome] = self.outcome_counts.get(outcome, 0) + 1
         entry = self.pattern_table.setdefault(
@@ -113,6 +124,13 @@ class AgentModel:
             entry["outcome_counts"].get(outcome, 0) + 1
         )
         entry["last_seen"] = now
+        # Hardening: cap pattern_table entries.
+        if len(self.pattern_table) > MAX_PATTERN_TABLE_ENTRIES:
+            oldest_key = min(
+                self.pattern_table,
+                key=lambda k: self.pattern_table[k].get("last_seen", 0.0),
+            )
+            self.pattern_table.pop(oldest_key, None)
 
         if self._pending_prediction is not None:
             predicted = self._pending_prediction
@@ -186,7 +204,12 @@ class AgentModel:
             return None, 0.0
         best_key: str | None = None
         best_distance: float | None = None
+        # Hardening: bound the scan to avoid O(n) blowup on large tables.
+        scanned = 0
         for candidate_key in sorted(self.pattern_table):
+            if scanned >= MAX_NEAREST_SCAN:
+                break
+            scanned += 1
             if candidate_key == key:
                 continue
             try:
@@ -271,7 +294,12 @@ class AgentModel:
             self._pending_state_hash = state_hash
             self._pending_pattern_key = lookup_key
             self._pending_episode_id = ""
-        return result
+        # Hardening: clamp confidence to [0, 1].
+        if result[1] is not None:
+            clamped = max(PREDICTION_CONFIDENCE_FLOOR, min(PREDICTION_CONFIDENCE_CAP, float(result[1])))
+        else:
+            clamped = 0.0
+        return (result[0], clamped, basis)
 
     def predict(
         self,
@@ -302,6 +330,9 @@ class AgentModel:
                 timestamp=time.time(),
             )
         )
+        # Hardening: cap strategy_shifts list.
+        if len(self.strategy_shifts) > MAX_STRATEGY_SHIFTS:
+            self.strategy_shifts = self.strategy_shifts[-MAX_STRATEGY_SHIFTS:]
 
     def update_accuracy(self, correct: int, total: int) -> None:
         if total > 0:
@@ -324,6 +355,7 @@ def derive_intentions(
     Intentions are always derived, never stored as truth; if no rule applies
     the list is empty.
     """
+    MAX_INTENTIONS = 64
     if profile is not None:
         hook = getattr(profile, "infer_intentions", None)
         if callable(hook):
@@ -333,6 +365,8 @@ def derive_intentions(
                 raw = []
             result: list[dict[str, Any]] = []
             for item in raw or []:
+                if len(result) >= MAX_INTENTIONS:
+                    break
                 if isinstance(item, dict):
                     result.append(dict(item))
             return result
@@ -340,10 +374,14 @@ def derive_intentions(
     objects = getattr(world, "objects", None) or {}
     if isinstance(objects, dict):
         for obj in objects.values():
+            if len(intentions) >= MAX_INTENTIONS:
+                break
             if getattr(obj, "agent_id", None) != agent_id:
                 continue
             raw = getattr(obj, "intentions", None) or []
             for item in raw:
+                if len(intentions) >= MAX_INTENTIONS:
+                    break
                 if isinstance(item, dict):
                     intentions.append(dict(item))
     return intentions

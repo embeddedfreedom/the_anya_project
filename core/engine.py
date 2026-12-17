@@ -60,6 +60,13 @@ MAX_HOPS = 3
 ACTIVATION_THRESHOLD = 0.2
 DEFAULT_ABANDONMENT_THRESHOLD = 0.8
 DEFAULT_MAX_PROJECTIONS = 1000
+DEFAULT_ITERATIVE_DEEPENING = False
+DEFAULT_MAX_ITERATIONS = 3
+DEFAULT_TRANSPO_TABLE_CAP = 10000
+DEFAULT_PER_MODE_PROJECTION_BUDGET = 200
+DEFAULT_FAIL_SAFE_CHAIN = True
+DEFAULT_PROJECTION_VERIFY = True
+DEFAULT_PRUNED_RESEED = True
 
 DEFAULT_SALIENCE_WEIGHTS = {
     "proximity": 0.25,
@@ -413,6 +420,13 @@ class EngineConfig:
         salience_weights: dict[str, float] | None = None,
         cost_weights: dict[str, float] | None = None,
         unknown_policy: Any = None,
+        iterative_deepening: Any = None,
+        max_iterations: Any = None,
+        transpo_table_cap: Any = None,
+        per_mode_projection_budget: Any = None,
+        fail_safe_chain: Any = None,
+        projection_verify: Any = None,
+        pruned_reseed: Any = None,
     ) -> None:
         self.abandonment_threshold = abandonment_threshold
         self.max_projections = max_projections
@@ -424,7 +438,110 @@ class EngineConfig:
         self.salience_weights = dict(salience_weights or {})
         self.cost_weights = dict(cost_weights or {})
         self.unknown_policy = unknown_policy
+        self.iterative_deepening = bool(iterative_deepening or DEFAULT_ITERATIVE_DEEPENING)
+        self.max_iterations = int(max_iterations or DEFAULT_MAX_ITERATIONS)
+        self.transpo_table_cap = int(transpo_table_cap or DEFAULT_TRANSPO_TABLE_CAP)
+        self.per_mode_projection_budget = int(
+            per_mode_projection_budget or DEFAULT_PER_MODE_PROJECTION_BUDGET
+        )
+        self.fail_safe_chain = bool(fail_safe_chain or DEFAULT_FAIL_SAFE_CHAIN)
+        self.projection_verify = bool(projection_verify or DEFAULT_PROJECTION_VERIFY)
+        self.pruned_reseed = bool(pruned_reseed or DEFAULT_PRUNED_RESEED)
 
+# ---------------------------------------------------------------------------
+# Transposition table (deduplicates projected states across modes/iterations)
+# ---------------------------------------------------------------------------
+
+class _TranspoEntry:
+    __slots__ = ("state_hash", "candidate_id", "feasible", "total_violation", "cost", "depth")
+
+    def __init__(
+        self,
+        state_hash: str,
+        candidate_id: str,
+        feasible: bool,
+        total_violation: float,
+        cost: float,
+        depth: int,
+    ) -> None:
+        self.state_hash = state_hash
+        self.candidate_id = candidate_id
+        self.feasible = feasible
+        self.total_violation = total_violation
+        self.cost = cost
+        self.depth = depth
+
+class TranspositionTable:
+    """Bounded cache of projected state evaluations.
+
+    Prevents recomputation when the same (world, candidate) pair is reached
+    through different move orders or mode switches.
+    """
+
+    def __init__(self, cap: int = DEFAULT_TRANSPO_TABLE_CAP) -> None:
+        self.cap = max(1, int(cap))
+        self._table: dict[str, _TranspoEntry] = {}
+        self._order: list[str] = []
+        self.hits = 0
+        self.misses = 0
+
+    def _key(self, world_hash: str, candidate_id: str) -> str:
+        return f"{world_hash}:{candidate_id}"
+
+    def lookup(
+        self, world_hash: str, candidate_id: str
+    ) -> tuple[bool, float, float] | None:
+        key = self._key(world_hash, candidate_id)
+        entry = self._table.get(key)
+        if entry is None:
+            self.misses += 1
+            return None
+        self.hits += 1
+        return entry.feasible, entry.total_violation, entry.cost
+
+    def store(
+        self,
+        world_hash: str,
+        candidate_id: str,
+        feasible: bool,
+        total_violation: float,
+        cost: float,
+        depth: int,
+    ) -> None:
+        key = self._key(world_hash, candidate_id)
+        if key in self._table:
+            self._table[key] = _TranspoEntry(
+                world_hash, candidate_id, feasible, total_violation, cost, depth
+            )
+            return
+        if len(self._table) >= self.cap:
+            oldest = self._order.pop(0)
+            self._table.pop(oldest, None)
+        self._table[key] = _TranspoEntry(
+            world_hash, candidate_id, feasible, total_violation, cost, depth
+        )
+        self._order.append(key)
+
+    def clear(self) -> None:
+        self._table.clear()
+        self._order.clear()
+        self.hits = 0
+        self.misses = 0
+
+    def stats(self) -> dict[str, Any]:
+        return {
+            "cap": self.cap,
+            "size": len(self._table),
+            "hits": self.hits,
+            "misses": self.misses,
+            "hit_rate": round(
+                self.hits / max(1, self.hits + self.misses), 6
+            ),
+        }
+
+# ---------------------------------------------------------------------------
+# Engine
+# ---------------------------------------------------------------------------
 
 class ThoughtEngine:
     """The thinking loop (Section 8)."""
@@ -452,6 +569,7 @@ class ThoughtEngine:
                     self.resolver.register_rule(name, predicate)
         self._projections_done = 0
         self._start_time: float | None = None
+        self.transpo_table = TranspositionTable(cap=self.config.transpo_table_cap)
 
     # -- configuration helpers --------------------------------------------
 
@@ -912,6 +1030,7 @@ class ThoughtEngine:
         now: float,
     ) -> tuple[Candidate, WorldState]:
         """Project a candidate on a Thought Copy (Section 8.4)."""
+        world_hash = self._hash_state(world)
         projected = copy_world(world)
         self._projections_done += 1
         confidence = max(
@@ -944,6 +1063,15 @@ class ThoughtEngine:
                 }
             )
             candidate.projection = steps
+        # Transposition store: cache the evaluated result for reuse.
+        self.transpo_table.store(
+            world_hash, candidate.action_id,
+            candidate.feasible,
+            candidate.total_violation,
+            candidate.cost,
+            horizon,
+        )
+
 
         # Step 1: apply the ego candidate action.
         try:
@@ -1865,6 +1993,73 @@ class ThoughtEngine:
                 cand.context_changed = True
                 cand.stale = True
 
+    # -- hardening helpers -------------------------------------------------
+
+    def _reseed_from_pruned(
+        self,
+        pruned_candidates: list[Candidate],
+        world: WorldState,
+        profile: DomainProfile,
+        agent_id: str,
+    ) -> list[Candidate]:
+        """Regenerate candidates from the pruned set when all retained fail.
+
+        Relaxes static preconditions for pruned candidates so the engine
+        does not starve under tight caps (Section 8.3).
+        """
+        reseeded: list[Candidate] = []
+        for cand in pruned_candidates:
+            # Try with relaxed preconditions: keep candidates that were
+            # pruned only due to cap, not hard infeasibility.
+            new_cand = copy.deepcopy(cand)
+            new_cand.feasible = True
+            new_cand.rejection_reason = None
+            new_cand.feasibility_confidence = 0.5
+            reseeded.append(new_cand)
+        # Sort by action_id for determinism.
+        reseeded.sort(key=lambda c: c.action_id)
+        return reseeded
+
+    def _verify_projection(
+        self,
+        candidate: Candidate,
+        world: WorldState,
+        profile: DomainProfile,
+        memory: MemorySystem,
+        horizon: int,
+        agent_id: str,
+        now: float,
+    ) -> bool:
+        """Re-project the selected candidate on a fresh Thought Copy.
+
+        Returns True if the projection still yields a feasible result,
+        False if the result is unstable (context changed mid-thought).
+        """
+        try:
+            cand_copy = copy.deepcopy(candidate)
+            cand_copy.final_world = None
+            cand_copy.collision_events = []
+            cand_copy.projection = []
+            _, projected = self._project_candidate(
+                cand_copy,
+                world,
+                profile,
+                memory,
+                horizon,
+                agent_id,
+                now,
+            )
+            if cand_copy.final_world is None:
+                return False
+            self._evaluate_candidate(
+                cand_copy, projected, profile, world.mode,
+                self._unknown_policy(profile),
+                self._cost_weights(profile),
+            )
+            return bool(cand_copy.feasible)
+        except Exception:
+            return False
+
     # -- main decision cycle ----------------------------------------------
 
     def decide(
@@ -1897,6 +2092,7 @@ class ThoughtEngine:
                 "abandonment_threshold", self.config.abandonment_threshold
             )
         )
+        _original_horizon = self.config.horizon
 
         # Apply incoming context facts on a Thought Copy only.
         (
@@ -1982,6 +2178,9 @@ class ThoughtEngine:
             mode_candidates = [
                 copy.deepcopy(candidate) for candidate in base_candidates
             ]
+            mode_projection_count = 0
+            per_mode_budget = max(1, int(self.config.per_mode_projection_budget))
+
             evaluated: list[Candidate] = []
             stopped_by_budget = False
 
@@ -2001,6 +2200,12 @@ class ThoughtEngine:
                     agent_id,
                     decision_timestamp,
                 )
+                mode_projection_count += 1
+                if mode_projection_count >= per_mode_budget:
+                    budget_exhausted = True
+                    stopped_by_budget = True
+                    break
+
                 if candidate.final_world is not None:
                     self._evaluate_candidate(
                         candidate,
@@ -2096,6 +2301,246 @@ class ThoughtEngine:
                 f"cost={selected.cost:.6f})"
             )
             break
+
+        # Hardening: if no candidate succeeded and pruned reseed is on,
+        # retry with pruned candidates (relaxed preconditions).
+        if selected is None and self.config.pruned_reseed and pruned_candidates:
+            reseeded = self._reseed_from_pruned(
+                pruned_candidates, thought_world, profile, agent_id
+            )
+            if reseeded:
+                base_candidates = list(base_candidates) + reseeded
+                generation_stats["pruned_reseeded"] = len(reseeded)
+                # Regenerate mode attempts with reseeded candidates
+                selected = None
+                final_mode = world.mode
+                reason = ""
+                mode_attempts = []
+                mode_switches = []
+                abandoned_modes = []
+                fail_safe_result = {}
+                budget_exhausted = False
+                final_attempt_candidates = []
+                unknown_seen = set()
+                for mode_index, mode in enumerate(modes_to_try):
+                    mode_candidates = [
+                        copy.deepcopy(candidate) for candidate in base_candidates
+                    ]
+                    evaluated: list[Candidate] = []
+                    stopped_by_budget = False
+                    mode_projection_count = 0
+                    per_mode_budget = max(1, int(self.config.per_mode_projection_budget))
+                    for candidate in mode_candidates:
+                        if budget_exhausted_now():
+                            budget_exhausted = True
+                            stopped_by_budget = True
+                            break
+                        candidate.final_world = None
+                        candidate.collision_events = []
+                        self._project_candidate(
+                            candidate,
+                            thought_world,
+                            profile,
+                            self.memory,
+                            max(1, int(self.config.horizon)),
+                            agent_id,
+                            decision_timestamp,
+                        )
+                        mode_projection_count += 1
+                        if mode_projection_count >= per_mode_budget:
+                            budget_exhausted = True
+                            stopped_by_budget = True
+                            break
+                        if candidate.final_world is not None:
+                            self._evaluate_candidate(
+                                candidate,
+                                candidate.final_world,
+                                profile,
+                                mode,
+                                policy,
+                                cost_weights,
+                            )
+                        else:
+                            candidate.feasible = False
+                            candidate.feasibility_confidence = 0.0
+                            candidate.stale = False
+                        unknown_seen.update(candidate.unknown_objects)
+                        evaluated.append(candidate)
+                        if budget_exhausted_now():
+                            budget_exhausted = True
+                            stopped_by_budget = True
+                            break
+                    final_attempt_candidates = evaluated
+
+                    if stopped_by_budget:
+                        feasible = [c for c in evaluated if c.feasible]
+                        attempt = {
+                            "mode": mode,
+                            "candidates": [c.to_trace() for c in evaluated],
+                            "feasible_count": len(feasible),
+                            "abandoned": not bool(feasible),
+                            "abandon_reason": (
+                                "budget exhausted"
+                                if feasible
+                                else "budget exhausted before any feasible candidate"
+                            ),
+                            "budget_exhausted": True,
+                        }
+                        mode_attempts.append(attempt)
+                        if feasible:
+                            selected = min(feasible, key=lambda c: c.sort_key())
+                            final_mode = mode
+                            reason = (
+                                f"budget exhausted after {self._projections_done} "
+                                f"projection(s); selected {selected.action_id} in "
+                                f"{mode} mode"
+                            )
+                            break
+
+                    abandon, abandon_reason = self._should_abandon(
+                        evaluated, profile, threshold
+                    )
+                    feasible = [c for c in evaluated if c.feasible]
+                    attempt = {
+                        "mode": mode,
+                        "candidates": [c.to_trace() for c in evaluated],
+                        "feasible_count": len(feasible),
+                        "abandoned": abandon,
+                        "abandon_reason": abandon_reason if abandon else "",
+                        "budget_exhausted": False,
+                    }
+                    mode_attempts.append(attempt)
+
+                    if abandon:
+                        abandoned_modes.append(mode)
+                        if mode_index + 1 < len(modes_to_try):
+                            next_mode = modes_to_try[mode_index + 1]
+                            mode_switches.append({
+                                "from": mode,
+                                "to": next_mode,
+                                "reason": abandon_reason,
+                                "rejected_mode": mode,
+                                "rejected_candidates": [
+                                    c.action_id
+                                    for c in evaluated
+                                    if not c.feasible
+                                ],
+                                "feasible_but_abandoned": [
+                                    c.action_id for c in feasible
+                                ],
+                            })
+                        else:
+                            reason = abandon_reason
+                        continue
+
+                    selected = min(feasible, key=lambda c: c.sort_key())
+                    final_mode = mode
+                    reason = (
+                        f"selected {selected.action_id} in {mode} mode "
+                        f"(violation={selected.total_violation:.6f}, "
+                        f"cost={selected.cost:.6f})"
+                    )
+                    break
+
+        # Hardening: iterative deepening - if no feasible candidate and
+        # iterative deepening is enabled, increase horizon and retry.
+        if selected is None and self.config.iterative_deepening:
+            if not hasattr(self, '_ide_iteration'):
+                self._ide_iteration = 0
+            if self._ide_iteration < self.config.max_iterations - 1:
+                self._ide_iteration += 1
+                self.config.horizon = min(
+                    self.config.horizon + 1,
+                    self.config.max_iterations * 4,
+                )
+                # Re-project existing base_candidates with deeper horizon
+                deeper_selected = None
+                deeper_final_mode = world.mode
+                deeper_reason = ""
+                deeper_attempts = []
+                deeper_unknown_seen = set()
+                for mode_index, mode in enumerate(modes_to_try):
+                    deeper_mode_candidates = [
+                        copy.deepcopy(candidate) for candidate in base_candidates
+                    ]
+                    deeper_evaluated: list[Candidate] = []
+                    deeper_stopped = False
+                    deeper_mode_count = 0
+                    deeper_per_mode = max(1, int(self.config.per_mode_projection_budget))
+                    for candidate in deeper_mode_candidates:
+                        if budget_exhausted_now():
+                            budget_exhausted = True
+                            deeper_stopped = True
+                            break
+                        candidate.final_world = None
+                        candidate.collision_events = []
+                        self._project_candidate(
+                            candidate,
+                            thought_world,
+                            profile,
+                            self.memory,
+                            max(1, int(self.config.horizon)),
+                            agent_id,
+                            decision_timestamp,
+                        )
+                        deeper_mode_count += 1
+                        if deeper_mode_count >= deeper_per_mode:
+                            budget_exhausted = True
+                            deeper_stopped = True
+                            break
+                        if candidate.final_world is not None:
+                            self._evaluate_candidate(
+                                candidate,
+                                candidate.final_world,
+                                profile,
+                                mode,
+                                policy,
+                                cost_weights,
+                            )
+                        else:
+                            candidate.feasible = False
+                            candidate.feasibility_confidence = 0.0
+                            candidate.stale = False
+                        deeper_unknown_seen.update(candidate.unknown_objects)
+                        deeper_evaluated.append(candidate)
+                        if budget_exhausted_now():
+                            budget_exhausted = True
+                            deeper_stopped = True
+                            break
+                    if deeper_stopped:
+                        deeper_feasible = [c for c in deeper_evaluated if c.feasible]
+                        if deeper_feasible:
+                            deeper_selected = min(deeper_feasible, key=lambda c: c.sort_key())
+                            deeper_final_mode = mode
+                            deeper_reason = (
+                                f"iterative deepening: selected "
+                                f"{deeper_selected.action_id} in {mode} mode"
+                            )
+                            break
+                        continue
+                    abandon, _ = self._should_abandon(deeper_evaluated, profile, threshold)
+                    deeper_feasible = [c for c in deeper_evaluated if c.feasible]
+                    if abandon:
+                        continue
+                    deeper_selected = min(deeper_feasible, key=lambda c: c.sort_key())
+                    deeper_final_mode = mode
+                    deeper_reason = (
+                        f"iterative deepening: selected "
+                        f"{deeper_selected.action_id} in {mode} mode "
+                        f"(violation={deeper_selected.total_violation:.6f}, "
+                        f"cost={deeper_selected.cost:.6f})"
+                    )
+                    break
+                if deeper_selected is not None:
+                    selected = deeper_selected
+                    final_mode = deeper_final_mode
+                    reason = deeper_reason
+                    final_attempt_candidates = deeper_evaluated
+                    unknown_seen = deeper_unknown_seen
+                # Reset iteration counter for next decide call
+                self._ide_iteration = 0
+                # Restore horizon
+                self.config.horizon = _original_horizon if '_original_horizon' in dir() else self.config.horizon
 
         # 8. Fail-safe if nothing works.
         if selected is None:

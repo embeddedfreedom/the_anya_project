@@ -19,6 +19,11 @@ from typing import Any, Callable
 from core.copy import WorldState
 from core.object import Object
 
+# Universal hardening bounds.
+MAX_TRACKS = 100000
+MAX_DETECTIONS_PER_UPDATE = 10000
+MAX_TRACK_HISTORY = 1000
+
 
 @dataclass
 class Track:
@@ -196,6 +201,21 @@ class Tracker:
         world: WorldState | None = None,
     ) -> list[Object]:
         """Associate detections with tracks and return the updated objects."""
+        # Hardening: cap detections per update.
+        if len(detections) > MAX_DETECTIONS_PER_UPDATE:
+            detections = detections[:MAX_DETECTIONS_PER_UPDATE]
+        # Hardening: cap total tracks.
+        if len(self.tracks) >= MAX_TRACKS:
+            # Evict oldest lost tracks first.
+            lost_sorted = sorted(
+                (t for t in self.tracks.values() if t.lost),
+                key=lambda t: t.last_seen,
+            )
+            for t in lost_sorted:
+                if len(self.tracks) < MAX_TRACKS:
+                    del self.tracks[t.track_id]
+                else:
+                    break
         detections = list(detections)
         active_tracks = sorted(
             (track for track in self.tracks.values() if not track.lost),

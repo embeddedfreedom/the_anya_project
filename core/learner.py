@@ -22,6 +22,15 @@ from typing import Any
 
 from core.memory import Episode, signature_distance
 
+# Universal hardening bounds.
+MAX_PATTERNS = 10000
+MAX_REJECTED_HYPOTHESES = 10000
+MAX_EPISODES_MINED = 100000
+MAX_SUPPORTING_EPISODES = 100000
+MAX_VALIDATION_EPISODES = 100000
+MAX_PROMOTED_CONCEPTS = 10000
+MAX_LEARNER_RULES = 4096
+
 
 def _json_safe(value: Any) -> Any:
     if isinstance(value, dict):
@@ -269,6 +278,9 @@ class AutonomousLearner:
         self.rejected_hypotheses: list[dict[str, Any]] = []
         self._pattern_counter = 0
         self.last_trace: dict[str, Any] = {}
+        # Hardening diagnostics.
+        self._mined_episode_count = 0
+        self._promoted_count = 0
 
     # ------------------------------------------------------------------
     # Seeding / validation / promotion API
@@ -284,9 +296,17 @@ class AutonomousLearner:
         is_hazard: bool = False,
     ) -> Pattern:
         """Seed a pattern from episodes (Section 22, Phase 11)."""
+        # Hardening: cap total patterns.
+        if len(self.patterns) >= MAX_PATTERNS:
+            raise ValueError(f"pattern limit {MAX_PATTERNS} reached")
         self._pattern_counter += 1
         supporting = list(supporting_episode_ids)
         contradicting = list(contradicting_episode_ids or [])
+        # Hardening: cap supporting/contradicting lists.
+        if len(supporting) > MAX_SUPPORTING_EPISODES:
+            supporting = supporting[:MAX_SUPPORTING_EPISODES]
+        if len(contradicting) > MAX_SUPPORTING_EPISODES:
+            contradicting = contradicting[:MAX_SUPPORTING_EPISODES]
 
         total = len(supporting) + len(contradicting)
         precision = len(supporting) / total if total > 0 else 0.0
@@ -472,6 +492,10 @@ class AutonomousLearner:
                 None,
             )
             if existing is None:
+                # Hardening: cap rejected hypotheses.
+                if len(self.rejected_hypotheses) >= MAX_REJECTED_HYPOTHESES:
+                    # Drop oldest rejection to make room.
+                    self.rejected_hypotheses.pop(0)
                 self.rejected_hypotheses.append(rejection)
             else:
                 existing.update(rejection)
@@ -648,6 +672,9 @@ class AutonomousLearner:
 
         Returns one :class:`LearningResult` for each mined hypothesis.
         """
+        # Hardening: cap episodes mined per call.
+        if len(episodes) > MAX_EPISODES_MINED:
+            episodes = episodes[:MAX_EPISODES_MINED]
         ordered = sorted(
             list(episodes),
             key=lambda ep: (
@@ -655,6 +682,7 @@ class AutonomousLearner:
                 _ep_id(ep),
             ),
         )
+        self._mined_episode_count += len(ordered)
         result_trace: dict[str, Any] = {
             "episodes": len(ordered),
             "min_episodes": self.min_episodes,
@@ -693,7 +721,13 @@ class AutonomousLearner:
             groups.setdefault(feature[:3], []).append((episode, feature[3]))
 
         outcomes: list[LearningResult] = []
+        groups_iterated = 0
         for defining in sorted(groups, key=lambda item: json.dumps(_json_safe(item), sort_keys=True)):
+            # Hardening: cap groups iterated per learn call.
+            if groups_iterated >= MAX_LEARNER_RULES:
+                result_trace.setdefault("groups_truncated", True)
+                break
+            groups_iterated += 1
             members = groups[defining]
             group_support = len(members)
             if group_support < self.min_support:
@@ -756,20 +790,25 @@ class AutonomousLearner:
 
             result = self.validate_pattern(pattern.id, validation)
             if result.status == "validated" and auto_promote:
-                promoted = self.promote_pattern(
-                    pattern.id,
-                    book=book,
-                    memory=memory,
-                    hazard_constraints=hazard_constraints,
-                    domain_profile=domain_profile,
-                )
-                result.status = "promoted"
-                result.trace["status"] = "promoted"
-                result.trace["promoted_to"] = pattern.promoted_to
-                result.trace["promotion_kind"] = (
-                    "hazard_constraint" if is_hazard else "concept"
-                )
-                result.trace["promoted_object"] = type(promoted).__name__ if promoted is not None else None
+                # Hardening: cap promoted concepts.
+                if self._promoted_count >= MAX_PROMOTED_CONCEPTS:
+                    result.trace["promotion_skipped"] = "promotion limit reached"
+                else:
+                    promoted = self.promote_pattern(
+                        pattern.id,
+                        book=book,
+                        memory=memory,
+                        hazard_constraints=hazard_constraints,
+                        domain_profile=domain_profile,
+                    )
+                    result.status = "promoted"
+                    result.trace["status"] = "promoted"
+                    result.trace["promoted_to"] = pattern.promoted_to
+                    result.trace["promotion_kind"] = (
+                        "hazard_constraint" if is_hazard else "concept"
+                    )
+                    result.trace["promoted_object"] = type(promoted).__name__ if promoted is not None else None
+                    self._promoted_count += 1
             outcomes.append(result)
             result_trace["results"].append(dict(result.trace))
 

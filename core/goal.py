@@ -10,6 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable
 
+# Universal hardening bounds.
+MAX_GOALS = 1024
+MAX_DECOMPOSITION_DEPTH = 32
+
 
 @dataclass
 class Goal:
@@ -59,6 +63,9 @@ class GoalStack:
 
     def push(self, goal: Any) -> None:
         """Add a goal or update an existing one with the same id."""
+        # Hardening: cap total goals.
+        if len(self.goals) >= MAX_GOALS:
+            return
         gid = getattr(goal, "id", None)
         for index, existing in enumerate(self.goals):
             if gid is not None and getattr(existing, "id", None) == gid:
@@ -71,14 +78,20 @@ class GoalStack:
         parent_id: str,
         children: Iterable[Any],
         mode: str | None = None,
+        _depth: int = 0,
     ) -> list[Any]:
         """Attach child goals inheriting priority and mode (Section 13.2)."""
+        # Hardening: bound decomposition depth to prevent runaway recursion.
+        if _depth >= MAX_DECOMPOSITION_DEPTH:
+            return []
         parent = next(
             (g for g in self.goals if getattr(g, "id", None) == parent_id),
             None,
         )
         created: list[Any] = []
         for child in children:
+            if len(self.goals) >= MAX_GOALS:
+                break
             if parent is not None:
                 child.parent_goal = parent_id
                 child.priority = getattr(parent, "priority", child.priority)
@@ -88,6 +101,12 @@ class GoalStack:
                     child.mode = getattr(parent, "mode", "")
             self.push(child)
             created.append(child)
+            # Recursively decompose children if they have their own children.
+            child_children = getattr(child, "_children", None) or []
+            if child_children:
+                created.extend(
+                    self.decompose(getattr(child, "id", ""), child_children, mode, _depth + 1)
+                )
         return created
 
     def mark(self, goal_id: str, status: str) -> Any | None:

@@ -16,6 +16,11 @@ import copy
 from dataclasses import dataclass, field
 from typing import Any
 
+# Universal hardening bounds.
+MAX_CONFLICT_RULES = 4096
+MAX_CONFLICT_EVENTS = 1024
+MAX_OBJECTS_PER_WORLD = 100000
+
 
 @dataclass
 class WorldState:
@@ -82,6 +87,9 @@ class ConflictResolver:
         self._handlers: dict[str, Any] = {}
 
     def register_rule(self, name: str, predicate: Any) -> None:
+        # Hardening: cap registered conflict rules.
+        if len(self._conflict_rules) >= MAX_CONFLICT_RULES:
+            return
         self._conflict_rules[name] = predicate
 
     def register_handler(self, name: str, handler: Any) -> None:
@@ -98,10 +106,27 @@ class ConflictResolver:
         Returns a ConflictResolution with ``feasible=False`` if any hard
         conflict is found, and ``confidence_penalty`` for soft events.
         """
+        # Hardening: bound object count per world copy.
+        if len(world.objects) > MAX_OBJECTS_PER_WORLD:
+            return ConflictResolution(
+                feasible=False,
+                conflicts=[
+                    ConflictEvent(
+                        rule="world_size_limit",
+                        reason=f"world exceeds {MAX_OBJECTS_PER_WORLD} objects",
+                        objects=[],
+                        values={},
+                        severity="hard",
+                    )
+                ],
+                confidence_penalty=0.0,
+            )
         conflicts: list[ConflictEvent] = []
         confidence_penalty = 0.0
 
         for name in sorted(self._conflict_rules):
+            if len(conflicts) >= MAX_CONFLICT_EVENTS:
+                break
             predicate = self._conflict_rules[name]
             try:
                 triggered, reason, values = predicate(world, candidate, agent_id)

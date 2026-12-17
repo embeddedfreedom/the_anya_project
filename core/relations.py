@@ -29,6 +29,11 @@ CORE_RELATION_NAMES = frozenset(
     }
 )
 
+# Universal hardening bounds.
+MAX_RELATION_VOCAB = 4096
+MAX_OBJECTS_FOR_RELATION_DERIVATION = 50000
+MAX_RELATION_TARGETS = 4096
+
 
 def _same_agent(world: WorldState, a: Any, b: Any) -> bool:
     return a.agent_id is not None and a.agent_id == b.agent_id
@@ -65,9 +70,17 @@ def derive_relations(
     built-ins.
     """
     objects = sorted(world.objects.values(), key=lambda obj: obj.id)
+    # Hardening: cap object count for relation derivation.
+    if len(objects) > MAX_OBJECTS_FOR_RELATION_DERIVATION:
+        objects = objects[:MAX_OBJECTS_FOR_RELATION_DERIVATION]
     vocabulary: dict[str, Any] = dict(CORE_RELATIONS)
     if profile is not None:
-        vocabulary.update(profile.relation_vocabulary)
+        profile_vocab = profile.relation_vocabulary
+        if len(profile_vocab) > MAX_RELATION_VOCAB:
+            profile_vocab = dict(
+                list(profile_vocab.items())[:MAX_RELATION_VOCAB]
+            )
+        vocabulary.update(profile_vocab)
 
     relations: dict[str, dict[str, list[str]]] = {}
     for name in sorted(vocabulary):
@@ -79,6 +92,9 @@ def derive_relations(
                 for b in objects
                 if a.id != b.id and predicate(world, a, b)
             )
+            # Hardening: cap relation targets per object per relation.
+            if len(targets) > MAX_RELATION_TARGETS:
+                targets = targets[:MAX_RELATION_TARGETS]
             entry[name] = targets
 
     for obj in objects:

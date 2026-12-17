@@ -5,6 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+# Universal hardening bounds.
+MAX_MODES = 4096
+MAX_TRANSITIONS_PER_MODE = 256
+MAX_REACHABLE_MODES = 1024
+
 
 def validate_mode(mode: Any) -> None:
     mode_id = getattr(mode, "id", None) if not isinstance(mode, dict) else mode.get("id")
@@ -39,6 +44,9 @@ def _field(mode: Any, name: str, default: Any) -> Any:
 
 def mode_graph(modes: dict[str, Any] | None) -> dict[str, Any]:
     """Validate and return the profile's mode table."""
+    # Hardening: cap total modes.
+    if modes is not None and len(modes) > MAX_MODES:
+        raise ValueError(f"mode table exceeds {MAX_MODES} modes")
     result: dict[str, Any] = {}
     for mode_id, mode in (modes or {}).items():
         validate_mode(mode)
@@ -49,7 +57,11 @@ def mode_graph(modes: dict[str, Any] | None) -> dict[str, Any]:
                 f"mode key {mode_id!r} does not match record id {declared_id!r}"
             )
     for mode_id, mode in result.items():
-        for target in _field(mode, "allowed_transitions", []) or []:
+        transitions = _field(mode, "allowed_transitions", []) or []
+        # Hardening: cap transitions per mode.
+        if len(transitions) > MAX_TRANSITIONS_PER_MODE:
+            transitions = transitions[:MAX_TRANSITIONS_PER_MODE]
+        for target in transitions:
             if target not in result:
                 raise ValueError(
                     f"mode {mode_id!r} transitions to unknown mode {target!r}"
@@ -75,23 +87,30 @@ def reachable_modes(
         for name in fallback or []:
             if name not in ordered:
                 ordered.append(name)
-        return ordered
+        return ordered[:MAX_REACHABLE_MODES]
 
     ordered = [current_mode]
     queue = [current_mode]
+    visited = {current_mode}
     while queue:
         name = queue.pop(0)
         record = graph.get(name)
         if record is None:
             continue
         for target in _field(record, "allowed_transitions", []) or []:
-            if target not in ordered and target in graph:
+            if target not in visited and target in graph:
+                visited.add(target)
                 ordered.append(target)
                 queue.append(target)
+                # Hardening: cap reachable modes.
+                if len(ordered) >= MAX_REACHABLE_MODES:
+                    return ordered
     if fallback:
         for name in fallback:
             if name not in ordered and (not graph or name in graph):
                 ordered.append(name)
+                if len(ordered) >= MAX_REACHABLE_MODES:
+                    break
     return ordered
 
 

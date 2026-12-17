@@ -24,6 +24,14 @@ CANONICAL_PRIMITIVES = frozenset(
     }
 )
 
+# Universal hardening bounds.
+MAX_ACTION_SCHEMAS = 4096
+MAX_CONFLICT_RULES = 4096
+MAX_CONSTRAINTS = 4096
+MAX_SIGNATURE_CHANNELS = 256
+MAX_CONFIG_KEYS = 1024
+MAX_RELATION_VOCAB = 4096
+
 Predicate = Callable[[Any, dict[str, Any]], tuple[bool, str]]
 Effect = Callable[[Any], None]
 
@@ -141,6 +149,35 @@ class DomainProfile:
     )
     fail_safe: str = ""
     configuration: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # Hardening: validate collection sizes.
+        if not self.name:
+            raise ValueError("DomainProfile.name must be non-empty")
+        if len(self.action_schemas) > MAX_ACTION_SCHEMAS:
+            raise ValueError(
+                f"action_schemas exceeds {MAX_ACTION_SCHEMAS} entries"
+            )
+        if len(self.conflict_rules) > MAX_CONFLICT_RULES:
+            raise ValueError(
+                f"conflict_rules exceeds {MAX_CONFLICT_RULES} entries"
+            )
+        if len(self.constraints) > MAX_CONSTRAINTS:
+            raise ValueError(
+                f"constraints exceeds {MAX_CONSTRAINTS} entries"
+            )
+        if len(self.signature_channels) > MAX_SIGNATURE_CHANNELS:
+            raise ValueError(
+                f"signature_channels exceeds {MAX_SIGNATURE_CHANNELS} entries"
+            )
+        if len(self.configuration) > MAX_CONFIG_KEYS:
+            raise ValueError(
+                f"configuration exceeds {MAX_CONFIG_KEYS} keys"
+            )
+        if len(self.relation_vocabulary) > MAX_RELATION_VOCAB:
+            raise ValueError(
+                f"relation_vocabulary exceeds {MAX_RELATION_VOCAB} entries"
+            )
 
     def canonical_state(self, state: dict[str, Any]) -> Any:
         """Return the canonical JSON-compatible representation of ``domain_state``."""

@@ -1,5 +1,9 @@
 """Error hierarchy (Section 9.9)."""
 
+# Universal hardening bounds.
+MAX_ERROR_MESSAGE_LENGTH = 4096
+MAX_ERROR_PATH_LENGTH = 4096
+
 
 class AnyaError(Exception):
     """Base class for all ANYA errors."""
@@ -25,9 +29,9 @@ class PersistenceError(AnyaError):
         record_type: str | None = None,
     ) -> None:
         super().__init__(message)
-        self.message = message
+        self.message = str(message)[:MAX_ERROR_MESSAGE_LENGTH]
         self.critical = bool(critical)
-        self.path = path
+        self.path = str(path)[:MAX_ERROR_PATH_LENGTH] if path else None
         self.line = line
         self.record_type = record_type
 
@@ -43,9 +47,10 @@ class ProjectionError(AnyaError):
         action_id: str | None = None,
     ) -> None:
         super().__init__(message)
+        self.message = str(message)[:MAX_ERROR_MESSAGE_LENGTH]
         self.step = step
-        self.exception_type = exception_type
-        self.action_id = action_id
+        self.exception_type = str(exception_type)[:256] if exception_type else None
+        self.action_id = str(action_id)[:256] if action_id else None
 
 
 class PluginError(AnyaError):

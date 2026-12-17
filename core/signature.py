@@ -34,6 +34,11 @@ DEFAULT_DISTANCE_THRESHOLD = 0.3
 DEFAULT_MIN_CONFIDENCE = 0.5
 EPSILON = 1e-12
 
+# Universal hardening bounds.
+MAX_CHANNEL_LENGTH = 65536
+MAX_SIGNATURE_CHANNELS = 256
+MAX_VECTOR_ELEMENTS = 262144
+
 
 # ---------------------------------------------------------------------------
 # Channel validation and matching (Section 11.4 / 11.5)
@@ -53,10 +58,18 @@ def clip01(value: float) -> float:
 def normalize_channel(values: Iterable[float], length: int | None = None) -> list[float]:
     """Clip a vector to [0, 1] and optionally enforce its declared length."""
     result = [clip01(float(value)) for value in values]
-    if length is not None and len(result) != length:
-        raise ValueError(
-            f"channel length mismatch: expected {length}, got {len(result)}"
-        )
+    # Hardening: cap vector size.
+    if len(result) > MAX_VECTOR_ELEMENTS:
+        result = result[:MAX_VECTOR_ELEMENTS]
+    if length is not None:
+        if length > MAX_CHANNEL_LENGTH:
+            raise ValueError(
+                f"channel length {length} exceeds {MAX_CHANNEL_LENGTH}"
+            )
+        if len(result) != length:
+            raise ValueError(
+                f"channel length mismatch: expected {length}, got {len(result)}"
+            )
     return result
 
 
@@ -114,6 +127,9 @@ def channel_distance(
     if len(a) == 0:
         return None
     n = len(a)
+    # Hardening: cap distance computation length.
+    if n > MAX_VECTOR_ELEMENTS:
+        n = MAX_VECTOR_ELEMENTS
     if weights is not None and len(weights) != n:
         raise ValueError("weights length must match vectors")
     if valid_components is not None and len(valid_components) != n:

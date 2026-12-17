@@ -50,8 +50,17 @@ REJECTED_HYPOTHESIS_RECORD_TYPE = "rejected_hypothesis"
 # Critical files (Section 9.8): failing to load these means SAFE_MODE.
 CRITICAL_FILES = frozenset({"concepts.json", "constraints.json", "modes.json"})
 
+# Universal hardening bounds.
+MAX_RECORDS_PER_FILE = 100000
+MAX_RECORD_SIZE_BYTES = 1048576  # 1 MiB per record
+MAX_JSONL_LINES = 1000000
+MAX_CORRUPTION_LOG_LINES = 100000
+
 SAFE_MODE = False
 SAFE_MODE_REASON = ""
+
+# Corruption log hardening counter.
+_quarantine_count = 0
 
 
 def enter_safe_mode(reason: str) -> None:
@@ -141,6 +150,10 @@ def _quarantine(
     corruption_log: str | None = None,
 ) -> None:
     """Append one quarantined record description to corruption.log."""
+    global _quarantine_count
+    # Hardening: cap quarantine writes.
+    if _quarantine_count >= MAX_CORRUPTION_LOG_LINES:
+        return
     log_path = _corruption_log_path(path, corruption_log)
     entry = {
         "path": path,
@@ -155,6 +168,7 @@ def _quarantine(
             fh.write(json.dumps(entry, sort_keys=True, ensure_ascii=True) + "\n")
             fh.flush()
             os.fsync(fh.fileno())
+        _quarantine_count += 1
     except OSError:
         # Corruption logging must never crash the load; the original
         # PersistenceError/record skip still carries the reason.
@@ -660,8 +674,20 @@ def _load_jsonl_records(
         ) from exc
 
     with fh:
+        lines_processed = 0
         for line_number, raw_line in enumerate(fh, start=1):
+            # Hardening: cap lines processed per file.
+            if lines_processed >= MAX_JSONL_LINES:
+                corrupted += 1
+                _quarantine(
+                    path,
+                    f"line {line_number}: file exceeds {MAX_JSONL_LINES} lines",
+                    line=line_number,
+                    corruption_log=corruption_log,
+                )
+                continue
             line = raw_line.strip()
+            lines_processed += 1
             if not line:
                 continue
             try:

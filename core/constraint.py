@@ -11,6 +11,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+# Universal hardening bounds.
+MAX_CONSTRAINT_RECORDS = 10000
+MAX_PRECEDENCE_CATEGORIES = 256
+
 
 @dataclass
 class Constraint:
@@ -112,6 +116,10 @@ def evaluate_constraint(
         constraint.get("weight", 1.0) if isinstance(constraint, dict)
         else getattr(constraint, "weight", 1.0)
     )
+    # Hardening: clamp weight to non-negative finite range.
+    if weight != weight:  # NaN
+        weight = 1.0
+    weight = max(0.0, min(weight, 1e6))
     default_hard = bool(
         constraint.get("hard", True) if isinstance(constraint, dict)
         else getattr(constraint, "hard", True)
@@ -138,6 +146,10 @@ def evaluate_constraint(
             violation = 1.0
             error = f"{type(exc).__name__}: {exc}"
             detail = f"constraint evaluation failed: {error}"
+    # Hardening: clamp violation to [0,1].
+    if violation != violation:  # NaN
+        violation = 1.0
+    violation = max(0.0, min(1.0, violation))
     record: dict[str, Any] = {
         "id": cid,
         "category": category,
@@ -155,11 +167,17 @@ def evaluate_constraint(
 
 def aggregate_violations(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute raw and normalized weighted violation (Section 14.4)."""
+    # Hardening: cap records processed to prevent O(n) blowup.
+    records = records[:MAX_CONSTRAINT_RECORDS]
     raw = 0.0
     weight_total = 0.0
     for record in records:
         weight = float(record.get("weight", 1.0)) or 0.0
         violation = float(record.get("violation", 0.0)) or 0.0
+        if weight != weight:  # NaN
+            weight = 0.0
+        if violation != violation:  # NaN
+            violation = 1.0
         raw += weight * violation
         weight_total += abs(weight)
     normalized = raw / weight_total if weight_total > 0.0 else 0.0
@@ -176,6 +194,9 @@ def precedence_order(
 ) -> list[Any]:
     """Order constraints with hard ones first, then category precedence."""
     order = list(precedence or ["physical", "contextual", "personal"])
+    # Hardening: cap precedence categories.
+    if len(order) > MAX_PRECEDENCE_CATEGORIES:
+        order = order[:MAX_PRECEDENCE_CATEGORIES]
 
     def key(item: tuple[int, Any]) -> tuple:
         index, constraint = item

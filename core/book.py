@@ -57,6 +57,10 @@ class Concept:
     updated_at: float = 0.0
     valid_until: float | None = None
     validation_stats: dict[str, Any] = field(default_factory=dict)
+    # Hardening diagnostics.
+    match_count: int = 0
+    dispute_count: int = 0
+    rejection_count: int = 0
 
     def _has_valid_signature_channel(self) -> bool:
         return any(
@@ -73,6 +77,22 @@ class Concept:
         if self.recognizer_spec is not None:
             count += 1
         return count
+
+    def is_expired(self, now: float | None = None) -> bool:
+        """Hardening: concept has expired past its valid_until."""
+        if self.valid_until is None:
+            return False
+        now = time.time() if now is None else float(now)
+        return now > float(self.valid_until)
+
+    def record_match(self) -> None:
+        self.match_count += 1
+
+    def record_dispute(self) -> None:
+        self.dispute_count += 1
+
+    def record_rejection(self) -> None:
+        self.rejection_count += 1
 
 
 @dataclass
