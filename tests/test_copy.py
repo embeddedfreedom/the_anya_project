@@ -6,11 +6,13 @@ from core.copy import (
     ConflictResolver,
     WorldState,
     copy_world,
-    double_booked_resource,
-    missed_deadline,
     same_agent_two_actions,
 )
 from core.object import Object
+from domains.scheduling.conflict_rules import (
+    double_booked_resource,
+    missed_deadline,
+)
 
 
 class ThoughtCopyTests(unittest.TestCase):

@@ -5,10 +5,9 @@ recorded. Also hosts the conflict resolver: detects conflicts between
 projected actions and the current world state, rejects or records them,
 and traces the exact rule and values.
 
-Conflict resolver is domain-agnostic: physical geometry conflicts
-(rigid-rigid, rigid-deformable, same-agent, ego-vs-opponent, attached bodies)
-and non-physical conflicts (double-booked resource, missed deadline,
-dependency cycle) are handled through registered conflict rules.
+The conflict resolver is domain-agnostic: every domain registers its own
+conflict rules (through ``ConflictResolver.register_rule`` or the domain
+profile's ``conflict_rules`` list). The core contains no built-in rules.
 """
 
 from __future__ import annotations
@@ -70,10 +69,10 @@ class ConflictResolution:
 class ConflictResolver:
     """Detects and resolves conflicts over projected actions.
 
-    The resolver is domain-neutral. Physical domains register geometry
-    rules; non-physical domains (scheduling, chess, Go) register their own
-    conflict predicates. The resolution procedure is the same for all:
-    detect, reject or record, trace the exact rule and values.
+    The resolver is domain-neutral. Each domain registers its own conflict
+    predicates (see ``DomainProfile.conflict_rules``). The resolution
+    procedure is the same for all: detect, reject or record, trace the exact
+    rule and values.
     """
 
     def __init__(self) -> None:
@@ -144,11 +143,6 @@ class ConflictResolver:
         )
 
 
-# ---------------------------------------------------------------------------
-# Built-in conflict rules (domain-agnostic, overridable by profile)
-# ---------------------------------------------------------------------------
-
-
 def _obj_field(obj: Any, key: str, default: Any = None) -> Any:
     if isinstance(obj, dict):
         return obj.get(key, default)
@@ -173,81 +167,3 @@ def same_agent_two_actions(
                     {"objects": [candidate.get("agent_id", agent_id), _oid]},
                 )
     return False, "", {}
-
-
-def double_booked_resource(
-    world: WorldState, candidate: dict[str, Any], agent_id: str | None
-) -> tuple[bool, str, dict[str, Any]]:
-    """Scheduling: a job cannot overlap another booking on the same resource."""
-    if candidate.get("action") != "move":
-        return False, "", {}
-    resource = candidate.get("resource")
-    start = candidate.get("start")
-    duration = candidate.get("duration", 0)
-    job_id = candidate.get("job_id")
-    if resource is None or start is None:
-        return False, "", {}
-
-    finish = start + duration
-    conflicting: list[str] = []
-    for oid, obj in world.objects.items():
-        state = _obj_field(obj, "domain_state", {})
-        if oid == job_id:
-            continue
-        if state.get("resource") != resource:
-            continue
-        other_start = state.get("start", 0)
-        other_duration = state.get("duration", 0)
-        other_end = other_start + other_duration
-        if start < other_end and other_start < finish:
-            conflicting.append(oid)
-
-    if conflicting:
-        return (
-            True,
-            f"double-booked resource {resource} at t={start}..{finish}",
-            {
-                "objects": [job_id] + conflicting,
-                "resource": resource,
-                "start": start,
-                "finish": finish,
-                "conflicting_jobs": conflicting,
-            },
-        )
-    return False, "", {}
-
-
-def missed_deadline(
-    world: WorldState, candidate: dict[str, Any], agent_id: str | None
-) -> tuple[bool, str, dict[str, Any]]:
-    """Scheduling: a job finishing after its deadline is infeasible."""
-    if candidate.get("action") != "move":
-        return False, "", {}
-    state = world.objects.get(candidate.get("job_id", ""))
-    if state is None:
-        return False, "", {}
-    domain_state = _obj_field(state, "domain_state", {})
-    start = candidate.get("start", domain_state.get("start", 0))
-    duration = candidate.get("duration", domain_state.get("duration", 0))
-    deadline = domain_state.get("deadline")
-    if deadline is None:
-        return False, "", {}
-    finish = start + duration
-    if finish > deadline:
-        return (
-            True,
-            f"missed deadline: finish t={finish} > deadline t={deadline}",
-            {
-                "objects": [candidate.get("job_id")],
-                "job_id": candidate.get("job_id"),
-                "deadline": deadline,
-                "finish": finish,
-            },
-        )
-    return False, "", {}
-
-
-# Register built-in rules on a default resolver instance.
-DEFAULT_RESOLVER = ConflictResolver()
-DEFAULT_RESOLVER.register_rule("double_booked_resource", double_booked_resource)
-DEFAULT_RESOLVER.register_rule("missed_deadline", missed_deadline)

@@ -1,9 +1,12 @@
-"""Block 1: reader plugin contract (Section 5.1)."""
+"""Block 1: reader plugin contract and plugin lifecycle (Sections 5.1, 9.9)."""
+
+from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.errors import FailSafeRequired, PerceptionError, PluginError
 from core.object import Object
 
 
@@ -25,3 +28,82 @@ class PerceptionPlugin(ABC):
     @abstractmethod
     def read(self, raw_input: Any, context: dict[str, Any]) -> PerceptionResult:
         """Convert raw input into new objects without mutating world or book."""
+
+
+class ReaderRegistry:
+    """Validates and tracks reader plugins, counting consecutive failures.
+
+    Three consecutive degraded/failed frames raise ``FailSafeRequired``
+    (Section 9.9).  A plugin failure disables that plugin for the session.
+    """
+
+    REQUIRED_ATTRIBUTES = ("name", "version", "modalities", "supported_domains")
+
+    def __init__(self) -> None:
+        self.plugins: dict[str, PerceptionPlugin] = {}
+        self.disabled: set[str] = set()
+        self.consecutive_failures = 0
+        self.failure_log: list[dict[str, Any]] = []
+
+    def register(self, plugin: PerceptionPlugin) -> None:
+        for attr in self.REQUIRED_ATTRIBUTES:
+            if not getattr(plugin, attr, None):
+                raise PluginError(
+                    f"reader plugin missing required attribute {attr!r}"
+                )
+        if plugin.name in self.plugins:
+            raise PluginError(f"reader plugin {plugin.name!r} already registered")
+        self.plugins[plugin.name] = plugin
+
+    def select(self, domain: str, modality: str | None = None) -> PerceptionPlugin | None:
+        for name in sorted(self.plugins):
+            plugin = self.plugins[name]
+            if name in self.disabled:
+                continue
+            if domain not in list(plugin.supported_domains):
+                continue
+            if modality is not None and modality not in list(plugin.modalities):
+                continue
+            return plugin
+        return None
+
+    def read(
+        self,
+        domain: str,
+        raw_input: Any,
+        context: dict[str, Any] | None = None,
+        modality: str | None = None,
+    ) -> PerceptionResult:
+        plugin = self.select(domain, modality)
+        if plugin is None:
+            raise PluginError(f"no reader plugin available for {domain!r}")
+        try:
+            result = plugin.read(raw_input, context or {})
+        except Exception as exc:
+            self.disabled.add(plugin.name)
+            self._record_failure(plugin.name, f"{type(exc).__name__}: {exc}")
+            raise PluginError(
+                f"reader plugin {plugin.name!r} failed: {exc}"
+            ) from exc
+
+        if result.degraded or result.errors:
+            self._record_failure(plugin.name, "; ".join(result.errors) or "degraded")
+        else:
+            self.consecutive_failures = 0
+        return result
+
+    def _record_failure(self, plugin_name: str, message: str) -> None:
+        self.consecutive_failures += 1
+        self.failure_log.append(
+            {
+                "plugin": plugin_name,
+                "message": message,
+                "consecutive_failures": self.consecutive_failures,
+            }
+        )
+        if self.consecutive_failures >= 3:
+            raise FailSafeRequired(
+                f"{self.consecutive_failures} consecutive perception failures; "
+                "fail-safe required"
+            )
+        raise PerceptionError(message)

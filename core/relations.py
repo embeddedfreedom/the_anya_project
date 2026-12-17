@@ -18,7 +18,15 @@ from core.copy import WorldState
 from core.profile import DomainProfile
 
 CORE_RELATION_NAMES = frozenset(
-    {"contains", "overlaps", "connected", "supports", "blocks", "same_agent"}
+    {
+        "contains",
+        "overlaps",
+        "connected",
+        "supports",
+        "blocks",
+        "same_agent",
+        "attached_to",
+    }
 )
 
 

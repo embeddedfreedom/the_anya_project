@@ -183,12 +183,9 @@ class TicTacToeDomainTests(unittest.TestCase):
             "square": "1",
             "agent_id": "agent_O",
         }
-        # evaluate_candidate receives the pre-move projected copy.
         projected = copy_world(world)
-        result = evaluate_candidate(projected, cand, "normal")
-        self.assertFalse(result["feasible"])
-        self.assertGreater(len(result["hard_violations"]), 0)
-        self.assertTrue(any("occupied" in v for v in result["hard_violations"]))
+        with self.assertRaises(ValueError):
+            apply_candidate(projected, cand)
 
     def test_evaluate_candidate_accepts_empty_cell(self) -> None:
         """cell_empty passes for a move into an empty cell."""
@@ -202,6 +199,7 @@ class TicTacToeDomainTests(unittest.TestCase):
             "agent_id": "agent_O",
         }
         projected = copy_world(world)
+        apply_candidate(projected, cand)
         result = evaluate_candidate(projected, cand, "normal")
         self.assertTrue(result["feasible"])
         self.assertEqual(len(result["hard_violations"]), 0)
@@ -218,10 +216,31 @@ class TicTacToeDomainTests(unittest.TestCase):
             "agent_id": "agent_X",
         }
         projected = copy_world(world)
+        apply_candidate(projected, cand)
         result = evaluate_candidate(projected, cand, "normal")
         self.assertTrue(result["feasible"])
         self.assertGreater(result["soft_score"], 0.0)
         self.assertTrue(any("winning line" in v for v in result["soft_violations"]))
+
+    def test_engine_blocks_immediate_win(self) -> None:
+        """Projection sees the opponent's winning reply and blocks it."""
+        board = ["O", "O", None, "X", None, None, None, "X", None]
+        world = make_world(board=board, side_to_move="X")
+        trace = self.engine.decide(world, PROFILE, trace_id="ttt_block")
+        self.assertEqual(trace["selected"], "move(X -> 3)")
+
+    def test_engine_takes_winning_move(self) -> None:
+        """Projection takes an immediate winning move (terminal, cost 0)."""
+        board = ["X", "X", None, "O", None, None, None, None, "O"]
+        world = make_world(board=board, side_to_move="X")
+        trace = self.engine.decide(world, PROFILE, trace_id="ttt_win")
+        self.assertEqual(trace["selected"], "move(X -> 3)")
+        win_cand = next(
+            c for c in trace["candidates"] if c["action_id"] == "move(X -> 3)"
+        )
+        self.assertTrue(win_cand["feasible"])
+        self.assertEqual(win_cand["cost"], 0.0)
+        self.assertEqual(len(win_cand["projection"]), 1)  # terminal after the win
 
     def test_fail_safe_draw(self) -> None:
         """Full board, no winner -> game_over returns draw."""

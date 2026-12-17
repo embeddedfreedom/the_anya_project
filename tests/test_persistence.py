@@ -153,5 +153,235 @@ class EpisodePersistenceTests(unittest.TestCase):
         self.assertEqual(episodes[1]["action"], "stop")
 
 
+class ExtendedPersistenceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.mkdtemp()
+
+    def tearDown(self) -> None:
+        from core.persistence import acknowledge_safe_mode, is_safe_mode
+
+        if is_safe_mode():
+            acknowledge_safe_mode()
+        for root, _dirs, files in os.walk(self.tmpdir, topdown=False):
+            for name in files:
+                os.remove(os.path.join(root, name))
+            for name in _dirs:
+                os.rmdir(os.path.join(root, name))
+        os.rmdir(self.tmpdir)
+
+    def _path(self, name: str) -> str:
+        return os.path.join(self.tmpdir, name)
+
+    def test_book_envelope_and_schema_validation(self) -> None:
+        import json
+        from core.persistence import BOOK_RECORD_TYPE, is_safe_mode
+
+        path = self._path("concepts.json")
+        book = ObjectBook(
+            [
+                Concept(
+                    name="pawn",
+                    version=1,
+                    status="active",
+                    source="human_taught",
+                )
+            ]
+        )
+        save_book(book, path)
+        with open(path, "r", encoding="utf-8") as fh:
+            payload = json.load(fh)
+        self.assertEqual(payload["schema_version"], SCHEMA_VERSION)
+        self.assertEqual(payload["record_type"], BOOK_RECORD_TYPE)
+        self.assertIn("updated_at", payload)
+        self.assertIsInstance(payload["records"], list)
+
+        # Corrupt record is quarantined, valid record still loads.
+        payload["records"].append({"name": "bad", "version": 0})
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        loaded = load_book(path)
+        self.assertEqual(sorted(loaded.concepts), ["pawn"])
+        log_path = self._path("corruption.log")
+        self.assertTrue(os.path.exists(log_path))
+        with open(log_path, "r", encoding="utf-8") as fh:
+            self.assertIn("invalid concept version", fh.read())
+
+        # Critical load failure enters SAFE_MODE and can be acknowledged.
+        from core.persistence import acknowledge_safe_mode
+
+        bad_path = self._path("broken_concepts.json")
+        with open(bad_path, "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        with self.assertRaises(Exception):
+            load_book(bad_path)
+        self.assertTrue(is_safe_mode())
+        acknowledge_safe_mode()
+        self.assertFalse(is_safe_mode())
+
+    def test_jsonl_header_corruption_quarantine_and_newer_schema(self) -> None:
+        import json
+        from core.persistence import PersistenceError
+
+        path = self._path("episodes.jsonl")
+        append_episode(path, {"id": "ep1", "outcome": "success"})
+        append_episode(path, {"id": "ep2", "outcome": "failure"})
+        with open(path, "r", encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        header = json.loads(lines[0])
+        self.assertEqual(header["schema_version"], SCHEMA_VERSION)
+        self.assertEqual(header["record_type"], "episode")
+        self.assertEqual(len(lines), 3)
+
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write("{corrupt line\n")
+            fh.write(json.dumps({"id": "ep3", "outcome": "success"}) + "\n")
+        stats: dict = {}
+        episodes = load_episodes(path, stats=stats)
+        self.assertEqual([e["id"] for e in episodes], ["ep1", "ep2", "ep3"])
+        self.assertEqual(stats["loaded"], 3)
+        self.assertEqual(stats["corrupted"], 1)  # malformed JSON line
+        log_path = self._path("corruption.log")
+        self.assertTrue(os.path.exists(log_path))
+
+        newer = self._path("newer.jsonl")
+        with open(newer, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"schema_version": SCHEMA_VERSION + 1,
+                                 "record_type": "episode"}) + "\n")
+        with self.assertRaises(PersistenceError):
+            load_episodes(newer)
+
+    def test_traces_and_rejected_hypotheses_roundtrip(self) -> None:
+        from core.persistence import (
+            append_trace,
+            load_rejected_hypotheses,
+            load_traces,
+            save_rejected_hypotheses,
+        )
+
+        traces_path = self._path("traces.jsonl")
+        append_trace(
+            traces_path,
+            {"trace_id": "t1", "domain": "scheduling", "selected": "x",
+             "candidates": []},
+        )
+        traces = load_traces(traces_path)
+        self.assertEqual(len(traces), 1)
+        self.assertEqual(traces[0]["trace_id"], "t1")
+
+        rej_path = self._path("rejected_hypotheses.json")
+        hypotheses = [{"hypothesis_hash": "abc", "reason": "low"}]
+        save_rejected_hypotheses(hypotheses, rej_path)
+        self.assertEqual(load_rejected_hypotheses(rej_path), hypotheses)
+
+    def test_agent_model_and_unknown_bucket_roundtrip(self) -> None:
+        from core.memory import MemorySystem
+        from core.persistence import (
+            load_agents,
+            load_unknown_bucket,
+            save_agents,
+            save_unknown_bucket,
+        )
+        from core.policy import AgentObservation, StrategyShift
+
+        memory = MemorySystem()
+        memory.observe("opponent", "state_A", "move", "success", episode_id="ep1")
+        memory.observe("opponent", "state_A", "move", "failure", episode_id="ep2")
+        model = memory.get_agent_model("opponent")
+        model.record_strategy_shift("pass", "move", "ep2")
+        agents_path = self._path("agents.json")
+        save_agents(memory, agents_path)
+        loaded = load_agents(agents_path)
+        self.assertIn("opponent", loaded)
+        restored = loaded["opponent"]
+        self.assertEqual(len(restored.observations), 2)
+        self.assertIsInstance(restored.observations[0], AgentObservation)
+        self.assertEqual(len(restored.strategy_shifts), 1)
+        self.assertIsInstance(restored.strategy_shifts[0], StrategyShift)
+        self.assertEqual(restored.predict("state_A"), "move")
+
+        cid = memory.add_to_bucket(
+            {"id": "u1", "signature": {"shape": [0.1, 0.2]}}
+        )
+        bucket_path = self._path("unknown_bucket.json")
+        save_unknown_bucket(memory.bucket, bucket_path)
+        restored_bucket = load_unknown_bucket(bucket_path)
+        self.assertEqual(len(restored_bucket.clusters), 1)
+        self.assertEqual(restored_bucket.clusters[0].cluster_id, cid)
+        self.assertEqual(len(restored_bucket.cluster_members(cid)), 1)
+
+    def test_callable_registry_descriptors_no_code(self) -> None:
+        import json
+        from core.persistence import (
+            is_registry_descriptor,
+            serialize_callable,
+        )
+
+        def my_predicate(world):
+            return True
+
+        descriptor = serialize_callable(my_predicate, "my_predicate", 2, {"x": 1})
+        self.assertTrue(is_registry_descriptor(descriptor))
+        self.assertEqual(
+            descriptor,
+            {"registry_name": "my_predicate", "version": 2,
+             "parameters": {"x": 1}},
+        )
+        world = WorldState(
+            world_id="w0", step=0, time_step=1.0, timestamp=0.0,
+            domain="test", time_model="discrete", mode="normal", objects={},
+            goals=[
+                Goal(
+                    id="g1",
+                    description="goal",
+                    mode="normal",
+                    predicate=my_predicate,
+                )
+            ],
+        )
+        path = self._path("world.json")
+        save_world(world, path)
+        with open(path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertNotIn("def my_predicate", text)
+        payload = json.loads(text)
+        goal_record = payload["records"][0]["goals"][0]
+        self.assertTrue(is_registry_descriptor(goal_record["predicate"]))
+        loaded = load_world(path)
+        self.assertTrue(is_registry_descriptor(loaded.goals[0].predicate))
+
+    def test_backup_restore_and_migration(self) -> None:
+        import json
+        from core.persistence import backup, migrate_file, restore_backup
+
+        path = self._path("legacy.json")
+        payload = {
+            "schema_version": 0,
+            "record_type": "concept",
+            "records": [],
+        }
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        backup_path = backup(path)
+        self.assertEqual(backup_path, path + ".bak")
+        self.assertTrue(os.path.exists(backup_path))
+
+        def migration(old: dict) -> dict:
+            old["records"] = [{"name": "migrated"}]
+            return old
+
+        migrated = migrate_file(path, migration, record_type="concept")
+        self.assertEqual(migrated["schema_version"], SCHEMA_VERSION)
+        self.assertEqual(migrated["records"], [{"name": "migrated"}])
+        with open(path, "r", encoding="utf-8") as fh:
+            current = json.load(fh)
+        self.assertEqual(current["schema_version"], SCHEMA_VERSION)
+
+        os.remove(path)
+        restore_backup(path)
+        with open(path, "r", encoding="utf-8") as fh:
+            restored = json.load(fh)
+        self.assertEqual(restored["schema_version"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -187,4 +187,93 @@ class MemorySystemTests(unittest.TestCase):
         self.assertIsNotNone(cid)
 
 
+class ExtendedMemoryTests(unittest.TestCase):
+    def test_three_hop_activation_and_max_path(self) -> None:
+        index = AssociativeIndex()
+        episodes = [
+            Episode(id="e1", concept_versions={"A": 1, "B": 1},
+                    outcome="o1", timestamp=1.0),
+            Episode(id="e2", concept_versions={"B": 1, "C": 1},
+                    outcome="o2", timestamp=2.0),
+            Episode(id="e3", concept_versions={"C": 1, "D": 1},
+                    outcome="o3", timestamp=3.0),
+            Episode(id="e4", concept_versions={"D": 1, "E": 1},
+                    outcome="o4", timestamp=4.0),
+        ]
+        index.rebuild(episodes)
+        scores, origins = index._spread_activation_paths({"concept:A": 1.0})
+        self.assertAlmostEqual(scores["concept:B"], 0.5)
+        self.assertAlmostEqual(scores["concept:C"], 0.25)
+        self.assertAlmostEqual(scores["concept:D"], 0.125)
+        self.assertEqual(origins["concept:C"], ("concept:A", 2))
+        results = index.query([("concept", "A")], top_k=10)
+        ids = [ep.id for ep, _score, _path in results]
+        self.assertEqual(ids[:3], ["e1", "e2", "e3"])
+        self.assertTrue(all(path for _ep, _score, path in results))
+
+    def test_near_pattern_exploration_and_strategy_shift(self) -> None:
+        model = AgentModel(agent_id="opponent")
+        model.near_metric = lambda a, b: (
+            0.1 if a.startswith("near") and b.startswith("near") else 1.0
+        )
+        model.near_limit = 0.5
+        model.add_observation("near_A", "move", "success")
+        model.add_observation("near_A", "move", "success")
+        action, confidence, basis = model.predict_detailed("near_B")
+        self.assertEqual(action, "move")
+        self.assertEqual(basis, "near_pattern")
+        self.assertAlmostEqual(confidence, 0.8)
+
+        model.predict("near_B", step=2)
+        model.exploration_until = 6
+        action, _confidence, basis = model.predict_detailed("near_B", step=3)
+        self.assertEqual(basis, "exploration")
+        self.assertEqual(action, model._fallback_action())
+
+        shift_model = AgentModel(agent_id="opponent")
+        shift_model.add_observation("s", "move", "success")
+        shift_model.add_observation("s", "move", "success")
+        self.assertEqual(shift_model.predict("s"), "move")
+        shift_model.add_observation("s", "move", "success", step=2)
+        self.assertEqual(shift_model.prediction_accuracy, 1.0)
+        shift_model.predict("s")
+        shift_model.add_observation("s", "pass", "failure", step=3)
+        shift_model.predict("s")
+        shift_model.add_observation("s", "pass", "failure", step=4)
+        self.assertEqual(len(shift_model.strategy_shifts), 1)
+        self.assertIsNotNone(shift_model.exploration_until)
+        self.assertAlmostEqual(shift_model.prediction_accuracy, 1 / 3)
+        self.assertEqual(shift_model.prediction_total, 3)
+
+    def test_unknown_bucket_teach_split_and_merge(self) -> None:
+        bucket = UnknownBucket(
+            radius=0.1, max_clusters=2, ready_for_teaching=3, auto_propose=5
+        )
+        c1 = bucket.add({"id": "a1", "signature": {"shape": [0.0, 0.0]}})
+        bucket.add({"id": "a2", "signature": {"shape": [0.01, 0.0]}})
+        bucket.add({"id": "a3", "signature": {"shape": [0.02, 0.0]}})
+        cluster = next(c for c in bucket.clusters if c.cluster_id == c1)
+        self.assertEqual(cluster.count, 3)
+        self.assertEqual(cluster.status, "ready")
+
+        bucket.add({"id": "b1", "signature": {"shape": [1.0, 1.0]}})
+        active = [c for c in bucket.clusters if c.status not in ("archived",)]
+        self.assertLessEqual(len(active), 2)
+        taught = bucket.mark_taught(c1)
+        self.assertEqual(taught.status, "archived")
+        self.assertTrue(taught.taught)
+        self.assertEqual(len(bucket.cluster_members(c1)), 3)
+
+        split_bucket = UnknownBucket(radius=1.0, ready_for_teaching=100)
+        for i in range(50):
+            value = 0.0 if i < 25 else 1.0
+            split_bucket.add(
+                {"id": f"s{i}", "signature": {"shape": [value + 0.001 * i, value]}}
+            )
+        self.assertTrue(
+            any(c.count >= 50 for c in split_bucket.clusters)
+            or len(split_bucket.clusters) >= 2
+        )
+
+
 

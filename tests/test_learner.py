@@ -115,5 +115,225 @@ class LearnerTests(unittest.TestCase):
         self.assertEqual(self.learner.patterns[pattern.id].status, "promoted")
 
 
+class LearnerMiningTests(unittest.TestCase):
+    def _episode(
+        self,
+        eid: str,
+        timestamp: float,
+        outcome: str,
+        concept: str = "shape_obj",
+        signature: dict[str, list[float]] | None = None,
+        relation: str = "rel",
+        action: str = "move",
+    ) -> dict:
+        episode = {
+            "id": eid,
+            "timestamp": timestamp,
+            "outcome": outcome,
+            "concept_versions": {concept: 1},
+            "thought_chain": [
+                {"kind": "relation", "relation_pattern": relation},
+            ],
+            "self_actions": [{"action": action}],
+        }
+        if signature is not None:
+            episode["signature"] = signature
+        return episode
+
+    def _mining_corpus(self) -> list[dict]:
+        episodes = []
+        # Train (first 80): 30 group episodes (25 success, 5 failure);
+        # remaining 50 are unrelated failures -> baseline success 25/80.
+        episodes.append(
+            self._episode("outlier", 0.0, "success", signature={"shape": [9.0, 9.0]})
+        )
+        for i in range(24):
+            episodes.append(
+                self._episode(
+                    f"train_s_{i}",
+                    float(i + 1),
+                    "success",
+                    signature={"shape": [0.1 + 0.001 * i, 0.2]},
+                )
+            )
+        for i in range(5):
+            episodes.append(
+                self._episode(
+                    f"train_f_{i}",
+                    float(30 + i),
+                    "failure",
+                    signature={"shape": [0.1, 0.2]},
+                )
+            )
+        for i in range(50):
+            episodes.append(
+                self._episode(
+                    f"other_{i}",
+                    float(40 + i),
+                    "failure",
+                    concept="other_obj",
+                    relation="other_rel",
+                    action="stop",
+                )
+            )
+        # Validation (last 20): 15 success, 5 failure for the mined group.
+        for i in range(15):
+            episodes.append(
+                self._episode(f"val_s_{i}", float(100 + i), "success")
+            )
+        for i in range(5):
+            episodes.append(
+                self._episode(f"val_f_{i}", float(120 + i), "failure")
+            )
+        return episodes
+
+    def test_full_mining_validation_and_promotion(self) -> None:
+        from core.book import ObjectBook
+        from core.memory import MemorySystem
+
+        learner = AutonomousLearner(
+            min_episodes=100,
+            min_precision=0.7,
+            min_recall=0.6,
+            min_support=10,
+            baseline_gap=0.2,
+        )
+        corpus = self._mining_corpus()
+        book = ObjectBook()
+        memory = MemorySystem()
+        results = learner.learn(corpus, book=book, memory=memory)
+
+        self.assertTrue(learner.last_trace["activated"])
+        self.assertEqual(learner.last_trace["train_episodes"], 80)
+        self.assertEqual(learner.last_trace["validation_episodes"], 20)
+        self.assertTrue(results)
+        promoted = [r for r in results if r.status == "promoted"]
+        self.assertTrue(promoted)
+        pattern = learner.patterns[promoted[0].pattern_id]
+        self.assertFalse(pattern.is_hazard)
+        self.assertNotEqual(pattern.medoid_episode_id, "outlier")
+        self.assertIsNotNone(pattern.signature_template)
+        medoid_episode = next(
+            ep for ep in corpus if ep["id"] == pattern.medoid_episode_id
+        )
+        self.assertEqual(
+            pattern.signature_template, medoid_episode["signature"]
+        )
+        self.assertIn(pattern.promoted_to, book.concepts)
+        concept = book.concepts[pattern.promoted_to]
+        self.assertEqual(concept.status, "provisional")
+        self.assertEqual(concept.source, "autonomously_induced")
+        self.assertEqual(concept.class_type, "object")
+        self.assertTrue(
+            any("autonomous_promotion" == item.get("kind")
+                for ep in memory.episodes
+                for item in ep.thought_chain)
+        )
+
+    def test_failure_pattern_becomes_hazard_constraint_not_concept(self) -> None:
+        from core.book import ObjectBook
+
+        episodes = []
+        # Train: 30 hazard members (25 failure, 5 success); 50 unrelated
+        # successes -> baseline success (50 + 5) / 80.
+        for i in range(25):
+            episodes.append(self._episode(f"h_f_{i}", float(i), "failure"))
+        for i in range(5):
+            episodes.append(self._episode(f"h_s_{i}", float(25 + i), "success"))
+        for i in range(50):
+            episodes.append(
+                self._episode(
+                    f"ok_{i}",
+                    float(30 + i),
+                    "success",
+                    concept="other_obj",
+                    relation="other_rel",
+                )
+            )
+        # Validation: 15 failures, 5 successes for the hazard group.
+        for i in range(15):
+            episodes.append(self._episode(f"vh_f_{i}", float(100 + i), "failure"))
+        for i in range(5):
+            episodes.append(self._episode(f"vh_s_{i}", float(120 + i), "success"))
+
+        learner = AutonomousLearner()
+        book = ObjectBook()
+        constraints: list = []
+        results = learner.learn(
+            episodes, book=book, hazard_constraints=constraints
+        )
+        promoted = [r for r in results if r.status == "promoted"]
+        self.assertTrue(promoted)
+        hazard = learner.patterns[promoted[0].pattern_id]
+        self.assertTrue(hazard.is_hazard)
+        self.assertEqual(book.concepts, {})
+        self.assertEqual(len(constraints), 1)
+        self.assertEqual(constraints[0].category, "hazard")
+        self.assertFalse(constraints[0].hard)
+        self.assertEqual(constraints[0].source, "learned")
+
+    def test_rejected_hypothesis_retry_threshold(self) -> None:
+        learner = AutonomousLearner(min_precision=0.6, min_recall=0.5)
+        pattern = learner.seed_pattern(
+            pattern_key="retry_me",
+            description="retry",
+            supporting_episode_ids=[f"e{i}" for i in range(10)],
+        )
+        validation = [
+            {"pattern_key": "retry_me", "outcome": "success"} for _ in range(6)
+        ] + [
+            {"pattern_key": "retry_me", "outcome": "failure"} for _ in range(14)
+        ]
+        result = learner.validate_pattern(pattern.id, validation)
+        self.assertEqual(result.status, "rejected")
+        rejected = learner.rejected_hypotheses[0]
+        hypothesis_hash = rejected["hypothesis_hash"]
+        self.assertFalse(learner.should_retry(hypothesis_hash, 8))
+        self.assertTrue(learner.should_retry(hypothesis_hash, 9))
+
+    def test_validation_waits_for_enough_episodes(self) -> None:
+        learner = AutonomousLearner(min_support=10)
+        pattern = learner.seed_pattern(
+            pattern_key="waiting",
+            description="waiting",
+            supporting_episode_ids=[f"e{i}" for i in range(10)],
+        )
+        # Default does not raise; returns trace status waiting.
+        result = learner.validate_pattern(
+            pattern.id,
+            [{"pattern_key": "waiting", "outcome": "success"} for _ in range(3)],
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.trace["status"], "waiting")
+
+    def test_revalidation_disputes_then_retires(self) -> None:
+        from core.book import Concept, ObjectBook
+
+        book = ObjectBook()
+        concept = Concept(
+            name="induced",
+            version=1,
+            status="active",
+            source="autonomously_induced",
+            class_type="object",
+        )
+        book.add(concept)
+        failures = [
+            {
+                "id": f"f{i}",
+                "outcome": "failure",
+                "concept_versions": {"induced": 1},
+            }
+            for i in range(5)
+        ]
+        learner = AutonomousLearner()
+        first = learner.revalidate(book, failures, now=1.0)
+        self.assertEqual(first[0]["action"], "dubious")
+        self.assertEqual(book.concepts["induced"].status, "disputed")
+        second = learner.revalidate(book, failures, now=2.0)
+        self.assertEqual(second[0]["action"], "retire")
+        self.assertEqual(book.concepts["induced"].status, "retired")
+
+
 if __name__ == "__main__":
     unittest.main()

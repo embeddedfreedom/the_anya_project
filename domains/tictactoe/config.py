@@ -144,5 +144,26 @@ class TicTacToeProfile(DomainProfile):
     def invoke_fail_safe(self, world: WorldState) -> dict[str, Any]:
         return game_over(world)
 
+    def active_agent_ids(self, world: WorldState) -> list[str]:
+        """Agents that act on the next projection step (turn-based)."""
+        side = world.context.get("side_to_move")
+        return [f"agent_{side}"] if side is not None else []
+
+    def predict_agent_action(
+        self, world: WorldState, agent_id: str
+    ) -> dict[str, Any] | None:
+        """Deterministic next action for the side to move during projection."""
+        from domains.tictactoe.actions import choose_agent_move
+
+        side = world.context.get("side_to_move")
+        if side is None or agent_id != f"agent_{side}":
+            return None
+        return choose_agent_move(world, side)
+
+    def is_terminal(self, world: WorldState) -> bool:
+        from domains.tictactoe.actions import is_terminal
+
+        return is_terminal(world)
+
 
 PROFILE = TicTacToeProfile()

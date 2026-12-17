@@ -61,22 +61,65 @@ def empty_cells(world: WorldState) -> list[str]:
     return [sq for sq in POSITIONS if sq not in occupied]
 
 
+def would_win(world: WorldState, color: str, square: str) -> bool:
+    """True if placing ``color`` on ``square`` would complete a winning line."""
+    for line in WIN_LINES:
+        if square in line and all(
+            sq == square or mark_at(world, sq, color) for sq in line
+        ):
+            return True
+    return False
+
+
+def is_terminal(world: WorldState) -> bool:
+    """True when the board is won or full."""
+    return has_won(world, "X") or has_won(world, "O") or not empty_cells(world)
+
+
+def make_candidate(side: str, square: str) -> dict[str, Any]:
+    return {
+        "action_id": f"move({side} -> {square})",
+        "action": "move",
+        "color": side,
+        "square": square,
+        "mark_id": f"mark_{side}_{square}",
+        "agent_id": f"agent_{side}",
+    }
+
+
+def choose_agent_move(world: WorldState, side: str) -> dict[str, Any] | None:
+    """Deterministic greedy policy for the side to move (Section 8.5 fallback).
+
+    Priority: take an immediate win, block the opponent's immediate win,
+    take center, take a corner, otherwise take the first empty square.
+    """
+    empty = empty_cells(world)
+    if not empty:
+        return None
+    for square in empty:
+        if would_win(world, side, square):
+            return make_candidate(side, square)
+    opponent = "O" if side == "X" else "X"
+    for square in empty:
+        if would_win(world, opponent, square):
+            return make_candidate(side, square)
+    if "5" in empty:
+        return make_candidate(side, "5")
+    for square in ("1", "3", "7", "9"):
+        if square in empty:
+            return make_candidate(side, square)
+    return make_candidate(side, empty[0])
+
+
 def generate_candidates(world: WorldState, agent_id: str) -> list[dict[str, Any]]:
     """Generate a candidate move for every empty cell for the side to move."""
     side = world.context.get("side_to_move", "X")
     candidates: list[dict[str, Any]] = []
 
     for square in empty_cells(world):
-        # Find the mark object belonging to the side to move (for agent_id).
-        mark_id = f"mark_{side}_{square}"
-        candidates.append({
-            "action_id": f"move({side} -> {square})",
-            "action": "move",
-            "color": side,
-            "square": square,
-            "mark_id": mark_id,
-            "agent_id": agent_id,
-        })
+        cand = make_candidate(side, square)
+        cand["agent_id"] = agent_id
+        candidates.append(cand)
 
     candidates.sort(key=lambda c: c["action_id"])
     return candidates
@@ -89,6 +132,11 @@ def apply_candidate(world: WorldState, candidate: dict[str, Any]) -> None:
     """
     color = candidate["color"]
     square = candidate["square"]
+
+    if occupied_by(world, square) is not None:
+        raise ValueError(
+            f"cell {square} is already occupied by {occupied_by(world, square)}"
+        )
 
     # Add (or update) the mark object.
     mark_id = f"mark_{color}_{square}"

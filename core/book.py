@@ -1,13 +1,14 @@
 """Block 2: Object Book (Sections 6.1-6.4).
 
-Named concepts, signature templates, thresholds, versioning.
+Named concepts, signature templates, thresholds, predicate rules, versioning.
 
 Matching paths:
 
 - Symbolic / predicate concepts: exact token emitted by the reader
-  (``obj.class_name``) with confidence 1.0.
+  (``obj.class_name``) or a compiled teacher rule AST / recognizer spec.
 - Signature concepts: combined confidence over valid signature channels
-  using the weighted-L2 distance metric (Section 11.5).
+  using the weighted-L2 distance metric (Section 11.5).  A predicate rule on
+  a signature concept acts as an additional filter.
 - If no signature channel is valid, combined confidence is 0.0.
 - Top two candidates within 0.05 confidence => DISPUTED.
 - Deterministic ordering: confidence desc, specificity desc, concept name asc.
@@ -15,6 +16,8 @@ Matching paths:
 
 from __future__ import annotations
 
+import copy
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,8 +25,6 @@ from core.object import Object
 from core.signature import (
     DEFAULT_DISTANCE_THRESHOLD,
     DEFAULT_MIN_CONFIDENCE,
-    channel_confidence,
-    channel_distance,
     combined_confidence,
 )
 
@@ -84,6 +85,11 @@ class MatchResult:
     provisional: bool = False
 
 
+def concept_snapshot(concept: Concept) -> dict[str, Any]:
+    """Full deep snapshot of a concept for version history (Section 6.4)."""
+    return copy.deepcopy(concept.__dict__)
+
+
 class ObjectBook:
     def __init__(self, concepts: list[Concept] | None = None):
         self.concepts: dict[str, Concept] = {c.name: c for c in (concepts or [])}
@@ -92,16 +98,12 @@ class ObjectBook:
         self.concepts[concept.name] = concept
 
     def active_concepts(self) -> list[Concept]:
-        return [c for c in self.concepts.values() if c.status == "active"]
+        return [c for c in self.concepts.values() if c.status in ("active", "provisional")]
 
     def classify(self, obj: Object) -> MatchResult:
-        """Match an object against active concepts (Section 6.3).
-
-        Returns MATCH, UNKNOWN, or DISPUTED with confidence and alternatives.
-        """
+        """Match an object against active/provisional concepts (Section 6.3)."""
         candidates: list[tuple[Concept, float]] = []
 
-        # Section 6.2: provisional concepts may still be used for recognition.
         for concept in self.concepts.values():
             if concept.status not in ("active", "provisional"):
                 continue
@@ -137,37 +139,61 @@ class ObjectBook:
             provisional=(top_concept.status == "provisional"),
         )
 
+    def _rule_matches(self, obj: Object, concept: Concept) -> bool:
+        """Evaluate predicate rule / recognizer spec when present."""
+        if concept.recognizer_spec:
+            try:
+                from core.teacher import match_rule_spec
+
+                return bool(match_rule_spec(concept.recognizer_spec, obj, book=self))
+            except Exception:
+                return False
+        if concept.human_rule:
+            try:
+                from core.teacher import match_rule_against_object, parse_rule
+
+                return bool(match_rule_against_object(parse_rule(concept.human_rule), obj, book=self))
+            except Exception:
+                return False
+        return True
+
     def _combined_confidence(
         self, obj: Object, concept: Concept
     ) -> float:
         """Combined confidence for a concept against an object (Section 6.3)."""
-
         has_templates = bool(concept.signature_templates)
         has_valid = concept._has_valid_signature_channel()
+        has_predicate = bool(concept.recognizer_spec or concept.human_rule)
+        rule_ok = self._rule_matches(obj, concept) if has_predicate else True
 
-        if has_templates and not has_valid:
-            # Concept declares signature channels but none are valid;
-            # it cannot be recognized through signatures.
-            return 0.0
+        if has_templates:
+            if not has_valid:
+                return 0.0
+            confidence = combined_confidence(
+                obj.signature,
+                obj.signature_valid,
+                concept.signature_templates,
+                concept.signature_valid,
+                concept.signature_weights,
+                concept.distance_threshold,
+            )
+            if confidence <= 0.0:
+                return 0.0
+            if has_predicate and not rule_ok:
+                return 0.0
+            return confidence
 
-        if not has_templates:
-            # Symbolic / predicate path: exact token match (class_name).
-            # A concept with no signature channels is matched by token only.
-            if obj.class_name == concept.name:
-                return 1.0
-            # Predicate concepts (recognizer_spec) would be evaluated here;
-            # the AST interpreter is part of the teacher phase (Section 9.6).
-            return 0.0
+        if has_predicate:
+            if not rule_ok:
+                return 0.0
+            # A symbolic token match is preferred, but a rule concept may
+            # also match an otherwise UNKNOWN token via its predicate AST.
+            return 1.0
 
-        # Signature path: weighted average over valid signature channels.
-        return combined_confidence(
-            obj.signature,
-            obj.signature_valid,
-            concept.signature_templates,
-            concept.signature_valid,
-            concept.signature_weights,
-            concept.distance_threshold,
-        )
+        # Symbolic path: exact token match with confidence 1.0.
+        if obj.class_name == concept.name:
+            return 1.0
+        return 0.0
 
     def record_version(
         self,
@@ -176,30 +202,89 @@ class ObjectBook:
         summary: str,
         author: str = "system",
         previous_snapshot: dict[str, Any] | None = None,
+        reason: str = "",
     ) -> None:
-        """Append a version history entry (Section 6.4)."""
+        """Append a full-snapshot version entry and increment the version.
+
+        ``previous_snapshot`` should be captured before mutating the concept
+        by callers such as :meth:`promote` and :meth:`retire`.  When omitted
+        the current concept record is used as the prior snapshot.
+        """
         concept = self.concepts.get(concept_name)
         if concept is None:
             return
+        snapshot = (
+            copy.deepcopy(previous_snapshot)
+            if previous_snapshot is not None
+            else concept_snapshot(concept)
+        )
+        new_version = int(concept.version) + 1
+        concept.version = new_version
+        concept.updated_at = time.time()
         entry: dict[str, Any] = {
-            "version": concept.version,
+            "version": new_version,
+            "timestamp": concept.updated_at,
             "change_type": change_type,
             "summary": summary,
+            "previous_snapshot": snapshot,
             "author": author,
+            "reason": reason or summary,
         }
-        if previous_snapshot is not None:
-            entry["previous_snapshot"] = previous_snapshot
         concept.version_history.append(entry)
-        concept.updated_at = __import__("time").time()
+
+    def restore(
+        self,
+        concept_name: str,
+        version: int,
+        author: str = "human",
+    ) -> Concept | None:
+        """Restore a prior version's fields as a new version entry."""
+        concept = self.concepts.get(concept_name)
+        if concept is None:
+            return None
+        target: dict[str, Any] | None = None
+        for entry in concept.version_history:
+            snapshot = entry.get("previous_snapshot")
+            if isinstance(snapshot, dict) and int(snapshot.get("version", -1)) == version:
+                target = snapshot
+                break
+            if int(entry.get("version", -1)) == version:
+                # Current-version history entry: reconstruct not available
+                # unless stored as previous snapshot above.
+                continue
+        if target is None:
+            raise ValueError(
+                f"no snapshot for concept {concept_name!r} version {version}"
+            )
+        prior = concept_snapshot(concept)
+        history = concept.version_history
+        for key, value in target.items():
+            if key in ("version_history", "version"):
+                continue
+            setattr(concept, key, copy.deepcopy(value))
+        concept.version_history = history
+        self.record_version(
+            concept_name,
+            "restore",
+            f"restored version {version} by {author}",
+            author,
+            previous_snapshot=prior,
+        )
+        return concept
 
     def promote(self, concept_name: str, author: str = "system") -> None:
         """Promote a concept to active status (Section 6.2 source semantics)."""
         concept = self.concepts.get(concept_name)
         if concept is None:
             return
+        prior = concept_snapshot(concept)
         concept.status = "active"
         self.record_version(
-            concept_name, "promote", f"promoted to active by {author}", author
+            concept_name,
+            "promote",
+            f"promoted to active by {author}",
+            author,
+            previous_snapshot=prior,
         )
 
     def retire(self, concept_name: str, author: str = "system") -> None:
@@ -207,7 +292,12 @@ class ObjectBook:
         concept = self.concepts.get(concept_name)
         if concept is None:
             return
+        prior = concept_snapshot(concept)
         concept.status = "retired"
         self.record_version(
-            concept_name, "retire", f"retired by {author}", author
+            concept_name,
+            "retire",
+            f"retired by {author}",
+            author,
+            previous_snapshot=prior,
         )

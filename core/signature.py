@@ -890,22 +890,19 @@ def build_visual_signature(
 def extract_partial_contour_signature(
     visible_arc: Sequence[Sequence[float]],
 ) -> list[float] | None:
-    """Placeholder: spectral signature for a partially visible contour.
+    """Shape-compatible signature for a partially visible contour.
 
-    Args:
-        visible_arc: ordered boundary points of the visible portion of an
-            object (open arc, not necessarily closed).
-
-    Returns:
-        None until implemented. When implemented, this should return a
-        fixed-length vector comparable to the closed-contour shape channel
-        so that occluded objects can still be matched against Object Book
-        templates.
+    The open boundary arc is closed with its chord and passed through the
+    same classical Fourier/Hu/curvature extractor as a full contour.  This
+    keeps the output comparable with the 41-value closed-contour shape
+    channel.  Returns None when the arc is too short or degenerate.
     """
-    raise NotImplementedError(
-        "partial contour recognition is a placeholder; implement the "
-        "cosine/Fourier spectral extractor for visible boundary arcs"
-    )
+    if visible_arc is None or len(visible_arc) < 3:
+        return None
+    points = [(float(p[0]), float(p[1])) for p in visible_arc]
+    if points[0] != points[-1]:
+        points.append(points[0])
+    return extract_shape_signature(points)
 
 
 # ---------------------------------------------------------------------------
@@ -944,9 +941,9 @@ def state_hash(world: Any, profile: DomainProfile | None = None) -> str:
         "mode": world.mode,
         "objects": canonical_objects,
     }
-    side_to_move = world.context.get("side_to_move")
-    if side_to_move is not None:
-        canonical["side_to_move"] = canonicalize_value(side_to_move)
+    context = getattr(world, "context", None)
+    if context:
+        canonical["context"] = canonicalize_value(context)
     return _hash_canonical(canonical)
 
 

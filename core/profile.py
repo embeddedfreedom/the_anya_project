@@ -125,7 +125,7 @@ class DomainProfile:
 
     name: str
     state_schema: dict[str, Any]
-    state_space: str  # metric | grid | graph | symbolic | schedule | ...
+    state_space: str  # metric | grid | graph | symbolic | custom ...
     time_kind: str  # continuous | discrete | event
 
     signature_channels: dict[str, SignatureChannel] = field(default_factory=dict)
@@ -155,3 +155,57 @@ class DomainProfile:
         for key in exclude:
             data.pop(key, None)
         return canonicalize_value(data)
+
+    # Optional domain hooks (default no-ops; domains override as needed).
+
+    def active_agent_ids(self, world: Any) -> list[str]:
+        """Agent ids that act on the next projection step.
+
+        Turn-based domains return the side to move; simultaneous domains
+        (e.g. multi-agent physical profiles) return all acting agents.
+        """
+        return []
+
+    def predict_agent_action(
+        self, world: Any, agent_id: str
+    ) -> dict[str, Any] | None:
+        """Deterministic next action for a non-ego agent during projection."""
+        return None
+
+    def is_terminal(self, world: Any) -> bool:
+        """True when the projected state has ended (win, draw, terminal)."""
+        return False
+
+    def constraint_is_hard(self, constraint: Any, mode: str) -> bool:
+        """Whether ``constraint`` is hard in ``mode`` (default: constraint flag)."""
+        if isinstance(constraint, dict):
+            return bool(constraint.get("hard", True))
+        return bool(getattr(constraint, "hard", True))
+
+    def conflict_is_hard(self, conflict_event: Any, mode: str) -> bool:
+        """Whether a detected conflict event rejects a candidate in ``mode``."""
+        severity = (
+            conflict_event.get("severity", "hard")
+            if isinstance(conflict_event, dict)
+            else getattr(conflict_event, "severity", "hard")
+        )
+        return severity == "hard"
+
+    def goal_deadline_exceeded(
+        self, goal: Any, candidate: dict[str, Any]
+    ) -> bool:
+        """True if ``candidate`` parameters would exceed ``goal``'s deadline."""
+        return False
+
+    def apply_context_fact(self, world: Any, fact: dict[str, Any]) -> bool:
+        """Apply a live context fact to a Thought Copy.
+
+        Returns True when the fact changed the world.  Domain profiles that
+        consume external context facts override this hook; the default is a
+        no-op so the fact is still traced.
+        """
+        return False
+
+    def invoke_context_fact(self, world: Any, fact: dict[str, Any]) -> bool:
+        """Alias for :meth:`apply_context_fact` used by the engine."""
+        return self.apply_context_fact(world, fact)

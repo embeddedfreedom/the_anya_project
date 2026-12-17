@@ -1,11 +1,5 @@
-"""Block 5: Memory system — episodes, associative index, agent/self models
-
-Implements Section 9.1 (Episodes), 9.2 (Associative Index), 9.3 (Agent and
-self models), and 9.4 (Unknown Bucket).
-
-Not yet: persistence load/save of the full memory system (wired to
-core/persistence.py), strategy-shift detection thresholds, and the teacher
-rule compiler (Section 9.5-9.6).
+"""Block 5: Memory system — episodes, associative index, agent/self models,
+and Unknown Bucket (Sections 9.1-9.4).
 """
 
 from __future__ import annotations
@@ -15,6 +9,13 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
+
+from core.policy import (
+    AgentModel,
+    AgentObservation,
+    StrategyShift,
+    derive_intentions,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -48,39 +49,80 @@ class Episode:
 # Associative Index (Section 9.2)
 # ---------------------------------------------------------------------------
 
-# Weights for key types when scoring episodes (Section 9.2 Query step 2).
 KEY_WEIGHTS = {
     "concept": 1.0,
     "agent": 0.8,
+    "state_hash": 0.7,
     "action": 0.6,
     "context": 0.6,
     "signature": 0.5,
+    "mode": 0.5,
     "outcome": 0.4,
 }
 
 ACTIVATION_DECAY = 0.5
 MAX_HOPS = 3
 DEFAULT_TOP_K = 10
-
-
-def _make_keys(episode: Episode) -> list[tuple[str, str]]:
-    """Extract (key_type, key_value) pairs from an episode (Section 9.2).
-
-    Key types: concept, mode, outcome, context, agent, action.
-    """
-    keys: list[tuple[str, str]] = []
-    keys.append(("mode", episode.mode))
-    keys.append(("outcome", episode.outcome))
-    for tag in episode.context_tags:
-        keys.append(("context", tag))
-    for obs in episode.agent_observations:
-        keys.append(("agent", obs.get("agent_id", "")))
-        keys.append(("action", str(obs.get("action", ""))))
-    return keys
+ACTIVATION_THRESHOLD = 0.2
 
 
 def _quantize_vector(vector: list[float]) -> str:
     return ":".join(f"{round(float(v), 2):.2f}" for v in vector)
+
+
+def _make_keys(episode: Episode) -> list[tuple[str, str]]:
+    """Extract deterministic (key_type, key_value) pairs from an episode."""
+    keys: list[tuple[str, str]] = []
+    if episode.mode:
+        keys.append(("mode", str(episode.mode)))
+    if episode.outcome:
+        keys.append(("outcome", str(episode.outcome)))
+    for tag in episode.context_tags:
+        if tag:
+            keys.append(("context", str(tag)))
+    for name in episode.concept_versions:
+        if name:
+            keys.append(("concept", str(name)))
+    for obs in list(episode.agent_observations) + list(episode.self_actions):
+        if not isinstance(obs, dict):
+            continue
+        agent_id = obs.get("agent_id")
+        if agent_id:
+            keys.append(("agent", str(agent_id)))
+        action = obs.get("action")
+        if action:
+            keys.append(("action", str(action)))
+    for snapshot in episode.object_snapshot:
+        if not isinstance(snapshot, dict):
+            continue
+        concept = snapshot.get("class_name") or snapshot.get("concept")
+        if concept and concept != "UNKNOWN":
+            keys.append(("concept", str(concept)))
+        signature = snapshot.get("signature")
+        if isinstance(signature, dict):
+            for channel in sorted(signature):
+                vector = signature[channel]
+                if isinstance(vector, (list, tuple)):
+                    keys.append(
+                        ("signature", f"{channel}:{_quantize_vector(list(vector))}")
+                    )
+    for chain_item in episode.thought_chain:
+        if not isinstance(chain_item, dict):
+            continue
+        action = chain_item.get("action") or chain_item.get("schema")
+        if action:
+            keys.append(("action", str(action)))
+        for key in ("concept", "concept_name"):
+            if chain_item.get(key):
+                keys.append(("concept", str(chain_item[key])))
+    for hash_key in (
+        episode.world_state_before_hash,
+        episode.world_state_after_hash,
+    ):
+        if hash_key:
+            keys.append(("state_hash", hash_key))
+    # Deduplicate while preserving deterministic order.
+    return list(dict.fromkeys(keys))
 
 
 @dataclass
@@ -92,41 +134,81 @@ class _Posting:
 class AssociativeIndex:
     """In-memory associative index rebuilt from episodes at startup.
 
-    Cannot drift from the episode store because it is derived entirely
-    from episodes (Section 9.2).
+    Cannot drift from the episode store because it is derived entirely from
+    episodes (Section 9.2).
     """
 
     def __init__(self) -> None:
-        # key -> list of episode ids
         self._postings: dict[str, list[str]] = {}
-        # episode_id -> Episode
         self._episodes: dict[str, Episode] = {}
-        # co-occurrence counts between keys for activation spreading
         self._cooccurrence: dict[tuple[str, str], int] = {}
+        self._adjacency: dict[str, dict[str, int]] = {}
+        self.episode_count = 0
 
     def rebuild(self, episodes: list[Episode]) -> None:
         self._postings = {}
         self._episodes = {}
         self._cooccurrence = {}
+        self._adjacency = {}
+        self.episode_count = len(episodes)
 
-        for ep in episodes:
+        for ep in sorted(episodes, key=lambda e: (e.timestamp, e.id)):
             self._episodes[ep.id] = ep
             keys = _make_keys(ep)
-            # Also index signature keys if present on the episode
-            for key_type, key_value in keys:
-                if not key_value:
-                    continue
-                self._postings.setdefault(key_type + ":" + key_value, []).append(ep.id)
-
-            # Co-occurrence: all pairs of keys within this episode
-            key_list = [key_type + ":" + key_value for key_type, key_value in keys if key_value]
-            for i in range(len(key_list)):
-                for j in range(i + 1, len(key_list)):
-                    pair = tuple(sorted((key_list[i], key_list[j])))
+            full_keys = [key_type + ":" + key_value for key_type, key_value in keys]
+            for full_key in full_keys:
+                posting = self._postings.setdefault(full_key, [])
+                if ep.id not in posting:
+                    posting.append(ep.id)
+            for i in range(len(full_keys)):
+                for j in range(i + 1, len(full_keys)):
+                    a, b = sorted((full_keys[i], full_keys[j]))
+                    pair = (a, b)
                     self._cooccurrence[pair] = self._cooccurrence.get(pair, 0) + 1
+                    self._adjacency.setdefault(a, {})[b] = (
+                        self._adjacency.setdefault(a, {}).get(b, 0) + 1
+                    )
+                    self._adjacency.setdefault(b, {})[a] = (
+                        self._adjacency.setdefault(b, {}).get(a, 0) + 1
+                    )
 
     def _key_score(self, key_type: str) -> float:
         return KEY_WEIGHTS.get(key_type, 0.5)
+
+    def _spread_activation_paths(
+        self,
+        seed_scores: dict[str, float],
+        decay: float = ACTIVATION_DECAY,
+        max_hops: int = MAX_HOPS,
+    ) -> tuple[dict[str, float], dict[str, tuple[str, int]]]:
+        """Spread key activation with decay 0.5, max 3 hops.
+
+        Activation at a node is the maximum over incoming paths, never the sum.
+        ``origins[target] = (seed_key, hops_from_seed)``.
+        """
+        scores: dict[str, float] = {
+            key: float(score) for key, score in seed_scores.items() if score > 0.0
+        }
+        origins: dict[str, tuple[str, int]] = {
+            key: (key, 0) for key in seed_scores
+        }
+        frontier: dict[str, float] = dict(scores)
+        for hop in range(1, max_hops + 1):
+            next_frontier: dict[str, float] = {}
+            for key, score in sorted(frontier.items()):
+                for target in sorted(self._adjacency.get(key, {})):
+                    new_score = score * decay
+                    if new_score <= scores.get(target, 0.0) + 1e-12:
+                        continue
+                    scores[target] = new_score
+                    seed_key = origins.get(key, (key, 0))[0]
+                    origins[target] = (seed_key, hop)
+                    if new_score > next_frontier.get(target, 0.0):
+                        next_frontier[target] = new_score
+            frontier = next_frontier
+            if not frontier:
+                break
+        return scores, origins
 
     def _spread_activation(
         self,
@@ -135,30 +217,7 @@ class AssociativeIndex:
         max_hops: int = MAX_HOPS,
     ) -> dict[str, float]:
         """Spread activation through co-occurrence links."""
-        scores: dict[str, float] = dict(seed_scores)
-        frontier: dict[str, float] = dict(seed_scores)
-
-        for _hop in range(max_hops):
-            next_frontier: dict[str, float] = {}
-            for key, score in frontier.items():
-                for (k1, k2), count in self._cooccurrence.items():
-                    target: str | None = None
-                    if k1 == key:
-                        target = k2
-                    elif k2 == key:
-                        target = k1
-                    if target is None:
-                        continue
-                    new_score = score * decay * (0.5 + 0.5 * count / 10.0)
-                    if target not in scores or new_score > scores[target]:
-                        scores[target] = new_score
-                    next_frontier[target] = max(
-                        next_frontier.get(target, 0.0), new_score
-                    )
-            frontier = next_frontier
-            if not frontier:
-                break
-
+        scores, _origins = self._spread_activation_paths(seed_scores, decay, max_hops)
         return scores
 
     def query(
@@ -171,122 +230,91 @@ class AssociativeIndex:
         Returns ``[(episode, score, activation_path)]`` sorted by score desc,
         timestamp desc, episode id.
         """
-        # Score seeds from direct key matches.
         seed_scores: dict[str, float] = {}
-        matched_keys: set[str] = set()
         for key_type, key_value in keys:
             if not key_value:
                 continue
-            full_key = key_type + ":" + key_value
-            matched_keys.add(full_key)
-            weight = self._key_score(key_type)
+            full_key = f"{key_type}:{key_value}"
+            seed_scores[full_key] = max(
+                seed_scores.get(full_key, 0.0), self._key_score(key_type)
+            )
+
+        if not seed_scores:
+            return []
+
+        episode_scores: dict[str, float] = {}
+        paths: dict[str, list[dict[str, Any]]] = {}
+
+        # Direct key matches: weighted sum of matching keys.
+        for full_key, weight in sorted(seed_scores.items()):
             for ep_id in self._postings.get(full_key, []):
-                seed_scores[ep_id] = seed_scores.get(ep_id, 0.0) + weight
+                if ep_id not in self._episodes:
+                    continue
+                episode_scores[ep_id] = episode_scores.get(ep_id, 0.0) + weight
+                paths.setdefault(ep_id, []).append(
+                    {
+                        "key": full_key,
+                        "from": full_key,
+                        "to": ep_id,
+                        "hop": 0,
+                        "score": round(weight, 6),
+                        "link_type": "direct",
+                    }
+                )
 
-        # Spread activation.
-        all_scores = self._spread_activation(seed_scores)
-
-        # Build activation path for each episode.
-        results: list[tuple[Episode, float, list[dict[str, Any]]]] = []
-        for ep_id, score in all_scores.items():
-            if ep_id not in self._episodes:
+        # Activation spread through co-occurrence links.
+        key_scores, origins = self._spread_activation_paths(seed_scores)
+        for key in sorted(key_scores):
+            if key in seed_scores:
                 continue
-            ep = self._episodes[ep_id]
-            path: list[dict[str, Any]] = []
-            ep_keys = {kt + ":" + kv for kt, kv in _make_keys(ep) if kv}
-            for full_key in matched_keys:
-                if full_key in ep_keys:
-                    path.append(
-                        {
-                            "key": full_key,
-                            "hop": 0,
-                            "score": self._key_score(full_key.split(":")[0]),
-                            "link_type": "direct",
-                        }
-                    )
+            score = key_scores[key]
+            key_type = key.split(":", 1)[0]
+            weight = self._key_score(key_type)
+            contribution = score * weight
+            if contribution <= ACTIVATION_THRESHOLD:
+                continue
+            seed_key, hop = origins.get(key, (key, 1))
+            for ep_id in self._postings.get(key, []):
+                if ep_id not in self._episodes:
+                    continue
+                episode_scores[ep_id] = episode_scores.get(ep_id, 0.0) + contribution
+                paths.setdefault(ep_id, []).append(
+                    {
+                        "key": key,
+                        "from": seed_key,
+                        "to": ep_id,
+                        "hop": hop,
+                        "score": round(contribution, 6),
+                        "link_type": "cooccurrence",
+                    }
+                )
+
+        results: list[tuple[Episode, float, list[dict[str, Any]]]] = []
+        for ep_id, score in episode_scores.items():
+            if score < ACTIVATION_THRESHOLD:
+                continue
+            ep = self._episodes.get(ep_id)
+            if ep is None:
+                continue
+            path = sorted(
+                paths.get(ep_id, []),
+                key=lambda item: (
+                    item.get("hop", 0),
+                    item.get("key", ""),
+                    item.get("from", ""),
+                ),
+            )
             results.append((ep, score, path))
 
-        results.sort(
-            key=lambda item: (-item[1], -item[0].timestamp, item[0].id)
-        )
+        results.sort(key=lambda item: (-item[1], -item[0].timestamp, item[0].id))
         return results[:top_k]
 
 
 # ---------------------------------------------------------------------------
-# Agent and self models (Section 9.3)
+# Agent and self models (Section 9.3, Section 8.5)
 # ---------------------------------------------------------------------------
-
-
-@dataclass
-class AgentObservation:
-    state_hash: str
-    action: str
-    outcome: str
-    timestamp: float = 0.0
-
-
-@dataclass
-class StrategyShift:
-    old_pattern: str
-    new_pattern: str
-    episode_id: str
-    timestamp: float = 0.0
-
-
-@dataclass
-class AgentModel:
-    agent_id: str
-    kind: str = "opponent"  # ego | opponent
-    observations: list[AgentObservation] = field(default_factory=list)
-    pattern_counts: dict[str, int] = field(default_factory=dict)
-    outcome_counts: dict[str, int] = field(default_factory=dict)
-    prediction_accuracy: float = 0.0
-    strategy_shifts: list[StrategyShift] = field(default_factory=list)
-    last_updated: float = 0.0
-
-    def add_observation(self, state_hash: str, action: str, outcome: str) -> None:
-        self.observations.append(
-            AgentObservation(
-                state_hash=state_hash,
-                action=action,
-                outcome=outcome,
-                timestamp=time.time(),
-            )
-        )
-        self.pattern_counts[action] = self.pattern_counts.get(action, 0) + 1
-        self.outcome_counts[outcome] = self.outcome_counts.get(outcome, 0) + 1
-        self.last_updated = time.time()
-
-    def predict(self, state_hash: str) -> str | None:
-        """Return the most frequent action observed in this state, or None."""
-        # Simple state-keyed prediction: most common action paired with this
-        # state hash in observed history.
-        matching = [
-            obs for obs in self.observations if obs.state_hash == state_hash
-        ]
-        if not matching:
-            return None
-        counts: dict[str, int] = {}
-        for obs in matching:
-            counts[obs.action] = counts.get(obs.action, 0) + 1
-        return max(counts, key=lambda a: (counts[a], a))
-
-    def record_strategy_shift(
-        self, old_pattern: str, new_pattern: str, episode_id: str
-    ) -> None:
-        self.strategy_shifts.append(
-            StrategyShift(
-                old_pattern=old_pattern,
-                new_pattern=new_pattern,
-                episode_id=episode_id,
-                timestamp=time.time(),
-            )
-        )
-
-    def update_accuracy(self, correct: int, total: int) -> None:
-        if total > 0:
-            self.prediction_accuracy = correct / total
-
+# AgentModel / AgentObservation / StrategyShift are shared with core.policy
+# and re-exported here for Block 5 callers.
 
 # ---------------------------------------------------------------------------
 # Unknown Bucket (Section 9.4)
@@ -303,16 +331,14 @@ class UnknownCluster:
     last_seen: float = 0.0
     sample_ids: list[str] = field(default_factory=list)
     status: str = "collecting"  # collecting | ready | proposed | taught | archived
+    taught: bool = False
 
 
 def signature_distance(
     a_signature: dict[str, list[float] | None],
     b_signature: dict[str, list[float] | None],
 ) -> float:
-    """Distance between two signatures (Section 9.4).
-
-    Returns 1.0 when no shared valid channel exists (maximally distant).
-    """
+    """Distance between two signatures (Section 9.4)."""
     shared = [
         k
         for k in a_signature
@@ -327,10 +353,53 @@ def signature_distance(
         va = a_signature[k]
         vb = b_signature[k]
         assert va is not None and vb is not None
+        if len(va) != len(vb):
+            continue
+        if not va:
+            continue
         total += math.sqrt(
-            sum((x - y) ** 2 for x, y in zip(va, vb)) / len(va)
+            sum((float(x) - float(y)) ** 2 for x, y in zip(va, vb)) / len(va)
         )
     return total / len(shared)
+
+
+def _mean_signature(signatures: list[dict[str, list[float] | None]]) -> dict[str, list[float]]:
+    result: dict[str, list[float]] = {}
+    if not signatures:
+        return result
+    channels: set[str] = set()
+    for sig in signatures:
+        channels.update(sig.keys())
+    for channel in sorted(channels):
+        vectors = [
+            sig[channel]
+            for sig in signatures
+            if sig.get(channel) is not None
+        ]
+        if not vectors:
+            continue
+        vectors = [list(v) for v in vectors if v is not None]
+        length = min(len(v) for v in vectors)
+        if length <= 0:
+            continue
+        result[channel] = [
+            sum(float(v[i]) for v in vectors) / len(vectors)
+            for i in range(length)
+        ]
+    return result
+
+
+def _cluster_variance(
+    signatures: list[dict[str, list[float] | None]],
+    mean: dict[str, list[float]],
+) -> float:
+    if not signatures:
+        return 0.0
+    total = 0.0
+    for sig in signatures:
+        distance = signature_distance(sig, mean)
+        total += distance * distance
+    return total / len(signatures)
 
 
 class UnknownBucket:
@@ -338,7 +407,7 @@ class UnknownBucket:
 
     Parameters:
         radius: max distance for an item to join a cluster (default 0.2).
-        max_clusters: hard cap; merge two closest when exceeded.
+        max_clusters: hard cap on active clusters; merge two closest when exceeded.
         ready_for_teaching: cluster becomes 'ready' at this count.
         auto_propose: autonomous concept proposal at this count with low variance.
     """
@@ -355,90 +424,194 @@ class UnknownBucket:
         self.ready_for_teaching = ready_for_teaching
         self.auto_propose = auto_propose
         self.clusters: list[UnknownCluster] = []
-        self._item_cluster: dict[str, str] = {}  # item_id -> cluster_id
+        self._item_cluster: dict[str, str] = {}
+        self._samples: dict[str, dict[str, list[float] | None]] = {}
+        self._items: dict[str, dict[str, Any]] = {}
+        self._cluster_counter = 0
 
     def _comparison(self, item: dict[str, Any]) -> dict[str, list[float] | None]:
         signature = item.get("signature")
         if signature:
-            return signature
-        return item.get("domain_state_signature", {})
+            return {
+                key: (list(value) if value is not None else None)
+                for key, value in signature.items()
+            }
+        for key in ("feature_vector", "comparison", "domain_state_signature"):
+            value = item.get(key)
+            if isinstance(value, dict) and value:
+                return {
+                    name: (
+                        [float(x) for x in vec]
+                        if isinstance(vec, (list, tuple))
+                        else None
+                    )
+                    for name, vec in value.items()
+                }
+        state = item.get("domain_state")
+        if isinstance(state, dict) and state:
+            comparison: dict[str, list[float] | None] = {}
+            for name in sorted(state):
+                value = state[name]
+                if isinstance(value, (list, tuple)):
+                    try:
+                        comparison[name] = [float(x) for x in value]
+                    except (TypeError, ValueError):
+                        comparison[name] = None
+                elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                    comparison[name] = [float(value)]
+            if comparison:
+                return comparison
+        return {}
 
     def _cluster_mean(self, cluster: UnknownCluster) -> dict[str, list[float]]:
         return cluster.mean_signature
 
+    def _new_cluster_id(self) -> str:
+        self._cluster_counter += 1
+        return f"cluster_{self._cluster_counter:04d}"
+
+    def _find_cluster(self, cluster_id: str) -> UnknownCluster | None:
+        for cluster in self.clusters:
+            if cluster.cluster_id == cluster_id:
+                return cluster
+        return None
+
+    def _refresh_cluster_stats(self, cluster: UnknownCluster) -> None:
+        signatures = [
+            self._samples[sample_id]
+            for sample_id in cluster.sample_ids
+            if sample_id in self._samples
+        ]
+        cluster.mean_signature = _mean_signature(signatures)
+        cluster.variance = _cluster_variance(signatures, cluster.mean_signature)
+
     def add(self, item: dict[str, Any]) -> str:
         """Add an item to the bucket. Returns the cluster id it joined."""
         comparison = self._comparison(item)
-        item_id = item.get("id", str(uuid.uuid4()))
+        item_id = str(item.get("id", str(uuid.uuid4())))
 
-        if item_id in self._item_cluster:
-            return self._item_cluster[item_id]
+        existing_id = self._item_cluster.get(item_id)
+        if existing_id is not None:
+            existing = self._find_cluster(existing_id)
+            if existing is not None and existing.status not in ("archived", "taught"):
+                return existing.cluster_id
+            self._item_cluster.pop(item_id, None)
 
         best_cluster: UnknownCluster | None = None
         best_distance: float | None = None
-        for cluster in self.clusters:
-            if cluster.status == "archived":
+        for cluster in sorted(self.clusters, key=lambda c: c.cluster_id):
+            if cluster.status in ("archived", "taught"):
                 continue
             distance = signature_distance(comparison, self._cluster_mean(cluster))
             if best_distance is None or distance < best_distance:
                 best_distance = distance
                 best_cluster = cluster
 
-        if best_cluster is not None and best_distance is not None and best_distance <= self.radius:
+        timestamp = float(item.get("timestamp", time.time()))
+        self._items[item_id] = dict(item)
+        if (
+            best_cluster is not None
+            and best_distance is not None
+            and best_distance <= self.radius
+        ):
             best_cluster.count += 1
             best_cluster.sample_ids.append(item_id)
-            best_cluster.last_seen = item.get("timestamp", time.time())
-            # Incremental mean update.
-            n = best_cluster.count
-            for k, vec in comparison.items():
-                if vec is None:
-                    continue
-                old_mean = best_cluster.mean_signature.get(k, [0.0] * len(vec))
-                new_mean = [
-                    (old_mean[i] * (n - 1) + vec[i]) / n for i in range(len(vec))
-                ]
-                best_cluster.mean_signature[k] = new_mean
+            best_cluster.last_seen = timestamp
+            self._samples[item_id] = comparison
             self._item_cluster[item_id] = best_cluster.cluster_id
+            self._refresh_cluster_stats(best_cluster)
         else:
-            # Create a new cluster.
             new_cluster = UnknownCluster(
-                cluster_id=f"cluster_{len(self.clusters) + 1:04d}",
+                cluster_id=self._new_cluster_id(),
                 count=1,
-                mean_signature={k: list(v) for k, v in comparison.items() if v is not None},
+                mean_signature={
+                    k: list(v) for k, v in comparison.items() if v is not None
+                },
                 variance=0.0,
-                first_seen=item.get("timestamp", time.time()),
-                last_seen=item.get("timestamp", time.time()),
+                first_seen=timestamp,
+                last_seen=timestamp,
                 sample_ids=[item_id],
                 status="collecting",
             )
             self.clusters.append(new_cluster)
+            self._samples[item_id] = comparison
             self._item_cluster[item_id] = new_cluster.cluster_id
             best_cluster = new_cluster
 
-        # Update lifecycle status.
         self._update_status(best_cluster)
 
-        # Cap clusters.
-        if len(self.clusters) > self.max_clusters:
+        # Cap active clusters; archived clusters are retained for history.
+        active = [
+            cluster
+            for cluster in self.clusters
+            if cluster.status not in ("archived", "taught")
+        ]
+        while len(active) > self.max_clusters:
             self._merge_two_closest()
+            active = [
+                cluster
+                for cluster in self.clusters
+                if cluster.status not in ("archived", "taught")
+            ]
 
-        # Split high-variance clusters.
-        for cluster in self.clusters:
-            if cluster.count >= 50 and cluster.variance > 0.1:
+        # Split high-variance large clusters.
+        for cluster in list(self.clusters):
+            if (
+                cluster.status not in ("archived", "taught")
+                and cluster.count >= 50
+                and cluster.variance > 0.1
+            ):
                 self._split_cluster(cluster)
 
-        return best_cluster.cluster_id
+        return self._item_cluster.get(item_id, best_cluster.cluster_id)
 
     def _update_status(self, cluster: UnknownCluster) -> None:
-        if cluster.status == "archived":
+        if cluster.status in ("archived", "taught"):
             return
         if cluster.count >= self.auto_propose and cluster.variance < 0.05:
             cluster.status = "proposed"
-        elif cluster.count >= self.ready_for_teaching:
+        elif cluster.status == "collecting" and cluster.count >= self.ready_for_teaching:
             cluster.status = "ready"
 
+    def mark_taught(self, cluster_id: str) -> UnknownCluster | None:
+        """Teach/archive a cluster after a concept is created (Section 9.4)."""
+        cluster = self._find_cluster(cluster_id)
+        if cluster is None:
+            return None
+        cluster.taught = True
+        cluster.status = "archived"
+        return cluster
+
+    def cluster_members(self, cluster_id: str) -> list[dict[str, Any]]:
+        """Return copies of the original items in a cluster (for teaching)."""
+        cluster = self._find_cluster(cluster_id)
+        if cluster is None:
+            return []
+        return [
+            dict(self._items[sid])
+            for sid in cluster.sample_ids
+            if sid in self._items
+        ]
+
     def _merge_two_closest(self) -> None:
-        active = [c for c in self.clusters if c.status != "archived"]
+        active = sorted(
+            (
+                cluster
+                for cluster in self.clusters
+                if cluster.status not in ("archived", "taught")
+            ),
+            key=lambda c: c.cluster_id,
+        )
+        if len(active) < 2:
+            return
+        active = sorted(
+            (
+                cluster
+                for cluster in self.clusters
+                if cluster.status not in ("archived", "taught")
+            ),
+            key=lambda c: c.cluster_id,
+        )
         if len(active) < 2:
             return
         best_pair: tuple[int, int] | None = None
@@ -456,28 +629,107 @@ class UnknownBucket:
             return
         i, j = best_pair
         c1, c2 = active[i], active[j]
-        # Merge c2 into c1.
         total = c1.count + c2.count
-        for k in set(c1.mean_signature) | set(c2.mean_signature):
-            v1 = c1.mean_signature.get(k, [0.0])
-            v2 = c2.mean_signature.get(k, [0.0])
-            n1 = max(len(v1), 1)
-            n2 = max(len(v2), 1)
-            merged = [(v1[m % n1] * c1.count + v2[m % n2] * c2.count) / total for m in range(max(n1, n2))]
-            c1.mean_signature[k] = merged
-        c1.count = total
+
+        # Merge cluster contents and remap every sample mapping.
         c1.sample_ids.extend(c2.sample_ids)
+        c1.count = total
         c1.last_seen = max(c1.last_seen, c2.last_seen)
+        for sample_id in c2.sample_ids:
+            self._item_cluster[sample_id] = c1.cluster_id
+        self._refresh_cluster_stats(c1)
         c2.status = "archived"
 
-    def _split_cluster(self, cluster: UnknownCluster) -> None:
-        """Deterministic 2-means split using two farthest samples as centers."""
-        if cluster.count < 2:
-            return
-        samples = cluster.sample_ids
-        # Use signature distance to find the two farthest items.
-        # Simplified: store centroid split by variance dimension.
+    def _nearest_center(
+        self,
+        sig: dict[str, list[float] | None],
+        centers: list[dict[str, list[float]]],
+    ) -> int:
+        distances = [signature_distance(sig, center) for center in centers]
+        if distances[0] <= distances[1]:
+            return 0
+        return 1
+
+    def _split_cluster(self, cluster: UnknownCluster) -> list[UnknownCluster]:
+        """Deterministic 2-means split using the two farthest samples as centers."""
+        sample_ids = list(cluster.sample_ids)
+        if len(sample_ids) < 2:
+            return []
+        signatures = {
+            sid: self._samples[sid]
+            for sid in sample_ids
+            if sid in self._samples
+        }
+        if len(signatures) < 2:
+            return []
+
+        # Find deterministic farthest pair.
+        farthest: tuple[str, str] | None = None
+        farthest_distance = -1.0
+        ids = sorted(signatures)
+        for i in range(len(ids)):
+            for j in range(i + 1, len(ids)):
+                distance = signature_distance(signatures[ids[i]], signatures[ids[j]])
+                if distance > farthest_distance:
+                    farthest_distance = distance
+                    farthest = (ids[i], ids[j])
+        if farthest is None:
+            return []
+
+        centers = [
+            {k: list(v) for k, v in signatures[farthest[0]].items() if v is not None},
+            {k: list(v) for k, v in signatures[farthest[1]].items() if v is not None},
+        ]
+        assignments: dict[str, int] = {}
+        for _iteration in range(8):
+            new_assignments = {
+                sid: self._nearest_center(signatures[sid], centers)
+                for sid in ids
+            }
+            if new_assignments == assignments:
+                break
+            assignments = new_assignments
+            group0 = [signatures[sid] for sid in ids if assignments[sid] == 0]
+            group1 = [signatures[sid] for sid in ids if assignments[sid] == 1]
+            if not group0 or not group1:
+                # Degenerate: split sorted ids in half.
+                half = len(ids) // 2
+                assignments = {
+                    sid: (0 if index < half else 1)
+                    for index, sid in enumerate(ids)
+                }
+                group0 = [signatures[sid] for sid in ids if assignments[sid] == 0]
+                group1 = [signatures[sid] for sid in ids if assignments[sid] == 1]
+            centers = [_mean_signature(group0), _mean_signature(group1)]
+
+        old_id = cluster.cluster_id
         cluster.status = "archived"
+        new_clusters: list[UnknownCluster] = []
+        for group_index in (0, 1):
+            members = [sid for sid in ids if assignments[sid] == group_index]
+            if not members:
+                continue
+            mean = _mean_signature([signatures[sid] for sid in members])
+            new_cluster = UnknownCluster(
+                cluster_id=self._new_cluster_id(),
+                count=len(members),
+                mean_signature=mean,
+                variance=_cluster_variance(
+                    [signatures[sid] for sid in members], mean
+                ),
+                first_seen=cluster.first_seen,
+                last_seen=cluster.last_seen,
+                sample_ids=members,
+                status="collecting",
+            )
+            for sid in members:
+                self._item_cluster[sid] = new_cluster.cluster_id
+            self.clusters.append(new_cluster)
+            self._update_status(new_cluster)
+            new_clusters.append(new_cluster)
+        # Preserve historical samples on the archived original.
+        cluster.sample_ids = list(sample_ids)
+        return new_clusters
 
     def ready_clusters(self) -> list[UnknownCluster]:
         return [c for c in self.clusters if c.status == "ready"]
@@ -498,8 +750,47 @@ class MemorySystem:
         self.agent_models: dict[str, AgentModel] = {}
         self.bucket = UnknownBucket()
 
+    def _update_models_from_episode(self, episode: Episode) -> None:
+        for observation in episode.agent_observations:
+            if not isinstance(observation, dict):
+                continue
+            agent_id = observation.get("agent_id")
+            if not agent_id:
+                continue
+            self.observe(
+                str(agent_id),
+                str(observation.get("state_hash", "")),
+                str(observation.get("action", "")),
+                str(observation.get("outcome", episode.outcome)),
+                pattern_key=observation.get("pattern_key"),
+                step=observation.get("step"),
+                episode_id=episode.id,
+            )
+        for action in episode.self_actions:
+            if not isinstance(action, dict):
+                continue
+            agent_id = action.get("agent_id", "ego")
+            if not agent_id:
+                continue
+            self.observe(
+                str(agent_id),
+                str(action.get("state_hash", episode.world_state_before_hash)),
+                str(action.get("action", action.get("schema", ""))),
+                str(action.get("outcome", episode.outcome)),
+                pattern_key=action.get("pattern_key"),
+                step=action.get("step"),
+                episode_id=episode.id,
+            )
+
     def add_episode(self, episode: Episode) -> None:
         self.episodes.append(episode)
+        self._update_models_from_episode(episode)
+        self.index.rebuild(self.episodes)
+
+    def add_episodes(self, episodes: list[Episode]) -> None:
+        for episode in episodes:
+            self.episodes.append(episode)
+            self._update_models_from_episode(episode)
         self.index.rebuild(self.episodes)
 
     def get_agent_model(self, agent_id: str) -> AgentModel:
@@ -509,14 +800,42 @@ class MemorySystem:
         return self.agent_models[agent_id]
 
     def observe(
-        self, agent_id: str, state_hash: str, action: str, outcome: str
+        self,
+        agent_id: str,
+        state_hash: str,
+        action: str,
+        outcome: str,
+        pattern_key: str | None = None,
+        step: int | None = None,
+        episode_id: str = "",
     ) -> None:
         model = self.get_agent_model(agent_id)
-        model.add_observation(state_hash, action, outcome)
+        model.add_observation(
+            state_hash,
+            action,
+            outcome,
+            pattern_key=pattern_key,
+            step=step,
+            episode_id=episode_id,
+        )
 
-    def predict_action(self, agent_id: str, state_hash: str) -> str | None:
+    def predict_action(
+        self,
+        agent_id: str,
+        state_hash: str,
+        step: int | None = None,
+        fallback: str | None = None,
+        fallback_predictor: Any = None,
+        pattern_key: str | None = None,
+    ) -> str | None:
         model = self.get_agent_model(agent_id)
-        return model.predict(state_hash)
+        return model.predict(
+            state_hash,
+            step=step,
+            fallback=fallback,
+            fallback_predictor=fallback_predictor,
+            pattern_key=pattern_key,
+        )
 
     def query_memory(
         self, keys: list[tuple[str, str]], top_k: int = DEFAULT_TOP_K

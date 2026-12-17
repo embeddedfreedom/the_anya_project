@@ -75,21 +75,34 @@ def evaluate_candidate(
     hard: list[str] = []
     soft: list[str] = []
     soft_score = 0.0
+    soft_weight = 0.0
+    total_weight = sum(float(c.weight) for c in CONSTRAINTS) or 1.0
 
     def record(category: str, message: str) -> None:
+        nonlocal soft_weight
         constraint = CONSTRAINT_BY_CATEGORY[category]
-        target = hard if is_hard(constraint, mode) else soft
-        target.append(f"{category}: {message}")
+        if is_hard(constraint, mode):
+            hard.append(f"{category}: {message}")
+        else:
+            soft.append(f"{category}: {message}")
+            soft_weight += float(constraint.weight)
 
     if state.get("status") == "stopped":
         record("completion", "job would not complete")
         record("deadline", "job would miss its deadline")
         soft_score = 100.0
+        total_violation = 1.0 if hard else min(1.0, soft_weight / total_weight)
         return {
             "feasible": not hard,
             "hard_violations": hard,
             "soft_violations": soft,
             "soft_score": soft_score,
+            "total_violation": total_violation,
+            "cost": total_violation,
+            "cost_breakdown": {
+                "soft_violation": round(soft_weight / total_weight, 6),
+                "soft_score": soft_score,
+            },
         }
 
     finish = state["start"] + state["duration"]
@@ -117,9 +130,18 @@ def evaluate_candidate(
                 f"overlaps booking {other_start}-{other_end} on {state['resource']}",
             )
 
+    total_violation = (
+        1.0 if hard else min(1.0, soft_weight / total_weight)
+    )
     return {
         "feasible": not hard,
         "hard_violations": hard,
         "soft_violations": soft,
         "soft_score": soft_score,
+        "total_violation": total_violation,
+        "cost": total_violation,
+        "cost_breakdown": {
+            "soft_violation": round(soft_weight / total_weight, 6),
+            "soft_score": soft_score,
+        },
     }

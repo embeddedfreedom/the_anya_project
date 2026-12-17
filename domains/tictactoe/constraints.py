@@ -1,22 +1,22 @@
-"""Tic-Tac-Toe constraints evaluated on Thought Copies (Section 14).
+"""Tic-Tac-Toe constraints evaluated on projected Thought Copies (Section 14).
 
-Hard constraints: cell must be empty, turn ownership respected. Soft
-constraints: win progress, center preference (hand-tuned, never learned).
-
-The projected copy passed here is the state *before* the candidate's own
-mark is placed (the engine's generic projection does not know how to apply
-a tic-tac-toe move). Win detection therefore simulates the placement
-internally. Cell-emptiness and turn ownership are checked on the current
-state.
+`evaluate_candidate` is called by the engine AFTER the candidate move has
+been applied to the Thought Copy (and after the projected opponent reply).
+Cost is lower-is-better: winning now is best; surviving forks next; then
+positional preference (center, corners, edges).
 """
 
 from typing import Any
 
 from core.constraint import Constraint
-from core.copy import WorldState, copy_world
+from core.copy import WorldState
 
-from domains.tictactoe.actions import occupied_by
-from domains.tictactoe.objects import make_mark_object
+from domains.tictactoe.actions import (
+    empty_cells,
+    has_won,
+    occupied_by,
+    would_win,
+)
 
 CONSTRAINTS = [
     Constraint(
@@ -54,60 +54,57 @@ CONSTRAINTS = [
 ]
 
 
-def _would_win(projected: WorldState, color: str, square: str) -> bool:
-    """Simulate placing ``color`` on ``square`` and check for a win."""
-    proj_test = copy_world(projected)
-    mark_id = f"mark_{color}_{square}"
-    proj_test.objects[mark_id] = make_mark_object(mark_id, color, square, True)
-    cell_id = "cell_" + square
-    if cell_id in proj_test.objects:
-        proj_test.objects[cell_id].domain_state["occupied"] = True
-        proj_test.objects[cell_id].domain_state["by"] = color
-    from domains.tictactoe.actions import has_won
-
-    return has_won(proj_test, color)
-
-
 def evaluate_candidate(
     projected: WorldState,
     candidate: dict[str, Any],
     mode: str,
 ) -> dict[str, Any]:
-    """Check a candidate against constraints on the projected copy.
-
-    The copy is the pre-move state. Cell emptiness and turn ownership are
-    checked directly; win progress is simulated internally.
-    """
+    """Check a post-move projected state against tic-tac-toe constraints."""
     hard: list[str] = []
     soft: list[str] = []
-    soft_score = 0.0
-
     color = candidate.get("color")
     square = candidate.get("square")
+    opponent = "O" if color == "X" else "X"
 
-    # Turn ownership: only side_to_move may place.
-    side_to_move = projected.context.get("side_to_move", "X")
-    if color != side_to_move:
-        hard.append(f"legality: {color} is not the side to move (expected {side_to_move})")
+    # The candidate's own mark must be on the target square post-move.
+    occ = occupied_by(projected, square) if square is not None else None
+    if color is not None and occ != color:
+        hard.append(
+            f"legality: {color} mark not on {square} after move "
+            f"(occupied by {occ})"
+        )
 
-    # Cell empty on the current (pre-move) state.
-    if square is not None and occupied_by(projected, square) is not None:
-        hard.append(f"legality: cell {square} already occupied by {occupied_by(projected, square)}")
+    if has_won(projected, opponent):
+        hard.append(f"legality: {opponent} completes a winning line")
 
-    # Win progress: simulate the placement and check for a completed line.
-    if color is not None and square is not None and occupied_by(projected, square) is None:
-        if _would_win(projected, color, square):
-            soft.append(f"strategic: {color} completes a winning line")
-            soft_score += 1.0
+    won = has_won(projected, color) if color else False
+    if won:
+        soft.append(f"strategic: {color} completes a winning line")
 
-    # Center preference: taking square "5".
-    if square == "5":
-        soft.append("strategic: center square taken")
-        soft_score += 0.1
+    if won:
+        cost = 0.0
+    else:
+        threats = sum(
+            1
+            for sq in empty_cells(projected)
+            if color is not None and would_win(projected, color, sq)
+        )
+        if threats > 0:
+            cost = 0.05  # fork / surviving threat
+        elif square == "5":
+            cost = 0.1
+        elif square in ("1", "3", "7", "9"):
+            cost = 0.2
+        else:
+            cost = 0.3
 
+    feasible = len(hard) == 0
     return {
-        "feasible": len(hard) == 0,
+        "feasible": feasible,
         "hard_violations": hard,
         "soft_violations": soft,
-        "soft_score": soft_score,
+        "soft_score": 1.0 if won else 0.0,
+        "total_violation": 0.0 if feasible else 1.0,
+        "cost": cost,
+        "cost_breakdown": {"positional": cost},
     }

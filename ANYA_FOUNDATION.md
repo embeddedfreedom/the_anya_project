@@ -853,10 +853,14 @@ class DecisionTrace:
     mode_switches: list[dict]
     unknown_objects: list[str]
     unknown_policy_applied: str | None
-    budget: dict                        # {limit_ms, elapsed_ms, projections, exhausted}
+    budget: dict                        # {limit_ms, elapsed_ms, projections, max_projections, exhausted, budget_exhausted}
     fail_safe: dict                     # {invoked, hook, result, message}
     weights: dict                       # salience and cost weights
     plugin_versions: dict
+    # Extended traceable summaries (supplemental, not required):
+    # working_memory_details, context_injection_details, abandoned_modes,
+    # candidate_generation, mode_attempts, intentions, configuration_hash,
+    # budget_exhausted.
 ```
 
 Each candidate record contains:
@@ -1025,9 +1029,9 @@ Parameters:
 Lifecycle:
 
 1. `collecting`: new items arrive.
-2. `ready`: at least 3 items; surfaced to the human.
-3. `proposed`: at least 50 items and low variance; an autonomously induced concept is proposed.
-4. `taught`: a human explanation or accepted proposal creates a concept; all members are reclassified; the cluster is archived.
+2. `ready`: at least `ready_for_teaching` (default 3) items; surfaced to the human.
+3. `proposed`: at least `auto_propose` (default 50) items with variance below 0.05; an autonomously induced concept is proposed.
+4. `taught`: a boolean flag set when a human explanation or accepted proposal creates a concept; the cluster then transitions directly to `archived`. (`taught` is not a separate status value.)
 5. `archived`: retained for history, not matched.
 
 One explanation of any member teaches the whole cluster and every future object within the concept threshold. This is the one-shot generalization requirement.

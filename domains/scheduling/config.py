@@ -7,6 +7,7 @@ from core.copy import WorldState
 from core.goal import Goal
 from core.profile import ActionSchema, DomainProfile
 from domains.scheduling.actions import apply_candidate, generate_candidates
+from domains.scheduling.conflict_rules import SCHEDULING_CONFLICT_RULES
 from domains.scheduling.constraints import (
     CONSTRAINTS,
     evaluate_candidate,
@@ -97,7 +98,7 @@ class SchedulingProfile(DomainProfile):
                     supported_domains=["scheduling"],
                 ),
             ],
-            conflict_rules=[],
+            conflict_rules=list(SCHEDULING_CONFLICT_RULES),
             policy_features={},
             teacher_predicates={},
             modes=dict(MODES),
@@ -116,6 +117,16 @@ class SchedulingProfile(DomainProfile):
     def generate_candidates(
         self, world: WorldState, object_id: str
     ) -> list[dict[str, Any]]:
+        # The generic engine passes its current actor id. Scheduling has no
+        # opponent agents; its single target is the at-risk job.
+        if (
+            object_id not in world.objects
+            or world.objects[object_id].class_name != "job"
+        ):
+            at_risk = self.find_at_risk(world)
+            if at_risk is None:
+                return []
+            object_id = at_risk
         return generate_candidates(world, object_id)
 
     def fallback_modes(self, current_mode: str) -> list[str]:
@@ -131,6 +142,31 @@ class SchedulingProfile(DomainProfile):
 
     def invoke_fail_safe(self, world: WorldState) -> dict[str, Any]:
         return freeze_schedule(world)
+
+    def constraint_is_hard(self, constraint: Any, mode: str) -> bool:
+        from domains.scheduling.constraints import is_hard
+
+        return is_hard(constraint, mode)
+
+    def conflict_is_hard(self, conflict_event: Any, mode: str) -> bool:
+        rule = (
+            conflict_event.get("rule")
+            if isinstance(conflict_event, dict)
+            else getattr(conflict_event, "rule", None)
+        )
+        if rule == "missed_deadline" and mode == "recovery":
+            return False
+        return super().conflict_is_hard(conflict_event, mode)
+
+    def goal_deadline_exceeded(
+        self, goal: Any, candidate: dict[str, Any]
+    ) -> bool:
+        deadline = getattr(goal, "deadline", None)
+        if deadline is None:
+            return False
+        start = candidate.get("start", 0)
+        duration = candidate.get("duration", 0)
+        return start + duration > deadline
 
 
 PROFILE = SchedulingProfile()

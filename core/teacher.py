@@ -1,36 +1,20 @@
 """Block 5: One-shot teacher and rule AST interpreter (Sections 9.5-9.6).
 
-The teacher accepts a structured rule language. It does NOT call an LLM and
-does NOT parse free-form prose. A human writes one rule; the compiler
-validates it, matches against the Unknown Bucket cluster, and creates a
-Concept in the Object Book.
-
-Grammar:
-
-    concept NAME:
-      matches BASE?
-      when PREDICATE (AND PREDICATE)*
-      must_not PREDICATE (AND PREDICATE)*
-      properties KEY: VALUE (, KEY: VALUE)*
-      actions [NAME (, NAME)*]
-      threshold FLOAT?
-
-Predicate registry (v1):
-- shape_similar_to(concept, tol)
-- has_part(concept, min_count)
-- relation(a, rel, b)
-- attacks(piece_type)
-- in_zone(zone_id)
-
-Not yet: negative-example validation, full AST pretty-printing with
-line/column error reporting, and the autonomous learner (Phase 11).
+The teacher accepts a structured rule language.  It never calls an LLM and
+never parses free-form prose.  Parsing and validation report line/column
+locations; the compiled rule is stored as JSON AST nodes and evaluated by a
+deterministic interpreter (no eval/exec/dynamic imports).
 """
 
 from __future__ import annotations
 
+import math
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
+
+from core.errors import ConceptError
 
 
 @dataclass
@@ -50,49 +34,139 @@ class RuleAST:
     threshold: float = 0.3
 
 
-class TeacherError(Exception):
+class TeacherError(ConceptError):
     """Reject a teacher edit or autonomous promotion; keep previous version."""
 
 
-def _parse_predicate(text: str) -> Predicate:
-    """Parse a single predicate like 'shape_similar_to(knight, 0.25)'."""
+PREDICATE_ARITY: dict[str, tuple[int, int | None]] = {
+    "shape_similar_to": (2, 2),
+    "has_part": (1, 2),
+    "relation": (3, 3),
+    "attacks": (1, 1),
+    "in_zone": (1, 1),
+    "has_property": (1, 2),
+    "distance": (2, 2),
+    "material": (1, 1),
+    "material_of": (2, 2),
+    "has_colors": (2, 2),
+    "agent_is": (1, 2),
+}
+
+
+def _parse_scalar(text: str) -> Any:
     text = text.strip()
-    m = re.match(r"^(\w+)\((.*)\)$", text)
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+        return text[1:-1]
+    lowered = text.lower()
+    if lowered == "true":
+        return True
+    if lowered == "false":
+        return False
+    if lowered in ("none", "null"):
+        return None
+    try:
+        number = float(text)
+        if number.is_integer() and "." not in text and "e" not in lowered:
+            return int(number)
+        return number
+    except ValueError:
+        return text
+
+
+def _split_args(args_str: str, line_no: int, column: int) -> list[str]:
+    parts: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    for char in args_str:
+        if quote is not None:
+            current.append(char)
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+            current.append(char)
+        elif char == ",":
+            parts.append("".join(current).strip())
+            current = []
+        else:
+            current.append(char)
+    if quote is not None:
+        raise TeacherError(
+            f"line {line_no}, column {column}: unterminated string literal"
+        )
+    tail = "".join(current).strip()
+    if tail:
+        parts.append(tail)
+    elif args_str.strip():
+        raise TeacherError(
+            f"line {line_no}, column {column}: empty predicate argument"
+        )
+    return parts
+
+
+def _parse_predicate(
+    text: str,
+    line_no: int = 1,
+    column: int = 1,
+) -> Predicate:
+    """Parse and validate one predicate call such as ``attacks(target)``."""
+    stripped = text.strip()
+    m = re.match(r"^([A-Za-z_]\w*)\s*\((.*)\)$", stripped)
     if not m:
-        raise TeacherError(f"invalid predicate: {text!r}")
+        raise TeacherError(
+            f"line {line_no}, column {column}: invalid predicate {stripped!r}"
+        )
     name = m.group(1)
+    if name not in PREDICATE_ARITY:
+        raise TeacherError(
+            f"line {line_no}, column {column}: unknown predicate {name!r}"
+        )
     args_str = m.group(2).strip()
-    args: list[Any] = []
-    if args_str:
-        # Split on commas, but respect quotes.
-        parts = [p.strip() for p in args_str.split(",")]
-        for p in parts:
-            if p.startswith('"') and p.endswith('"'):
-                args.append(p[1:-1])
-            elif p.startswith("'") and p.endswith("'"):
-                args.append(p[1:-1])
-            else:
-                try:
-                    args.append(float(p))
-                except ValueError:
-                    args.append(p)
+    raw_args = _split_args(args_str, line_no, column) if args_str else []
+    args = [_parse_scalar(arg) for arg in raw_args]
+    min_arity, max_arity = PREDICATE_ARITY[name]
+    if len(args) < min_arity or (max_arity is not None and len(args) > max_arity):
+        raise TeacherError(
+            f"line {line_no}, column {column}: predicate {name!r} expects "
+            f"{min_arity}{'' if max_arity == min_arity else f'..{max_arity}'} "
+            f"argument(s), got {len(args)}"
+        )
     return Predicate(name=name, args=args)
+
+
+def _split_conjunction(text: str, line_no: int, column: int) -> list[str]:
+    parts = re.split(r"\s+AND\s+", text.strip())
+    if any(not part.strip() for part in parts):
+        raise TeacherError(
+            f"line {line_no}, column {column}: empty predicate conjunction"
+        )
+    return parts
 
 
 def parse_rule(text: str) -> RuleAST:
     """Parse a structured teaching rule into a RuleAST.
 
-    Does not use an LLM. Pure regex/string parsing.
+    Pure deterministic parsing.  Every syntax or validation error includes
+    the 1-based line and column.
     """
-    lines = [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
+    raw_lines = text.splitlines()
+    lines: list[tuple[int, str]] = []
+    for line_no, raw in enumerate(raw_lines, start=1):
+        stripped = raw.strip()
+        if stripped and not stripped.startswith("#"):
+            lines.append((line_no, stripped))
     if not lines:
-        raise TeacherError("empty rule")
+        raise TeacherError("line 1, column 1: empty rule")
 
-    # Header: concept NAME:
-    header = lines[0]
-    m = re.match(r"^concept\s+(\w+)\s*:?$", header)
+    header_line, header = lines[0]
+    m = re.match(r"^concept\s+([A-Za-z_]\w*)\s*:$", header)
     if not m:
-        raise TeacherError(f"invalid rule header: {header!r}")
+        m = re.match(r"^concept\s+([A-Za-z_]\w*)$", header)
+    if not m:
+        raise TeacherError(
+            f"line {header_line}, column 1: invalid rule header {header!r}; "
+            "expected 'concept NAME:'"
+        )
     concept_name = m.group(1)
 
     base: str | None = None
@@ -101,47 +175,94 @@ def parse_rule(text: str) -> RuleAST:
     properties: dict[str, Any] = {}
     actions: list[str] = []
     threshold = 0.3
+    seen_sections: set[str] = set()
 
-    for line in lines[1:]:
-        if line.startswith("matches "):
-            m = re.match(r"^matches\s+(\w+)\??$", line)
+    for line_no, line in lines[1:]:
+        keyword = line.split(None, 1)[0]
+        if keyword not in (
+            "matches", "when", "must_not", "properties", "actions", "threshold"
+        ):
+            raise TeacherError(
+                f"line {line_no}, column 1: unknown clause {keyword!r}"
+            )
+        if keyword in seen_sections and keyword not in ("when", "must_not"):
+            raise TeacherError(
+                f"line {line_no}, column 1: duplicate {keyword!r} clause"
+            )
+        seen_sections.add(keyword)
+
+        if keyword == "matches":
+            m = re.match(r"^matches\s+([A-Za-z_]\w*)\??$", line)
             if not m:
-                raise TeacherError(f"invalid matches clause: {line!r}")
+                raise TeacherError(
+                    f"line {line_no}, column 1: invalid matches clause {line!r}"
+                )
             base = m.group(1)
-        elif line.startswith("when "):
-            predicates_text = line[5:].strip()
-            for part in predicates_text.split(" AND "):
-                when.append(_parse_predicate(part))
-        elif line.startswith("must_not "):
-            predicates_text = line[9:].strip()
-            for part in predicates_text.split(" AND "):
-                must_not.append(_parse_predicate(part))
-        elif line.startswith("properties "):
-            props_text = line[11:].strip()
-            for part in props_text.split(","):
+        elif keyword == "when":
+            rest = line[len("when"):].strip()
+            if not rest:
+                raise TeacherError(
+                    f"line {line_no}, column 6: missing predicate after 'when'"
+                )
+            for part in _split_conjunction(rest, line_no, line.find(rest) + 1):
+                when.append(_parse_predicate(part, line_no, line.find(rest) + 1))
+        elif keyword == "must_not":
+            rest = line[len("must_not"):].strip()
+            if not rest:
+                raise TeacherError(
+                    f"line {line_no}, column 10: missing predicate after 'must_not'"
+                )
+            for part in _split_conjunction(rest, line_no, line.find(rest) + 1):
+                must_not.append(_parse_predicate(part, line_no, line.find(rest) + 1))
+        elif keyword == "properties":
+            rest = line[len("properties"):].strip()
+            if not rest:
+                raise TeacherError(
+                    f"line {line_no}, column 12: missing property list"
+                )
+            for part in rest.split(","):
                 part = part.strip()
-                kv = part.split(":", 1)
-                if len(kv) == 2:
-                    key = kv[0].strip()
-                    val = kv[1].strip()
-                    if val == "true":
-                        val = True
-                    elif val == "false":
-                        val = False
-                    else:
-                        try:
-                            val = float(val)
-                        except ValueError:
-                            pass
-                    properties[key] = val
-        elif line.startswith("actions "):
-            acts_text = line[8:].strip().strip("[]")
-            actions = [a.strip() for a in acts_text.split(",") if a.strip()]
-        elif line.startswith("threshold "):
+                if not part:
+                    continue
+                if ":" not in part:
+                    raise TeacherError(
+                        f"line {line_no}, column {line.find(part) + 1}: "
+                        f"expected 'KEY: VALUE', got {part!r}"
+                    )
+                key, value = part.split(":", 1)
+                key = key.strip()
+                if not re.match(r"^[A-Za-z_]\w*$", key):
+                    raise TeacherError(
+                        f"line {line_no}, column {line.find(part) + 1}: "
+                        f"invalid property name {key!r}"
+                    )
+                properties[key] = _parse_scalar(value)
+        elif keyword == "actions":
+            rest = line[len("actions"):].strip()
+            if not rest.startswith("[") or not rest.endswith("]"):
+                raise TeacherError(
+                    f"line {line_no}, column 9: actions must be a [list]"
+                )
+            inner = rest[1:-1].strip()
+            if inner:
+                actions = [item.strip() for item in inner.split(",") if item.strip()]
+                for action in actions:
+                    if not re.match(r"^[A-Za-z_]\w*$", action):
+                        raise TeacherError(
+                            f"line {line_no}, column 9: invalid action {action!r}"
+                        )
+        elif keyword == "threshold":
+            raw_value = line[len("threshold"):].strip()
             try:
-                threshold = float(line[10:].strip())
+                threshold = float(raw_value)
             except ValueError:
-                raise TeacherError(f"invalid threshold: {line!r}")
+                raise TeacherError(
+                    f"line {line_no}, column 11: invalid threshold {raw_value!r}"
+                )
+            if not math.isfinite(threshold) or not (0.0 <= threshold <= 1.0):
+                raise TeacherError(
+                    f"line {line_no}, column 11: threshold must be in [0, 1]"
+                )
 
     return RuleAST(
         concept_name=concept_name,
@@ -154,50 +275,446 @@ def parse_rule(text: str) -> RuleAST:
     )
 
 
+def predicate_to_spec(predicate: Predicate) -> dict[str, Any]:
+    """Serialize a predicate as a JSON AST node ``{op, args}`` (Section 9.8)."""
+    return {"op": predicate.name, "args": list(predicate.args)}
+
+
+def predicate_from_spec(spec: dict[str, Any] | Predicate) -> Predicate:
+    if isinstance(spec, Predicate):
+        return spec
+    name = spec.get("op", spec.get("name", ""))
+    return Predicate(name=str(name), args=list(spec.get("args", [])))
+
+
+def rule_to_spec(ast: RuleAST) -> dict[str, Any]:
+    """JSON-serializable AST node representation (Section 9.8)."""
+    return {
+        "op": "rule",
+        "concept_name": ast.concept_name,
+        "base": ast.base,
+        "when": [predicate_to_spec(p) for p in ast.when],
+        "must_not": [predicate_to_spec(p) for p in ast.must_not],
+        "properties": dict(ast.properties),
+        "actions": list(ast.actions),
+        "threshold": ast.threshold,
+    }
+
+
+def rule_from_spec(spec: dict[str, Any] | RuleAST) -> RuleAST:
+    if isinstance(spec, RuleAST):
+        return spec
+    return RuleAST(
+        concept_name=str(spec.get("concept_name", "")),
+        base=spec.get("base"),
+        when=[predicate_from_spec(p) for p in spec.get("when", [])],
+        must_not=[predicate_from_spec(p) for p in spec.get("must_not", [])],
+        properties=dict(spec.get("properties", {}) or {}),
+        actions=list(spec.get("actions", []) or []),
+        threshold=float(spec.get("threshold", 0.3)),
+    )
+
+
+def _obj_value(obj: Any, key: str, default: Any = None) -> Any:
+    if isinstance(obj, dict):
+        if key in obj:
+            return obj[key]
+        return obj.get("domain_state", {}).get(key, default)
+    if hasattr(obj, key):
+        return getattr(obj, key)
+    state = getattr(obj, "domain_state", {}) or {}
+    if key in state:
+        return state[key]
+    metadata = getattr(obj, "metadata", {}) or {}
+    return metadata.get(key, default)
+
+
+def _parts_of(obj: Any) -> list[Any]:
+    for container in (
+        getattr(obj, "domain_state", {}) or {},
+        getattr(obj, "metadata", {}) or {},
+    ):
+        for key in ("parts", "components", "members"):
+            value = container.get(key) if isinstance(container, dict) else None
+            if isinstance(value, (list, tuple)):
+                return list(value)
+    relations = getattr(obj, "relations", {}) or {}
+    for key in ("contains", "has_part"):
+        value = relations.get(key)
+        if isinstance(value, (list, tuple)):
+            return list(value)
+    return []
+
+
+def _part_matches(part: Any, concept: str) -> bool:
+    if concept in ("*", "any", "part"):
+        return True
+    if isinstance(part, str):
+        return part == concept or part.split(":")[-1] == concept
+    if isinstance(part, dict):
+        return part.get("class_name") == concept or part.get("name") == concept or part.get("concept") == concept
+    return getattr(part, "class_name", None) == concept or getattr(part, "id", None) == concept
+
+
+def _evaluate_predicate(
+    pred: Predicate,
+    obj: Any,
+    book: Any = None,
+    world: Any = None,
+) -> bool:
+    """Evaluate a single predicate against an object (v1 registry)."""
+    name = pred.name
+    args = pred.args
+
+    if name == "shape_similar_to":
+        concept_name = str(args[0])
+        tol = float(args[1])
+        if book is not None and concept_name in getattr(book, "concepts", {}):
+            base = book.concepts[concept_name]
+            from core.signature import combined_confidence
+
+            signature = _obj_value(obj, "signature", {}) or {}
+            valid = _obj_value(obj, "signature_valid", {}) or {}
+            score = combined_confidence(
+                signature,
+                valid,
+                base.signature_templates,
+                base.signature_valid,
+                base.signature_weights,
+                base.distance_threshold or 0.3,
+            )
+            return score > 0.0 and (1.0 - score) <= tol
+        state = getattr(obj, "domain_state", {}) or {}
+        metadata = getattr(obj, "metadata", {}) or {}
+        tokens = set()
+        for container in (state, metadata):
+            for key in ("shape", "concept", "concepts", "class_name"):
+                value = container.get(key)
+                if isinstance(value, str):
+                    tokens.add(value)
+                elif isinstance(value, (list, tuple, set)):
+                    tokens.update(str(item) for item in value)
+        return concept_name in tokens or getattr(obj, "class_name", None) == concept_name
+
+    if name == "has_part":
+        concept = str(args[0])
+        min_count = int(args[1]) if len(args) > 1 else 1
+        parts = _parts_of(obj)
+        return sum(1 for part in parts if _part_matches(part, concept)) >= min_count
+
+    if name == "relation":
+        a, rel, b = str(args[0]), str(args[1]), str(args[2])
+        obj_id = getattr(obj, "id", None)
+        if obj_id is not None and obj_id not in (a, "self", "this") and obj_id != a:
+            # The object under evaluation must be one endpoint of the relation.
+            if getattr(obj, "class_name", None) not in (a,):
+                return False
+        relations = getattr(obj, "relations", {}) or {}
+        targets = relations.get(rel, [])
+        if isinstance(targets, (list, tuple, set)):
+            return b in [str(t) for t in targets]
+        if isinstance(targets, bool):
+            return targets
+        state = getattr(obj, "domain_state", {}) or {}
+        for container in (state, getattr(obj, "metadata", {}) or {}):
+            value = container.get(rel)
+            if isinstance(value, (list, tuple, set)) and b in [str(v) for v in value]:
+                return True
+            if value == b:
+                return True
+        return False
+
+    if name == "attacks":
+        target = str(args[0])
+        state = getattr(obj, "domain_state", {}) or {}
+        metadata = getattr(obj, "metadata", {}) or {}
+        relations = getattr(obj, "relations", {}) or {}
+        candidates: list[str] = []
+        for rel_key in ("attacks", "attack_targets"):
+            value = relations.get(rel_key)
+            if isinstance(value, (list, tuple, set)):
+                candidates.extend(str(item) for item in value)
+        for container in (state, metadata):
+            for key in ("attacks", "attack_targets", "targets"):
+                value = container.get(key)
+                if isinstance(value, str):
+                    candidates.append(value)
+                elif isinstance(value, (list, tuple, set)):
+                    candidates.extend(str(item) for item in value)
+                elif isinstance(value, dict):
+                    candidates.extend(str(k) for k in value)
+        return target in candidates or "*" in candidates
+
+    if name == "in_zone":
+        zone = str(args[0])
+        state = getattr(obj, "domain_state", {}) or {}
+        metadata = getattr(obj, "metadata", {}) or {}
+        relations = getattr(obj, "relations", {}) or {}
+        values: list[str] = []
+        for container in (state, metadata):
+            for key in ("zone", "zone_id", "zones"):
+                value = container.get(key)
+                if isinstance(value, str):
+                    values.append(value)
+                elif isinstance(value, (list, tuple, set)):
+                    values.extend(str(item) for item in value)
+        value = relations.get("in_zone")
+        if isinstance(value, str):
+            values.append(value)
+        elif isinstance(value, (list, tuple, set)):
+            values.extend(str(item) for item in value)
+        return zone in values
+
+    if name == "has_property":
+        prop = str(args[0])
+        state = getattr(obj, "domain_state", {}) or {}
+        metadata = getattr(obj, "metadata", {}) or {}
+        found = False
+        value: Any = None
+        for container in (state, metadata):
+            if prop in container:
+                found = True
+                value = container[prop]
+                break
+        if not found:
+            return False
+        if len(args) > 1:
+            return value == args[1] or str(value).lower() == str(args[1]).lower()
+        return value is not None and value is not False
+
+    if name == "distance":
+        # distance(a, b) is only evaluable with world/object positions; the
+        # boolean result is "have comparable positions and are not identical".
+        a, b = str(args[0]), str(args[1])
+        world_obj = world
+        if world_obj is None:
+            return False
+        objects = getattr(world_obj, "objects", {}) or {}
+        left = objects.get(a)
+        right = objects.get(b)
+        if left is None or right is None or left is right:
+            return False
+        return True
+
+    if name == "material":
+        target = str(args[0]).lower()
+        material = getattr(obj, "material", None) or {}
+        state = getattr(obj, "domain_state", {}) or {}
+        metadata = getattr(obj, "metadata", {}) or {}
+        values: list[str] = []
+        if isinstance(material, dict):
+            values.extend(str(v).lower() for v in material.values())
+            values.extend(str(k).lower() for k in material)
+        elif material is not None:
+            values.append(str(material).lower())
+        for container in (state, metadata):
+            value = container.get("material")
+            if isinstance(value, str):
+                values.append(value.lower())
+            elif isinstance(value, (list, tuple, set)):
+                values.extend(str(v).lower() for v in value)
+        return target in values
+
+    if name == "material_of":
+        target_obj, target = str(args[0]), str(args[1]).lower()
+        obj_id = getattr(obj, "id", None)
+        if obj_id != target_obj and str(obj_id) != target_obj:
+            return False
+        return _evaluate_predicate(Predicate("material", [target]), obj, book, world)
+
+    if name == "has_colors":
+        first, second = str(args[0]).lower(), str(args[1]).lower()
+        state = getattr(obj, "domain_state", {}) or {}
+        metadata = getattr(obj, "metadata", {}) or {}
+        colors: set[str] = set()
+        for container in (state, metadata):
+            value = container.get("colors")
+            if isinstance(value, (list, tuple, set)):
+                colors.update(str(v).lower() for v in value)
+            single = container.get("color")
+            if isinstance(single, str):
+                colors.add(single.lower())
+            for key, item in container.items():
+                if "color" in str(key).lower() and isinstance(item, str):
+                    colors.add(item.lower())
+        return first in colors and second in colors
+
+    if name == "agent_is":
+        target_agent = str(args[-1])
+        obj_agent = getattr(obj, "agent_id", None)
+        if obj_agent is None:
+            state = getattr(obj, "domain_state", {}) or {}
+            obj_agent = state.get("agent_id")
+        if len(args) == 2 and str(args[0]) not in ("self", "this", "object", getattr(obj, "id", "")):
+            return False
+        return obj_agent == target_agent
+
+    return False
+
+
+def match_rule_against_object(
+    ast: RuleAST,
+    obj: Any,
+    book: Any = None,
+    world: Any = None,
+) -> bool:
+    """Check if an object matches the rule's when/must_not predicates."""
+    for pred in ast.when:
+        if not _evaluate_predicate(pred, obj, book, world):
+            return False
+    for pred in ast.must_not:
+        if _evaluate_predicate(pred, obj, book, world):
+            return False
+    return True
+
+
+def match_rule_spec(
+    spec: dict[str, Any] | RuleAST,
+    obj: Any,
+    book: Any = None,
+    world: Any = None,
+) -> bool:
+    """Evaluate a persisted rule AST (JSON nodes) against an object."""
+    ast = rule_from_spec(spec)
+    return match_rule_against_object(ast, obj, book, world)
+
+
+def _object_signature(obj: Any) -> dict[str, list[float]]:
+    if isinstance(obj, dict):
+        signature = obj.get("signature", {}) or {}
+    else:
+        signature = getattr(obj, "signature", {}) or {}
+    return {
+        name: list(value)
+        for name, value in signature.items()
+        if value is not None
+    }
+
+
 def compile_rule(
     rule_text: str,
     book: Any,
     bucket_members: list[dict[str, Any]] | None = None,
+    positive_example: Any = None,
+    negative_examples: list[Any] | None = None,
+    bucket: Any = None,
+    cluster_id: str | None = None,
+    memory: Any = None,
 ) -> Any:
-    """Compile a teaching rule into a Concept and add it to the Object Book.
+    """Compile a teaching rule into an active Concept and add it to the Book.
 
-    Validates the rule against bucket members (if provided). Rejects if any
-    negative example matches. Returns the created Concept.
+    Syntax and predicate validation always runs.  Positive/negative examples
+    are evaluated when supplied; a failed positive or a matching negative
+    rejects the rule with ``TeacherError``.  Bucket members supply the
+    signature template (their averaged signatures) or fall back to the
+    positive example's signature.
     """
     ast = parse_rule(rule_text)
 
-    # Validate: concept name must not already exist as active.
     if book is not None and ast.concept_name in book.concepts:
         existing = book.concepts[ast.concept_name]
         if existing.status == "active":
             raise TeacherError(
-                f"concept {ast.concept_name!r} already exists and is active"
+                f"line 1, column 1: concept {ast.concept_name!r} already "
+                "exists and is active"
             )
 
-    # Build signature_templates from bucket members (average signatures).
+    base_properties: dict[str, Any] = {}
+    if ast.base and book is not None and ast.base not in ("object", ""):
+        base_concept = book.concepts.get(ast.base)
+        if base_concept is None:
+            raise TeacherError(
+                f"line 1, column 1: unknown base concept {ast.base!r}"
+            )
+        base_properties = dict(base_concept.properties)
+        if base_concept.status == "retired":
+            raise TeacherError(
+                f"line 1, column 1: base concept {ast.base!r} is retired"
+            )
+
     signature_templates: dict[str, list[float]] = {}
     signature_valid: dict[str, bool] = {}
-    if bucket_members:
+    # One-shot flow (Section 9.5): when a selected positive example is
+    # supplied its signature is the template; bucket members provide the
+    # cluster template only when no selected example signature is available.
+    if positive_example is not None:
+        sig = _object_signature(positive_example)
+        for ch, vec in sig.items():
+            signature_templates[ch] = list(vec)
+            signature_valid[ch] = True
+    if not signature_templates and bucket_members:
         channel_names: set[str] = set()
         for m in bucket_members:
-            sig = m.get("signature", {}) or {}
-            channel_names.update(sig.keys())
-        for ch in channel_names:
+            channel_names.update((m.get("signature", {}) or {}).keys())
+        for ch in sorted(channel_names):
             vecs = [
                 m.get("signature", {}).get(ch)
                 for m in bucket_members
                 if m.get("signature", {}).get(ch) is not None
             ]
             if vecs:
-                n = len(vecs[0])
-                avg = [
-                    sum(v[i] for v in vecs) / len(vecs) for i in range(n)
+                length = len(vecs[0])
+                if any(len(v) != length for v in vecs):
+                    continue
+                signature_templates[ch] = [
+                    sum(float(v[i]) for v in vecs) / len(vecs)
+                    for i in range(length)
                 ]
-                signature_templates[ch] = avg
                 signature_valid[ch] = True
+
+    if positive_example is not None:
+        probe = positive_example
+        if isinstance(probe, dict):
+            class _Probe:
+                pass
+
+            obj = _Probe()
+            obj.id = probe.get("id", "positive")
+            obj.class_name = probe.get("class_name", "UNKNOWN")
+            obj.domain_state = dict(probe.get("domain_state", probe))
+            obj.metadata = dict(probe.get("metadata", {}))
+            obj.relations = dict(probe.get("relations", {}))
+            obj.agent_id = probe.get("agent_id")
+            obj.signature = dict(probe.get("signature", {}))
+            obj.signature_valid = dict(probe.get("signature_valid", {}))
+            obj.material = probe.get("material")
+            probe = obj
+        if not match_rule_against_object(ast, probe, book=book):
+            raise TeacherError(
+                "positive example does not match rule predicates"
+            )
+
+    if negative_examples:
+        for index, negative in enumerate(negative_examples):
+            probe = negative
+            if isinstance(probe, dict):
+                class _Probe:
+                    pass
+
+                obj = _Probe()
+                obj.id = probe.get("id", f"negative_{index}")
+                obj.class_name = probe.get("class_name", "UNKNOWN")
+                obj.domain_state = dict(probe.get("domain_state", probe))
+                obj.metadata = dict(probe.get("metadata", {}))
+                obj.relations = dict(probe.get("relations", {}))
+                obj.agent_id = probe.get("agent_id")
+                obj.signature = dict(probe.get("signature", {}))
+                obj.signature_valid = dict(probe.get("signature_valid", {}))
+                obj.material = probe.get("material")
+                probe = obj
+            if match_rule_against_object(ast, probe, book=book):
+                label = (
+                    negative.get("id", index) if isinstance(negative, dict) else index
+                )
+                raise TeacherError(
+                    f"negative example {label!r} matches rule; rule rejected"
+                )
 
     from core.book import Concept
 
+    now = time.time()
+    properties = dict(base_properties)
+    properties.update(ast.properties)
     concept = Concept(
         name=ast.concept_name,
         version=1,
@@ -208,52 +725,32 @@ def compile_rule(
         signature_valid=signature_valid,
         signature_weights={},
         distance_threshold=ast.threshold,
-        min_confidence=ast.threshold,
-        properties=ast.properties,
+        min_confidence=0.5,
+        properties=properties,
         allowed_actions=list(ast.actions),
         human_rule=rule_text,
+        recognizer_spec=rule_to_spec(ast),
+        created_at=now,
+        updated_at=now,
     )
 
     if book is not None:
         book.add(concept)
 
+    if bucket is not None and cluster_id is not None and hasattr(bucket, "mark_taught"):
+        bucket.mark_taught(cluster_id)
+
+    if memory is not None:
+        from core.memory import Episode
+
+        episode = Episode(
+            id=f"teach_{ast.concept_name}",
+            timestamp=now,
+            mode="teacher",
+            context_tags=[f"taught:{ast.concept_name}"],
+            outcome="success",
+            thought_chain=[{"rule_ast": rule_to_spec(ast)}],
+        )
+        memory.add_episode(episode)
+
     return concept
-
-
-def match_rule_against_object(
-    ast: RuleAST,
-    obj: Any,
-) -> bool:
-    """Check if an object matches the rule's when/must_not predicates."""
-    for pred in ast.when:
-        if not _evaluate_predicate(pred, obj):
-            return False
-    for pred in ast.must_not:
-        if _evaluate_predicate(pred, obj):
-            return False
-    return True
-
-
-def _evaluate_predicate(pred: Predicate, obj: Any) -> bool:
-    """Evaluate a single predicate against an object (v1 registry)."""
-    name = pred.name
-    args = pred.args
-
-    if name == "shape_similar_to":
-        # Compare object's shape signature to a base concept's template.
-        # Simplified: always True if object has a shape signature.
-        return obj.signature_valid.get("shape", False) if hasattr(obj, "signature_valid") else False
-
-    if name == "has_part":
-        return True  # placeholder
-
-    if name == "relation":
-        return True  # placeholder
-
-    if name == "attacks":
-        return True  # placeholder
-
-    if name == "in_zone":
-        return True  # placeholder
-
-    return False
