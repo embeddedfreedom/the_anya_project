@@ -1,47 +1,29 @@
-"""Chess modes and mode graph (Section 18.3).
+"""Chess modes and mode fallback graph (Section 18.3).
 
-Modes: normal, time_pressure. Transitions: normal -> time_pressure when
-think-time budget is low; time_pressure -> normal when budget recovers.
+Chess is a single-mode domain: normal play.  There are no recovery or
+alternate regimes; if no legal move exists the fail-safe (game_over) is
+invoked.
 """
-
-from typing import Any
 
 from core.mode import Mode
 
-MODES: dict[str, Mode] = {
+MODES = {
     "normal": Mode(
         id="normal",
         domain="chess",
-        active_object_classes=["piece", "square"],
+        active_object_classes=["white_pawn", "white_knight", "white_bishop",
+                             "white_rook", "white_queen", "white_king",
+                             "black_pawn", "black_knight", "black_bishop",
+                             "black_rook", "black_queen", "black_king"],
         action_schemas=["move"],
-        constraints=[
-            "king_not_in_check",
-            "destination_not_friendly",
-            "piece_belongs_to_side",
-            "king_safety",
-            "center_control",
-        ],
-        fail_safe="resign_with_reason",
-        allowed_transitions=["time_pressure"],
-    ),
-    "time_pressure": Mode(
-        id="time_pressure",
-        domain="chess",
-        active_object_classes=["piece", "square"],
-        action_schemas=["move"],
-        constraints=[
-            "king_not_in_check",
-            "destination_not_friendly",
-            "piece_belongs_to_side",
-        ],
-        fail_safe="resign_with_reason",
-        allowed_transitions=["normal"],
+        constraints=["c_legality", "c_no_own_capture", "c_king_safety",
+                     "c_no_king_capture"],
+        fail_safe="game_over",
+        allowed_transitions=[],
     ),
 }
 
 
 def fallback_modes(current_mode: str) -> list[str]:
-    """Modes to try, starting with the current mode."""
-    if current_mode == "normal":
-        return ["normal", "time_pressure"]
+    """Modes to try, starting with the current mode.  Chess has one mode."""
     return [current_mode]

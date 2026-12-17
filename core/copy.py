@@ -192,3 +192,55 @@ def same_agent_two_actions(
                     {"objects": [candidate.get("agent_id", agent_id), _oid]},
                 )
     return False, "", {}
+
+
+# Block 3 hardening: continuous kinematic projection (Section 7.1).
+# Advances object positions based on velocity over one time_step.
+# Domain-neutral: any domain with kinematic objects (vehicles, pedestrians,
+# robots) can use this during projection.
+def project_kinematics(
+    world: WorldState, time_step: float | None = None
+) -> dict[str, tuple[float, float]]:
+    """Project object positions forward by velocity over one time step.
+
+    Returns a mapping of object_id -> (new_x, new_y) for objects that have
+    kinematic data (position + velocity).  Objects without kinematics are
+    unchanged and omitted from the result.
+
+    The calculation is deterministic: new_position = position + velocity * dt.
+    """
+    dt = float(time_step) if time_step is not None else float(world.time_step)
+    projections: dict[str, tuple[float, float]] = {}
+    for oid, obj in world.objects.items():
+        kin = getattr(obj, "kinematics", None) or {}
+        pos = getattr(obj, "space", None) or {}
+        velocity = kin.get("velocity")
+        position = pos.get("position")
+        if velocity is None or position is None:
+            continue
+        try:
+            vx, vy = float(velocity[0]), float(velocity[1])
+            px, py = float(position[0]), float(position[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        projections[oid] = (px + vx * dt, py + vy * dt)
+    return projections
+
+
+def apply_kinematic_projection(
+    world: WorldState, projections: dict[str, tuple[float, float]]
+) -> None:
+    """Apply kinematic projections to object space positions in place.
+
+    Used during Thought Copy projection to advance objects forward in time
+    without mutating the original world (caller applies to a copy).
+    """
+    for oid, (new_x, new_y) in projections.items():
+        obj = world.objects.get(oid)
+        if obj is None:
+            continue
+        space = getattr(obj, "space", None)
+        if not isinstance(space, dict):
+            space = {}
+            obj.space = space
+        space["position"] = [new_x, new_y]

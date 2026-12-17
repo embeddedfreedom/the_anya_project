@@ -1,79 +1,113 @@
-"""Chess board reader (Section 5.1).
+"""Chess reader plugin (Section 5.1).
 
-Converts a board array into piece objects. No vision, no neural networks —
-a symbolic reader for a discrete grid domain. The visual reader pipeline
-(Section 5.2) is a later phase.
+Reads a FEN string or an 8x8 board array into Object records.  Each piece
+becomes an Object with domain_state {symbol, color, square, piece_type,
+has_moved}.  Degraded on malformed FEN.
 """
+
+from __future__ import annotations
 
 from typing import Any
 
+from core.object import Object
 from core.reader import PerceptionPlugin, PerceptionResult
-from domains.chess.objects import build_objects
 
-# Standard starting position.
-DEFAULT_BOARD: list[dict[str, Any]] = [
-    {"id": "white_rook_a1", "type": "rook", "color": "white", "square": "a1", "has_moved": False},
-    {"id": "white_knight_b1", "type": "knight", "color": "white", "square": "b1", "has_moved": False},
-    {"id": "white_bishop_c1", "type": "bishop", "color": "white", "square": "c1", "has_moved": False},
-    {"id": "white_queen_d1", "type": "queen", "color": "white", "square": "d1", "has_moved": False},
-    {"id": "white_king_e1", "type": "king", "color": "white", "square": "e1", "has_moved": False},
-    {"id": "white_bishop_f1", "type": "bishop", "color": "white", "square": "f1", "has_moved": False},
-    {"id": "white_knight_g1", "type": "knight", "color": "white", "square": "g1", "has_moved": False},
-    {"id": "white_rook_h1", "type": "rook", "color": "white", "square": "h1", "has_moved": False},
-    {"id": "white_pawn_a2", "type": "pawn", "color": "white", "square": "a2", "has_moved": False},
-    {"id": "white_pawn_b2", "type": "pawn", "color": "white", "square": "b2", "has_moved": False},
-    {"id": "white_pawn_c2", "type": "pawn", "color": "white", "square": "c2", "has_moved": False},
-    {"id": "white_pawn_d2", "type": "pawn", "color": "white", "square": "d2", "has_moved": False},
-    {"id": "white_pawn_e2", "type": "pawn", "color": "white", "square": "e2", "has_moved": False},
-    {"id": "white_pawn_f2", "type": "pawn", "color": "white", "square": "f2", "has_moved": False},
-    {"id": "white_pawn_g2", "type": "pawn", "color": "white", "square": "g2", "has_moved": False},
-    {"id": "white_pawn_h2", "type": "pawn", "color": "white", "square": "h2", "has_moved": False},
-    {"id": "black_rook_a8", "type": "rook", "color": "black", "square": "a8", "has_moved": False},
-    {"id": "black_knight_b8", "type": "knight", "color": "black", "square": "b8", "has_moved": False},
-    {"id": "black_bishop_c8", "type": "bishop", "color": "black", "square": "c8", "has_moved": False},
-    {"id": "black_queen_d8", "type": "queen", "color": "black", "square": "d8", "has_moved": False},
-    {"id": "black_king_e8", "type": "king", "color": "black", "square": "e8", "has_moved": False},
-    {"id": "black_bishop_f8", "type": "bishop", "color": "black", "square": "f8", "has_moved": False},
-    {"id": "black_knight_g8", "type": "knight", "color": "black", "square": "g8", "has_moved": False},
-    {"id": "black_rook_h8", "type": "rook", "color": "black", "square": "h8", "has_moved": False},
-    {"id": "black_pawn_a7", "type": "pawn", "color": "black", "square": "a7", "has_moved": False},
-    {"id": "black_pawn_b7", "type": "pawn", "color": "black", "square": "b7", "has_moved": False},
-    {"id": "black_pawn_c7", "type": "pawn", "color": "black", "square": "c7", "has_moved": False},
-    {"id": "black_pawn_d7", "type": "pawn", "color": "black", "square": "d7", "has_moved": False},
-    {"id": "black_pawn_e7", "type": "pawn", "color": "black", "square": "e7", "has_moved": False},
-    {"id": "black_pawn_f7", "type": "pawn", "color": "black", "square": "f7", "has_moved": False},
-    {"id": "black_pawn_g7", "type": "pawn", "color": "black", "square": "g7", "has_moved": False},
-    {"id": "black_pawn_h7", "type": "pawn", "color": "black", "square": "h7", "has_moved": False},
-]
-
-DEFAULT_SQUARES = [
-    f"{file}{rank}" for rank in range(1, 9) for file in "abcdefgh"
-]
+from domains.chess.actions import board_from_fen, piece_at
+from domains.chess.objects import CHESS_PIECES, INDEX_TO_SQUARE, SQUARE_NAMES, square_to_index
 
 
 class ChessReader(PerceptionPlugin):
-    name = "chess_board_reader"
-    version = "0.1"
-    modalities = ["structured"]
+    name = "chess_reader"
+    version = "1.0"
+    modalities = ["fen", "array"]
     supported_domains = ["chess"]
 
     def read(self, raw_input: Any, context: dict[str, Any]) -> PerceptionResult:
-        pieces = raw_input if raw_input is not None else DEFAULT_BOARD
-        squares = context.get("squares", DEFAULT_SQUARES)
-        try:
-            objects = build_objects(pieces, squares)
-        except Exception as exc:  # plugin failures degrade the frame (Section 5.1)
-            return PerceptionResult(
-                frame_id="frame_0",
-                timestamp=0.0,
-                objects=[],
-                degraded=True,
-                errors=[str(exc)],
-            )
+        errors: list[str] = []
+        degraded = False
+
+        fen: str | None = None
+        if isinstance(raw_input, str):
+            fen = raw_input
+        elif isinstance(raw_input, dict) and "fen" in raw_input:
+            fen = str(raw_input["fen"])
+        elif isinstance(raw_input, list):
+            # 8x8 array; convert to FEN-like
+            fen = None
+        else:
+            fen = None
+
+        board: list[list[str | None]] | None = None
+        if fen is not None:
+            try:
+                from domains.chess.actions import board_from_fen
+
+                board = board_from_fen(fen)
+            except Exception as exc:
+                degraded = True
+                errors.append(f"fen parse error: {exc}")
+                board = [[None] * 8 for _ in range(8)]
+        elif isinstance(raw_input, list) and len(raw_input) == 8:
+            board = [[cell for cell in row] for row in raw_input]
+        else:
+            # Default starting position.
+            from domains.chess.actions import board_from_fen
+
+            board = board_from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+
+        objects: list[Object] = []
+        for rank in range(8):
+            for file in range(8):
+                symbol = board[rank][file]
+                if symbol is None:
+                    continue
+                square = INDEX_TO_SQUARE[file + rank * 8]
+                color = "white" if symbol.isupper() else "black"
+                ptype = symbol.upper()
+                piece_name = f"{color}_{ptype.lower()}"
+                concept_name = f"{color}_{ptype}"
+                obj = Object(
+                    id=f"{color}_{ptype}_{square}",
+                    class_name=concept_name,
+                    class_type="object",
+                    agent_id=f"agent_{color}",
+                    domain_state={
+                        "symbol": symbol,
+                        "color": color,
+                        "square": square,
+                        "piece_type": ptype.lower(),
+                        "has_moved": False,
+                    },
+                    signature={},
+                    signature_valid={},
+                    space={"position": [float(file), float(rank)]},
+                    kinematics=None,
+                    material=None,
+                    relations={},
+                    actions_allowed=["move"],
+                    salience=0.0,
+                    recognition_confidence=1.0,
+                    state="KNOWN",
+                    intentions=[],
+                    memory_links=[],
+                    constraints=[],
+                    attachments=[],
+                    metadata={},
+                    last_accessed=0.0,
+                )
+                objects.append(obj)
+
         return PerceptionResult(
-            frame_id="frame_0",
+            frame_id="chess_frame",
             timestamp=0.0,
-            objects=list(objects.values()),
-            degraded=False,
-            errors=[],
+            objects=objects,
+            degraded=degraded,
+            errors=errors,
         )
+
+
+# For direct FEN reading without the plugin wrapper.
+def read_fen(fen: str) -> list[Object]:
+    """Convenience: read a FEN into Object records."""
+    reader = ChessReader()
+    return reader.read(fen, {}).objects

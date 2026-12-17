@@ -51,7 +51,12 @@ class Concept:
     recognizer_spec: dict[str, Any] | None = None
     inherited_properties: dict[str, Any] = field(default_factory=dict)
     overrides: list[str] = field(default_factory=list)
-
+    # Block 2 hardening: behavioral signatures for open-set recognition.
+    # An unknown object may not match any signature template but may still
+    # behave like a known concept (e.g., "this blob moves like a pedestrian").
+    behavioral_signature: dict[str, Any] = field(default_factory=dict)
+    behavioral_weight: float = 0.0  # 0.0 = ignore behavior, 1.0 = trust behavior fully
+    affordance_match: list[str] = field(default_factory=list)  # affordances required to match
     version_history: list[dict[str, Any]] = field(default_factory=list)
     created_at: float = 0.0
     updated_at: float = 0.0
@@ -213,7 +218,71 @@ class ObjectBook:
         # Symbolic path: exact token match with confidence 1.0.
         if obj.class_name == concept.name:
             return 1.0
+
+        # Open-set behavioral fallback: an unknown object that behaves like
+        # a known concept can still be recognized (Block 2 hardening).
+        behavioral_conf = self._behavioral_match(obj, concept)
+        if behavioral_conf > 0.0:
+            return behavioral_conf
+
         return 0.0
+
+    def _behavioral_match(self, obj: Object, concept: Concept) -> float:
+        """Open-set behavioral match (Block 2 hardening).
+
+        An object that does not match any signature template or predicate
+        rule may still behave like a known concept through its affordances
+        and behavioral signature (e.g., "this unknown blob moves like a
+        pedestrian").  Returns confidence in [0, 1]; 0.0 if no behavioral
+        match is possible.
+        """
+        if not concept.behavioral_signature and not concept.affordance_match:
+            return 0.0
+
+        # Check affordance requirements: object must have all required affordances.
+        if concept.affordance_match:
+            obj_affordances = set(getattr(obj, "affordances", []) or [])
+            required = set(concept.affordance_match)
+            if not required.issubset(obj_affordances):
+                return 0.0
+
+        # Compare behavioral signature using simple key overlap.
+        obj_behavior: dict[str, Any] = {}
+        # Pull behavioral-relevant fields from domain_state and metadata.
+        ds = getattr(obj, "domain_state", {}) or {}
+        for key in ("speed", "velocity", "acceleration", "heading", "size", "shape", "color", "material"):
+            if key in ds:
+                obj_behavior[key] = ds[key]
+        meta = getattr(obj, "metadata", {}) or {}
+        for key in ("behavior", "motion_pattern", "trajectory_type", "agent_type"):
+            if key in meta:
+                obj_behavior[key] = meta[key]
+
+        if not concept.behavioral_signature:
+            # Only affordance match, no signature to compare.
+            return 0.5 if concept.behavioral_weight > 0.0 else 0.0
+
+        # Compute simple overlap score between object behavior and concept template.
+        matches = 0
+        total = 0
+        for key, template_val in concept.behavioral_signature.items():
+            total += 1
+            obj_val = obj_behavior.get(key)
+            if obj_val is not None:
+                # Numeric closeness.
+                try:
+                    if float(obj_val) == float(template_val):
+                        matches += 1
+                    elif abs(float(obj_val) - float(template_val)) <= 0.1:
+                        matches += 0.5
+                except (TypeError, ValueError):
+                    if str(obj_val) == str(template_val):
+                        matches += 1
+
+        if total == 0:
+            return 0.0
+        overlap = matches / total
+        return overlap * concept.behavioral_weight
 
     def record_version(
         self,

@@ -18,6 +18,7 @@ MAX_MEMORY_LINKS = 4096
 MAX_CONSTRAINTS_PER_OBJECT = 256
 MAX_ATTACHMENTS_PER_OBJECT = 256
 MAX_METADATA_KEYS = 4096
+MAX_AFFORDANCES_PER_OBJECT = 64
 
 
 @dataclass
@@ -51,6 +52,14 @@ class Object:
     metadata: dict[str, Any] = field(default_factory=dict)
     last_accessed: float = 0.0
 
+    # Block 1 hardening: semantic classes and affordances for real-world domains
+    # (e.g., autonomous driving, robotics). These are generic — any domain may
+    # use them or leave them empty.
+    semantic_class: str | None = None  # e.g., "pedestrian", "vehicle", "obstacle", "job", "resource"
+    affordances: list[str] = field(default_factory=list)  # e.g., "can_move", "can_collide", "can_block"
+    threat_level: float = 0.0  # 0.0 = harmless, 1.0 = critical
+    predictability: float = 1.0  # 1.0 = fully predictable, 0.0 = completely erratic
+
     def __post_init__(self) -> None:
         # Hardening: clamp sizes to prevent unbounded growth.
         if not self.id:
@@ -81,3 +90,14 @@ class Object:
         if len(self.metadata) > MAX_METADATA_KEYS:
             items = sorted(self.metadata.items())[:MAX_METADATA_KEYS]
             self.metadata = dict(items)
+        if len(self.affordances) > MAX_AFFORDANCES_PER_OBJECT:
+            self.affordances = self.affordances[:MAX_AFFORDANCES_PER_OBJECT]
+        # Clamp threat and predictability to [0, 1].
+        try:
+            self.threat_level = max(0.0, min(1.0, float(self.threat_level)))
+        except (TypeError, ValueError):
+            self.threat_level = 0.0
+        try:
+            self.predictability = max(0.0, min(1.0, float(self.predictability)))
+        except (TypeError, ValueError):
+            self.predictability = 1.0

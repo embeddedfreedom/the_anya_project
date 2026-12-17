@@ -67,6 +67,7 @@ DEFAULT_PER_MODE_PROJECTION_BUDGET = 200
 DEFAULT_FAIL_SAFE_CHAIN = True
 DEFAULT_PROJECTION_VERIFY = True
 DEFAULT_PRUNED_RESEED = True
+DEFAULT_SAFE_DEFAULT_FALLBACK = False
 
 DEFAULT_SALIENCE_WEIGHTS = {
     "proximity": 0.25,
@@ -427,6 +428,7 @@ class EngineConfig:
         fail_safe_chain: Any = None,
         projection_verify: Any = None,
         pruned_reseed: Any = None,
+        safe_default_fallback: Any = None,
     ) -> None:
         self.abandonment_threshold = abandonment_threshold
         self.max_projections = max_projections
@@ -447,6 +449,9 @@ class EngineConfig:
         self.fail_safe_chain = bool(fail_safe_chain or DEFAULT_FAIL_SAFE_CHAIN)
         self.projection_verify = bool(projection_verify or DEFAULT_PROJECTION_VERIFY)
         self.pruned_reseed = bool(pruned_reseed or DEFAULT_PRUNED_RESEED)
+        self.safe_default_fallback = bool(
+            safe_default_fallback or DEFAULT_SAFE_DEFAULT_FALLBACK
+        )
 
 # ---------------------------------------------------------------------------
 # Transposition table (deduplicates projected states across modes/iterations)
@@ -1796,6 +1801,142 @@ class ThoughtEngine:
                     )
         return False, ""
 
+    # -- Block 4 hardening: intent inference, social risk, safe-default -----
+
+    def _infer_intentions(
+        self,
+        world: WorldState,
+        agent_id: str,
+        profile: DomainProfile,
+        memory: MemorySystem,
+    ) -> list[dict[str, Any]]:
+        """Infer agent intentions from behavior patterns (Block 4 hardening).
+
+        Domain-neutral: uses the profile's infer_intentions hook when
+        available, otherwise derives intentions from object-level
+        intentions fields and recent agent observations in memory.  Returns
+        a list of {goal_hint, predicted_action, confidence, basis} dicts.
+        """
+        intentions: list[dict[str, Any]] = []
+
+        # Domain hook first.
+        hook = getattr(profile, "infer_intentions", None)
+        if callable(hook):
+            try:
+                raw = hook(world, agent_id)
+            except Exception:
+                raw = []
+            for item in raw or []:
+                if isinstance(item, dict):
+                    intentions.append(dict(item))
+            if intentions:
+                return intentions
+
+        # Fallback: read intentions from object fields and agent models.
+        objects = getattr(world, "objects", None) or {}
+        for obj in objects.values():
+            obj_agent = getattr(obj, "agent_id", None)
+            if obj_agent is None or obj_agent == agent_id:
+                continue
+            obj_intentions = getattr(obj, "intentions", None) or []
+            for item in obj_intentions:
+                if isinstance(item, dict):
+                    intentions.append(dict(item))
+
+        # Enrich with memory-based agent model predictions.
+        try:
+            model = memory.get_agent_model(agent_id)
+        except Exception:
+            model = None
+        if model is not None:
+            # Find the most frequent recent action as a predicted goal hint.
+            pattern_counts = getattr(model, "pattern_counts", None) or {}
+            if pattern_counts:
+                best_action = min(
+                    pattern_counts, key=lambda a: (-pattern_counts[a], a)
+                )
+                intentions.append(
+                    {
+                        "goal_hint": f"predicted_{best_action}",
+                        "predicted_action": best_action,
+                        "confidence": 0.3,
+                        "basis": "agent_model",
+                    }
+                )
+
+        return intentions[:64]
+
+    def _social_risk_weight(
+        self,
+        world: WorldState,
+        agent_id: str,
+        candidate: Candidate,
+    ) -> float:
+        """Social risk weight for a candidate (Block 4 hardening).
+
+        Increases cost for candidates that move toward high-threat,
+        low-predictability agents.  Returns an additive cost in [0, 1].
+        Domain-neutral: uses object threat_level and predictability fields.
+        """
+        risk = 0.0
+        to_sq = candidate.parameters.get("to_square") or candidate.parameters.get(
+            "target"
+        )
+        to_obj_id = candidate.parameters.get("target_id") or candidate.parameters.get(
+            "object_id"
+        )
+
+        objects = getattr(world, "objects", None) or {}
+        for obj in objects.values():
+            obj_agent = getattr(obj, "agent_id", None)
+            if obj_agent is None or obj_agent == agent_id:
+                continue
+            threat = float(getattr(obj, "threat_level", 0.0) or 0.0)
+            predict = float(getattr(obj, "predictability", 1.0) or 1.0)
+            if threat <= 0.0:
+                continue
+            # Unpredictable + threatening = high social risk.
+            agent_risk = threat * (1.0 - predict)
+            # If the candidate targets this object or is near it, weight higher.
+            target_match = (
+                to_obj_id == obj.id
+                or to_sq == getattr(obj, "domain_state", {}).get("square")
+                or to_sq == getattr(obj, "space", {}).get("position")
+            )
+            if target_match:
+                risk += agent_risk
+            else:
+                risk += agent_risk * 0.3  # nearby but not targeted
+
+        return max(0.0, min(1.0, risk))
+
+    def _safe_default_fallback(
+        self,
+        evaluated: list[Candidate],
+        profile: DomainProfile,
+        world: WorldState,
+        agent_id: str,
+    ) -> Candidate | None:
+        """Safe-default fallback when no feasible candidate exists (Block 4).
+
+        Instead of immediately invoking fail-safe, returns the candidate
+        with the lowest total risk (threat + unpredictability) so the
+        system takes the least harmful action rather than freezing.
+        Returns None if no candidates exist.
+        """
+        if not evaluated:
+            return None
+        # Sort by total risk: lowest violation + lowest social risk first.
+        def risk_key(c: Candidate) -> tuple:
+            social = self._social_risk_weight(world, agent_id, c)
+            return (
+                float(c.total_violation or 0.0) + social,
+                float(c.cost or 0.0),
+                c.action_id,
+            )
+
+        return min(evaluated, key=risk_key)
+
     # -- fail-safe --------------------------------------------------------
 
     def _invoke_fail_safe(
@@ -2134,6 +2275,11 @@ class ThoughtEngine:
             before_hash,
         )
 
+        # Block 4 hardening: infer intentions from agent behavior patterns.
+        intentions = self._infer_intentions(
+            thought_world, agent_id, profile, self.memory
+        )
+
         # Mode graph traversal (Section 18.3 / 8.7).
         fallback: list[str] = []
         fallback_hook = getattr(profile, "fallback_modes", None)
@@ -2215,6 +2361,16 @@ class ThoughtEngine:
                         policy,
                         cost_weights,
                     )
+                    # Block 4 hardening: add social risk weight to cost.
+                    social_risk = self._social_risk_weight(
+                        thought_world, agent_id, candidate
+                    )
+                    candidate.cost = max(
+                        0.0, min(1.0, float(candidate.cost) + social_risk * 0.3)
+                    )
+                    candidate.cost_breakdown[
+                        "social_risk"
+                    ] = round(social_risk, 6)
                 else:
                     candidate.feasible = False
                     candidate.feasibility_confidence = 0.0
@@ -2544,28 +2700,46 @@ class ThoughtEngine:
 
         # 8. Fail-safe if nothing works.
         if selected is None:
-            if not reason:
-                if mode_attempts:
-                    reason = str(
-                        mode_attempts[-1].get("abandon_reason")
-                        or "no feasible candidate in any mode"
-                    )
-                else:
-                    reason = "no feasible candidate in any mode"
-            partial_trace = {
-                "trace_id": trace_id,
-                "domain": world.domain,
-                "mode": world.mode,
-                "reason": reason,
-                "budget_exhausted": budget_exhausted,
-            }
-            fail_safe_result = self._invoke_fail_safe(
-                profile, thought_world, partial_trace, reason
-            )
-            if "message" in fail_safe_result:
-                reason = (
-                    f"{reason}; fail-safe: {fail_safe_result['message']}"
+            # Block 4 hardening: safe-default fallback before fail-safe.
+            # Return the lowest-risk candidate instead of freezing immediately.
+            # Opt-in via EngineConfig(safe_default_fallback=True); defaults to
+            # False so existing fail-safe behavior is preserved.
+            safe_default = None
+            if self.config.safe_default_fallback:
+                safe_default = self._safe_default_fallback(
+                    final_attempt_candidates, profile, thought_world, agent_id
                 )
+            if safe_default is not None:
+                selected = safe_default
+                final_mode = world.mode
+                reason = (
+                    f"safe-default: selected {selected.action_id} "
+                    f"(violation={selected.total_violation:.6f}, "
+                    f"cost={selected.cost:.6f})"
+                )
+            else:
+                if not reason:
+                    if mode_attempts:
+                        reason = str(
+                            mode_attempts[-1].get("abandon_reason")
+                            or "no feasible candidate in any mode"
+                        )
+                    else:
+                        reason = "no feasible candidate in any mode"
+                partial_trace = {
+                    "trace_id": trace_id,
+                    "domain": world.domain,
+                    "mode": world.mode,
+                    "reason": reason,
+                    "budget_exhausted": budget_exhausted,
+                }
+                fail_safe_result = self._invoke_fail_safe(
+                    profile, thought_world, partial_trace, reason
+                )
+                if "message" in fail_safe_result:
+                    reason = (
+                        f"{reason}; fail-safe: {fail_safe_result['message']}"
+                    )
 
         # 9. Build trace.
         elapsed = time.monotonic() - monotonic_start
@@ -2573,9 +2747,13 @@ class ThoughtEngine:
 
         goal_stack = GoalStack(list(thought_world.goals))
         goal_summary = goal_stack.summary()
-        intentions = derive_intentions(
+        # Block 4 hardening: merge domain intentions with computed intentions.
+        derived_intentions = derive_intentions(
             thought_world, agent_id, profile, self.memory
         )
+        intentions = list(intentions) + [
+            d for d in derived_intentions if d not in intentions
+        ]
         selected_candidate_ids: set[str] = set()
         constraints_overridden: list[str] = []
         if selected is not None:

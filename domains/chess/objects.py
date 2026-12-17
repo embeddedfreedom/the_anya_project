@@ -1,79 +1,92 @@
-"""Chess object classes and object construction (Section 18.4).
-
-Pieces are objects with position (square), color, type, and domain_state.
-No neural networks, no learned embeddings — pure symbolic representation.
-"""
+"""Chess piece definitions and starting position (Section 16)."""
 
 from typing import Any
 
-from core.book import Concept
-from core.object import Object
+# Piece symbols: (symbol, color, value)
+# Value is used for material-balance soft constraints.
+PIECE_VALUES: dict[str, int] = {
+    "P": 100,  # pawn
+    "N": 320,  # knight
+    "B": 330,  # bishop
+    "R": 500,  # rook
+    "Q": 900,  # queen
+    "K": 0,    # king (infinite value; king safety is a hard constraint)
+}
 
-PIECE_TYPES = ["pawn", "knight", "bishop", "rook", "queen", "king"]
-COLORS = ["white", "black"]
+# Standard FEN starting position.
+STARTING_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
-OBJECT_CLASSES = [
-    Concept(
-        name="piece",
-        source="human_taught",
-        class_type="object",
-        allowed_actions=["move"],
-    ),
-    Concept(
-        name="square",
-        source="human_taught",
-        class_type="context_fact",
-        allowed_actions=[],
-    ),
+# Default 8x8 board array (rank 8 first, file a first).
+# None = empty, "P" = white pawn, "p" = black pawn, etc.
+DEFAULT_BOARD: list[list[str | None]] = [
+    ["r", "n", "b", "q", "k", "b", "n", "r"],  # rank 8
+    ["p", "p", "p", "p", "p", "p", "p", "p"],  # rank 7
+    [None] * 8,                                # rank 6
+    [None] * 8,                                # rank 5
+    [None] * 8,                                # rank 4
+    [None] * 8,                                # rank 3
+    ["P", "P", "P", "P", "P", "P", "P", "P"],  # rank 2
+    ["R", "N", "B", "Q", "K", "B", "N", "R"],  # rank 1
 ]
 
+# Algebraic square names in board order (rank 8 down to 1, file a to h).
+SQUARE_NAMES: list[str] = []
+for rank in range(7, -1, -1):          # 8 -> 1
+    for file in range(8):              # a -> h
+        SQUARE_NAMES.append(f"{chr(ord('a') + file)}{rank + 1}")
 
-def make_piece_object(
-    piece_id: str,
-    piece_type: str,
-    color: str,
-    square: str,
-    has_moved: bool = False,
-) -> Object:
-    return Object(
-        id=piece_id,
-        class_name="piece",
-        class_type="object",
-        domain_state={
-            "piece_type": piece_type,
-            "color": color,
-            "square": square,
-            "has_moved": has_moved,
-        },
-        actions_allowed=["move"],
-    )
+# Map square name -> index 0..63 (a1=0, b1=1, ..., h8=63).
+SQUARE_TO_INDEX: dict[str, int] = {sq: i for i, sq in enumerate(SQUARE_NAMES)}
+
+# Map index -> square name.
+INDEX_TO_SQUARE: dict[int, str] = {i: sq for i, sq in enumerate(SQUARE_NAMES)}
 
 
-def make_square_object(square: str) -> Object:
-    return Object(
-        id=square,
-        class_name="square",
-        class_type="context_fact",
-        domain_state={"square": square},
-        actions_allowed=[],
-    )
+def square_to_index(square: str) -> int:
+    """Convert algebraic square (e.g. ``"e4"``) to board index 0..63."""
+    if square not in SQUARE_TO_INDEX:
+        raise ValueError(f"invalid square: {square!r}")
+    return SQUARE_TO_INDEX[square]
 
 
-def build_objects(
-    pieces: list[dict[str, Any]],
-    squares: list[str],
-) -> dict[str, Object]:
-    objects: dict[str, Object] = {}
-    for p in pieces:
-        obj = make_piece_object(
-            piece_id=p["id"],
-            piece_type=p["type"],
-            color=p["color"],
-            square=p["square"],
-            has_moved=p.get("has_moved", False),
-        )
-        objects[obj.id] = obj
-    for square in squares:
-        obj = make_square_object(square)
-        objects[obj.id] = obj
-    return objects
+def index_to_square(index: int) -> str:
+    """Convert board index 0..63 to algebraic square name."""
+    if index < 0 or index > 63:
+        raise ValueError(f"invalid index: {index}")
+    return INDEX_TO_SQUARE[index]
+
+
+def square_color(square: str) -> str:
+    """Return ``"light"`` or ``"dark"`` for a square."""
+    idx = square_to_index(square)
+    file = index % 8
+    rank = index // 8
+    return "light" if (file + rank) % 2 == 0 else "dark"
+
+
+# Piece definitions used by the Object Book reader.
+CHESS_PIECES: dict[str, dict[str, Any]] = {
+    "white_pawn": {"symbol": "P", "color": "white", "value": 100},
+    "white_knight": {"symbol": "N", "color": "white", "value": 320},
+    "white_bishop": {"symbol": "B", "color": "white", "value": 330},
+    "white_rook": {"symbol": "R", "color": "white", "value": 500},
+    "white_queen": {"symbol": "Q", "color": "white", "value": 900},
+    "white_king": {"symbol": "K", "color": "white", "value": 0},
+    "black_pawn": {"symbol": "p", "color": "black", "value": 100},
+    "black_knight": {"symbol": "n", "color": "black", "value": 320},
+    "black_bishop": {"symbol": "b", "color": "black", "value": 330},
+    "black_rook": {"symbol": "r", "color": "black", "value": 500},
+    "black_queen": {"symbol": "q", "color": "black", "value": 900},
+    "black_king": {"symbol": "k", "color": "black", "value": 0},
+}
+
+# Direction vectors: (file_delta, rank_delta).
+ORTHOGONAL = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+DIAGONAL = [(1, 1), (1, -1), (-1, 1), (-1, -1)]
+ALL_DIRECTIONS = ORTHOGONAL + DIAGONAL
+KNIGHT_MOVES = [(1, 2), (1, -2), (-1, 2), (-1, -2),
+                (2, 1), (2, -1), (-2, 1), (-2, -1)]
+KING_MOVES = [(1, 0), (-1, 0), (0, 1), (0, -1),
+              (1, 1), (1, -1), (-1, 1), (-1, -1)]
+PAWN_FORWARD = {"white": (0, -1), "black": (0, 1)}
+PAWN_CAPTURE = {"white": [(1, -1), (-1, -1)], "black": [(1, 1), (-1, 1)]}

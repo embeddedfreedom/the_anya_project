@@ -1,203 +1,175 @@
-"""Chess constraints: legality rules evaluated on Thought Copies.
+"""Chess constraints evaluated on projected Thought Copies (Section 14).
 
-Hard constraints: king not in check, destination not friendly, piece belongs
-to side to move. Soft constraints: king safety, center control (hand-tuned,
-never learned).
+Hard constraints (any violation → candidate infeasible):
+- ``c_king_safety``: after the move (and the opponent's reply at deeper
+  horizons), the own king must not be capturable.
+- ``c_no_king_capture``: a move may not capture the opposing king directly
+  (the game ends by checkmate before that).
+
+Legality constraints (piece movement, no own-piece capture) are enforced by
+``generate_candidates`` before projection, so they are not re-checked here.
+
+Soft constraints (weighted violation → cost):
+- ``check_given``: putting the opponent in check is good (negative cost).
+- ``material_balance``: capturing material is good; losing material is bad.
+- ``piece_safety``: moving a piece to a square it can be captured on next
+  reply is risky.
 """
+
+from __future__ import annotations
 
 from typing import Any
 
+from domains.chess.actions import (
+    _opponent,
+    is_checkmate,
+    is_king_in_check,
+    is_square_attacked,
+    is_stalemate,
+    is_terminal,
+    piece_at,
+)
+from domains.chess.objects import PIECE_VALUES
 from core.constraint import Constraint
-from core.copy import WorldState
-
-from domains.chess.actions import piece_at, square_to_coords, coords_to_square, occupied_by
 
 CONSTRAINTS = [
     Constraint(
-        id="king_not_in_check",
+        id="c_king_safety",
+        category="king_safety",
+        weight=1.0,
+        hard=True,
+        source="domain",
+        description="the own king must not be left in check after the move",
+    ),
+    Constraint(
+        id="c_no_king_capture",
         category="legality",
         weight=1.0,
         hard=True,
         source="domain",
-        description="side that just moved must not leave its king in check",
+        description="may not capture the opposing king (game ends by checkmate)",
     ),
     Constraint(
-        id="destination_not_friendly",
-        category="legality",
-        weight=1.0,
-        hard=True,
+        id="c_check_given",
+        category="tempo",
+        weight=0.4,
+        hard=False,
         source="domain",
-        description="destination square must not contain a friendly piece",
+        description="putting the opponent in check reduces cost",
     ),
     Constraint(
-        id="piece_belongs_to_side",
-        category="legality",
-        weight=1.0,
-        hard=True,
-        source="domain",
-        description="moved piece must belong to side to move",
-    ),
-    Constraint(
-        id="king_safety",
-        category="strategic",
+        id="c_material",
+        category="material",
         weight=0.3,
         hard=False,
         source="domain",
-        description="king should not be exposed to attack",
+        description="capturing material reduces cost; losing material increases it",
     ),
     Constraint(
-        id="center_control",
-        category="strategic",
-        weight=0.2,
+        id="c_piece_safety",
+        category="safety",
+        weight=0.3,
         hard=False,
         source="domain",
-        description="pieces should control central squares",
+        description="moving to a square the opponent can capture next reply increases cost",
     ),
 ]
 
+CONSTRAINT_BY_ID = {c.id: c for c in CONSTRAINTS}
+
 
 def evaluate_candidate(
-    projected: WorldState,
+    projected: Any,
     candidate: dict[str, Any],
     mode: str,
 ) -> dict[str, Any]:
-    """Check a projected chess state against constraints.
+    """Check a projected board state against chess constraints.
 
-    The deep legality check (king in check after the move) is performed
-    here by inspecting the projected board. Soft constraints are scored
-    but never make a candidate infeasible.
+    ``projected`` is a WorldState whose ``context`` holds:
+      - ``board``: the 8x8 array after the move (and opponent reply).
+      - ``side_to_move``: the side to move on the projected board.
+      - ``captured_piece``: the piece captured by the candidate (if any).
+      - ``opponent_in_check``: whether the opponent king is in check.
+      - ``moved_piece_safe``: whether the moved piece can be captured next reply.
+
+    Returns a dict with ``feasible``, ``hard_violations``, ``soft_violations``,
+    ``total_violation``, ``cost``, ``cost_breakdown``.
     """
     hard: list[str] = []
     soft: list[str] = []
-    soft_score = 0.0
+    cost = 0.5  # neutral baseline; adjustments move it up or down
 
-    # After apply_candidate switches side_to_move, the side that just moved
-    # is the opponent of the current side_to_move.
-    current_side = projected.context.get("side_to_move", "white")
-    moved_side = "black" if current_side == "white" else "white"
-    king_square = _find_king(projected, moved_side)
+    ctx = projected.context or {}
+    board = ctx.get("board")
+    side_to_move = ctx.get("side_to_move", "white")
+    captured_piece = ctx.get("captured_piece")
+    color = candidate.get("color", side_to_move)
+    opponent = _opponent(color)
+    to_sq = candidate.get("to_square", "")
 
-    if king_square is None:
-        hard.append(f"legality: {moved_side} king not found on board")
+    # --- Hard: king safety (temporal) ---
+    if board is not None and is_king_in_check(board, color):
+        hard.append("king_safety: own king left in check after move")
+
+    # --- Hard: no king capture ---
+    if captured_piece is not None and _piece_type_of(captured_piece) == "K":
+        hard.append("legality: cannot capture the opposing king")
+
+    # --- Terminal: checkmate or stalemate on projected board ---
+    if board is not None and (is_checkmate(board, side_to_move) or is_stalemate(board, side_to_move)):
+        # If it's the opponent who is checkmated, that's a win (still feasible).
+        if is_checkmate(board, side_to_move) and side_to_move != color:
+            pass  # opponent checkmated = good
+        else:
+            feasible = False
+            hard.append("terminal: position is checkmate or stalemate")
     else:
-        attacker_color = "white" if moved_side == "black" else "black"
-        if _square_attacked(projected, king_square, attacker_color):
-            hard.append(f"legality: {moved_side} king in check at {king_square}")
+        feasible = True
 
-    # Soft: king safety — count enemy pieces adjacent or attacking near king.
-    if king_square is not None:
-        attacker_color = "white" if moved_side == "black" else "black"
-        near = _count_enemy_near_king(projected, king_square, attacker_color)
-        if near > 0:
-            soft.append(
-                f"strategic: {near} enemy piece(s) near {moved_side} king"
-            )
-            soft_score += 0.1 * near
+    # --- Soft: check given (is the opponent in check on the projected board?) ---
+    opponent_in_check = board is not None and is_king_in_check(board, opponent)
+    if opponent_in_check:
+        cost -= 0.2  # giving check is good
+    else:
+        soft.append("tempo: no check given")
+
+    # --- Soft: material balance ---
+    if captured_piece is not None:
+        captured_val = PIECE_VALUES.get(captured_piece, 0)
+        cost -= min(1.0, captured_val / 900.0) * 0.3
+    else:
+        soft.append("material: no capture")
+
+    # --- Soft: piece safety (can the opponent capture the just-moved piece?) ---
+    moved_piece_safe = True
+    if board is not None and to_sq:
+        moved_piece_safe = not is_square_attacked(board, to_sq, opponent)
+    if not moved_piece_safe:
+        cost += 0.2
+        soft.append("safety: moved piece can be captured next reply")
+    else:
+        soft.append("safety: moved piece safe")
+
+    total_hard_violation = 1.0 if hard else 0.0
+    total_soft_violation = min(1.0, len(soft) / 3.0)
+    raw = total_hard_violation + total_soft_violation
+    total_violation = min(1.0, raw / 2.0)
 
     return {
-        "feasible": len(hard) == 0,
+        "feasible": feasible,
         "hard_violations": hard,
         "soft_violations": soft,
-        "soft_score": soft_score,
+        "total_violation": round(total_violation, 6),
+        "cost": round(max(0.0, min(1.0, cost)), 6),
+        "cost_breakdown": {
+            "check": round(-0.2 if opponent_in_check else 0.05, 6),
+            "material": round(-0.15 if captured_piece else 0.1, 6),
+            "safety": round(0.2 if not moved_piece_safe else 0.05, 6),
+        },
     }
 
 
-def _find_king(world: WorldState, color: str) -> str | None:
-    for obj in world.objects.values():
-        state = obj.domain_state
-        if state.get("piece_type") == "king" and state.get("color") == color:
-            return state.get("square")
-    return None
-
-
-def _square_attacked(world: WorldState, square: str, by_color: str) -> bool:
-    """Determine if ``square`` is attacked by any piece of ``by_color``."""
-    f, r = square_to_coords(square)
-
-    # Pawn attacks (white moves up the board, black moves down).
-    dir_ = -1 if by_color == "white" else 1
-    for df in (-1, 1):
-        nf, nr = f + df, r + dir_
-        if 0 <= nf < 8 and 0 <= nr < 8:
-            target = coords_to_square(nf, nr)
-            p = piece_at(world, target)
-            if (
-                p is not None
-                and p.domain_state.get("piece_type") == "pawn"
-                and p.domain_state.get("color") == by_color
-            ):
-                return True
-
-    # Knight attacks.
-    for df, dr in [(2, 1), (2, -1), (-2, 1), (-2, -1),
-                   (1, 2), (1, -2), (-1, 2), (-1, -2)]:
-        nf, nr = f + df, r + dr
-        if 0 <= nf < 8 and 0 <= nr < 8:
-            target = coords_to_square(nf, nr)
-            p = piece_at(world, target)
-            if (
-                p is not None
-                and p.domain_state.get("piece_type") == "knight"
-                and p.domain_state.get("color") == by_color
-            ):
-                return True
-
-    # King attacks (adjacent squares).
-    for df in (-1, 0, 1):
-        for dr in (-1, 0, 1):
-            if df == 0 and dr == 0:
-                continue
-            nf, nr = f + df, r + dr
-            if 0 <= nf < 8 and 0 <= nr < 8:
-                target = coords_to_square(nf, nr)
-                p = piece_at(world, target)
-                if (
-                    p is not None
-                    and p.domain_state.get("piece_type") == "king"
-                    and p.domain_state.get("color") == by_color
-                ):
-                    return True
-
-    # Sliding attacks along rays.
-    ray_dirs = {
-        "rook": [(1, 0), (-1, 0), (0, 1), (0, -1)],
-        "bishop": [(1, 1), (1, -1), (-1, 1), (-1, -1)],
-        "queen": [(1, 0), (-1, 0), (0, 1), (0, -1),
-                  (1, 1), (1, -1), (-1, 1), (-1, -1)],
-    }
-    for ptype, dirs in ray_dirs.items():
-        for df, dr in dirs:
-            for dist in range(1, 8):
-                nf, nr = f + df * dist, r + dr * dist
-                if not (0 <= nf < 8 and 0 <= nr < 8):
-                    break
-                target = coords_to_square(nf, nr)
-                p = piece_at(world, target)
-                if p is not None:
-                    if (
-                        p.domain_state.get("piece_type") == ptype
-                        and p.domain_state.get("color") == by_color
-                    ):
-                        return True
-                    break  # blocked by any piece
-
-    return False
-
-
-def _count_enemy_near_king(
-    world: WorldState, king_square: str, enemy_color: str
-) -> int:
-    """Count enemy pieces within one square of the king."""
-    f, r = square_to_coords(king_square)
-    count = 0
-    for df in (-1, 0, 1):
-        for dr in (-1, 0, 1):
-            if df == 0 and dr == 0:
-                continue
-            nf, nr = f + df, r + dr
-            if 0 <= nf < 8 and 0 <= nr < 8:
-                target = coords_to_square(nf, nr)
-                p = piece_at(world, target)
-                if p is not None and p.domain_state.get("color") == enemy_color:
-                    count += 1
-    return count
+def _piece_type_of(symbol: str | None) -> str | None:
+    if symbol is None:
+        return None
+    return symbol.upper()
