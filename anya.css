@@ -235,8 +235,8 @@ th, td {
 .diagram {
     margin: 24px 0;
     padding: 20px 24px;
-    background: rgba(15, 23, 42, 0.06);
-    border: 1px solid rgba(15, 23, 42, 0.08);
+    background: #0f172a;
+    border: 1px solid rgba(15, 23, 42, 0.2);
     border-radius: 12px;
     overflow-x: auto;
 }
