@@ -32,7 +32,7 @@ Documentation lives under [`docs/`](docs/README.md):
 - No neural networks, LLMs, learned embeddings, or gradient training.
 - Objects carry explicit `domain_state` and travel with thought.
 - Every decision emits an explainable `DecisionTrace`.
-- The core is domain-neutral; chess and maze are full showcases. AV, Go, and tic-tac-toe are lightweight reference profiles (no dedicated docs or test suites yet).
+- The core is domain-neutral; chess and maze are full showcases. AV and tic-tac-toe are lightweight reference profiles (no dedicated docs or test suites yet).
   **Important:** All domain profiles (chess, maze, AV, tic-tac-toe) are reference implementations
   created to prove ANYA's domain-neutrality — they are **not hardened production domains**.
   The core engine (`core/`) is the hardened, domain-neutral component; each `domains/<name>/`
