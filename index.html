@@ -231,6 +231,63 @@ Real world is NEVER modified. All changes happen on the Thought Copy.
             </p>
         </section>
 
+        <!-- ============ PRIOR ART ============ -->
+        <section class="glass-card">
+            <h2>Prior art — where ANYA sits in the landscape</h2>
+            <p>Spatiotemporal reasoning and internal world simulation have been implemented in several established
+               research areas, usually in separate silos or inside neuro-symbolic / robotics stacks:</p>
+            <table>
+                <tr><th>Approach</th><th>Examples</th><th>What it covers</th></tr>
+                <tr>
+                    <td>Cognitive architectures with spatial subsystems</td>
+                    <td>Soar + SVS (Spatial Visual System), ACT-R / ACT-R/E</td>
+                    <td>Symbolic memory + 3D geometric perception, collision/containment queries,
+                    internal hypothetical simulation before acting (bounded working memory / activation).</td>
+                </tr>
+                <tr>
+                    <td>Qualitative spatial &amp; temporal reasoning (QSTR)</td>
+                    <td>RCC-8, Allen's Interval Algebra, Conceptual Neighborhoods; solved via CSP / SMT / ASP (Clingo, Z3, Gecode)</td>
+                    <td>Formal calculi for containment/overlap/adjacency and temporal ordering; increasingly
+                    neuro-symbolic hybrids (neural vision front-end + symbolic consistency/forecasting back-end).</td>
+                </tr>
+                <tr>
+                    <td>Classical temporal planners &amp; task-and-motion planning (TAMP)</td>
+                    <td>ROSPlan, Fast Downward, POPF (PDDL2.1+), Pyperplan; Logic-Geometric Programming</td>
+                    <td>Explicit symbolic world state over time; symbolic + geometric collision/kinematic checkers in robotics.</td>
+                </tr>
+                <tr>
+                    <td>Model-predictive control (MPC)</td>
+                    <td>Autonomous vehicles, robotics (MoveIt / PyBullet + symbolic state graphs)</td>
+                    <td>Rolls out candidate trajectories over a finite horizon on a physics model; rejects constraint violations;
+                    picks lowest-cost trajectory — like ANYA's ThoughtEngine loop in <code>domains/av/</code>, but without
+                    concept books, unknown-object clustering, working memory, or one-shot teaching.</td>
+                </tr>
+            </table>
+            <p>
+                <strong>How ANYA differs.</strong> Most systems cover <em>one slice</em> of the stack — only symbolic planning in PDDL,
+                only qualitative logic constraints, only trajectory MPC, or a neural vision front-end bolted onto a symbolic reasoner.
+                ANYA puts all five blocks into a single, dependency-free, strictly non-neural loop:
+            </p>
+            <ul>
+                <li>Classical Fourier / Hu-moment / curvature / motion signatures + object tracking
+                    (<code>core/signature.py</code>, <code>core/tracking.py</code>)</li>
+                <li>Unknown Bucket clustering + one-shot human rule teaching
+                    (<code>core/memory.py</code>, <code>core/teacher.py</code>)</li>
+                <li>Bounded working memory + isolated deep-copy <strong>Thought Copy</strong> rollouts
+                    (<code>core/copy.py</code>, <code>core/engine.py</code>)</li>
+                <li>Mode fallback graphs + fail-safe hooks + full <strong>DecisionTrace</strong> auditability
+                    (<code>core/mode.py</code>, <code>trace/log.py</code>)</li>
+                <li>Pluggable <code>DomainProfile</code> contracts spanning continuous physics (<code>av</code>),
+                grid navigation (<code>maze</code>), turn-based games (<code>chess</code>, <code>tictactoe</code>, <code>go</code>),
+                and non-physical scheduling (<code>scheduling</code>).</li>
+            </ul>
+            <p style="font-size:0.86rem;color:var(--ink-soft)">
+                ANYA is classical, symbolic, and domain-bounded — not AGI, not neuro-symbolic, not a neural-vision-plus-reasoner hybrid.
+                Every thought is simulated on an isolated WorldState timeline with explicit <code>time_step</code> progression, and every
+                rejection carries a specific rule and reason.
+            </p>
+        </section>
+
         <!-- ============ DECISION TRACE ============ -->
         <section class="glass-card">
             <div class="diagram-title">DecisionTrace anatomy — every field explained</div>
