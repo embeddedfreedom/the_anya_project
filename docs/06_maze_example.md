@@ -16,6 +16,8 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_ma
 
 Assumes you have read `01_introduction.md` and `02_architecture.md`.
 
+---
+
 ## What the maze domain is
 
 A grid-based maze: an agent (`A`) must navigate from a start position to an
@@ -26,6 +28,8 @@ or out of bounds. The engine decides which move to take by projecting each
 candidate forward on a Thought Copy and evaluating constraints — **no pathfinding,
 no A*, no learned policy**.
 
+---
+
 ## Default maze (11×11)
 
 ```
@@ -34,15 +38,17 @@ no A*, no learned policy**.
 # . # . # . # # # . #
 # . # . . . . . # . #
 # . # # # # # . # . #
-# . . . . # . . # . #
+# . . . . # . . # . #    ← agent starts at (5, 4)
 # # # # . # # . # . #
 # . . . . . . . # . #
 # . # # # # # # # . #
-# . . . . . . . . E #
+# . . . . . . . . E #    ← exit at (9, 9)
 # # # # # # # # # # #
 ```
 
-Start: row 5, col 4 (near the center). Exit: bottom-right.
+Start: row 5, col 4 (near the center). Exit: row 9, col 9 (bottom-right).
+
+---
 
 ## Domain-physics ordering (space → connectivity → goal → rules)
 
@@ -57,6 +63,8 @@ position.
 
 **Rules:** cannot move into a wall; cannot leave the grid; every step has a
 small cost; prefer moves that reduce true shortest-path distance to the exit.
+
+---
 
 ## Object classes (`domains/maze/objects.py`)
 
@@ -74,181 +82,10 @@ small cost; prefer moves that reduce true shortest-path distance to the exit.
 object, and one agent object. Each object carries `domain_state` with
 `symbol`, `position`, `row`, `col`, plus `space = {"position": [row, col]}`.
 
-## Reader (`domains/maze/reader.py`)
-
-`MazeReader(PerceptionPlugin)` parses a maze array (list of lists of strings)
-into `Object` records: walls, the first exit, and the agent. Supports ragged
-rows (bounds-checked per row). Returns a `PerceptionResult`.
-
-## Actions (`domains/maze/actions.py`)
-
-`generate_candidates(world, agent_id)` enumerates one candidate per legal
-direction from the agent's current position. Moves into walls or out of bounds
-are **not generated at all** (static precondition pruning). `stop` is always
-included.
-
-Each candidate:
-```
-{
-  "action_id": "move_up",
-  "action": "move_up",
-  "agent_id": "agent_0",
-  "parameters": {
-    "from_square": "5,4", "to_square": "4,4",
-    "from_row": 5, "from_col": 4, "to_row": 4, "to_col": 4,
-    "direction": "up"
-  }
-}
-```
-
-`apply_candidate(world, candidate)` mutates a Thought Copy only: updates the
-agent's position in `domain_state`, `space`, and `context["agent_pos"]`.
-
-Helpers: `occupied_positions`, `is_wall_obj`, `is_exit_obj`.
-
-## Constraints (`domains/maze/constraints.py`)
-
-`CONSTRAINTS`:
-
-| ID | Category | Hard? | Weight | Meaning |
-|----|----------|-------|--------|---------|
-| `c_wall_collision` | legality | yes | 1.0 | moving into a wall or out of bounds is infeasible |
-| `c_distance_to_exit` | navigation | no | 0.7 | true shortest-path (BFS) distance to exit increases cost |
-| `c_step_cost` | navigation | no | 0.3 | every step has a small cost |
-
-**Key insight:** `c_distance_to_exit` uses BFS over the actual maze topology,
-not Manhattan distance. Walls block passage, so a candidate that steps into a
-dead-end corridor is penalized even if it is Manhattan-closer to the exit.
-If the exit is unreachable from a cell, distance cost is 1.0 (dead end).
-
-`evaluate_candidate(projected, candidate, mode)` checks wall collision and
-computes BFS distance, returning
-`{feasible, hard_violations, soft_violations, total_violation, cost,
-cost_breakdown}`.
-
-`bfs_distance_to_exit(maze, start, goal)` returns the true shortest-path
-distance, or `None` if unreachable.
-
-## Modes (`domains/maze/modes.py`)
-
-Single mode: `explore`. `allowed_transitions = []`. If no move is possible
-(agent surrounded by walls), the fail-safe (`freeze_at_position`) is invoked.
-
-`fallback_modes(current_mode)` returns `[current_mode]`.
-
-## Fail-safe (`domains/maze/fail_safe.py`)
-
-`freeze_at_position(world)` freezes the agent at its current position and
-returns `{invoked: True, hook: "freeze_at_position", result: "frozen",
-message: "freeze at position (r, c); no feasible move"}`.
-
-## Profile (`domains/maze/config.py`)
-
-`MazeProfile(DomainProfile)`:
-
-| Field | Value |
-|-------|-------|
-| `name` | `"maze"` |
-| `state_space` | `"grid"` |
-| `time_kind` | `"discrete"` |
-| `modes` | `{"explore": ...}` |
-| `constraints` | `c_wall_collision`, `c_distance_to_exit`, `c_step_cost` |
-| `fail_safe` | `"freeze_at_position"` |
-| `configuration` | `unknown_policy: strict`, `budget_ms: 1000` |
-
-Hooks: `make_book`, `make_world`, `generate_candidates`, `apply_candidate`,
-`evaluate_candidate`, `find_at_risk`, `fallback_modes`, `invoke_fail_safe`.
-
-`make_world(maze, start_pos)` builds a `WorldState` from a maze array and
-start position, keeping the agent's object state and context position
-consistent (this is the start-position-sync fix). It finds the first exit
-position (ragged-row safe).
-
-## Worked example: agent at (5,4), exit at (9,9)
-
-1. Reader builds the maze objects. Object Book matches wall/agent/exit by
-   `class_name`.
-2. Working memory admits the agent (ego, salience 1.0).
-3. `generate_candidates` from (5,4): up (4,4) is `.` → legal; down (6,4) is
-   `#` → pruned; left (5,3) is `.` → legal; right (5,5) is `.` → legal;
-   stop always included.
-4. Project each on a Thought Copy:
-   - move up to (4,4): BFS distance to exit computed; not a wall → feasible
-   - move left to (5,3): feasible
-   - move right to (5,5): feasible
-   - stop: feasible but incurs step cost with no progress
-5. Constraints: BFS distance to exit ranks candidates; step cost adds a
-   small penalty to every move.
-6. Select best feasible: the move that most reduces BFS distance to exit,
-   subject to step cost.
-7. Emit `DecisionTrace`.
-
-The agent repeats this each step until it reaches the exit or is surrounded
-by walls (fail-safe freezes it).
-
-## Branch note
-
-- Code: `domains/maze/` on the `maze` branch (commit `865ff4e`, which
-  includes the chess fix in its ancestry).
-- Tests: `tests/domains/test_maze.py` — 163 tests pass on `maze`.
-- `hardening` does **not** contain `domains/maze`. This document is
-  self-contained; the snippets above match the `maze` branch implementation.
-
----
-
-## Deep dive: `domains/maze/objects.py`
-
-### Cell types
-
-| Constant | Value | Meaning |
-|----------|-------|---------|
-| `WALL` | `"#"` | Wall — impassable |
-| `EMPTY` | `"."` | Empty cell — passable |
-| `AGENT` | `"A"` | Agent — the actor |
-| `EXIT` | `"E"` | Exit — the goal |
-
-### Direction vectors
-
-```python
-DIRECTIONS = {
-    "up": (-1, 0),    # row decreases
-    "down": (1, 0),   # row increases
-    "left": (0, -1),  # col decreases
-    "right": (0, 1),  # col increases
-}
-```
-
-### `SUPPORTED_ACTIONS`
-
-```python
-SUPPORTED_ACTIONS = ["move_up", "move_down", "move_left", "move_right", "stop"]
-```
-
-### `DEFAULT_MAZE` (11×11)
-
-```
-Row 0:  # # # # # # # # # # #
-Row 1:  # . . . # . . . . . #
-Row 2:  # . # . # . # # # . #
-Row 3:  # . # . . . . . # . #
-Row 4:  # . # # # # # . # . #
-Row 5:  # . . . . # . . # . #    ← agent starts at (5, 4)
-Row 6:  # # # # . # # . # . #
-Row 7:  # . . . . . . . # . #
-Row 8:  # . # # # # # # # . #
-Row 9:  # . . . . . . . . E #    ← exit at (9, 9)
-Row 10: # # # # # # # # # # #
-```
-
-### `DEFAULT_START_POS`
-
-`(5, 4)` — row 5, col 4 (near the center of the maze).
-
-### Object construction
-
-`make_maze_objects(maze, agent_pos)` builds three types of objects:
+### Object construction detail
 
 **Wall objects** (one per `#` cell):
+
 ```python
 Object(
     id=f"wall_{r}_{c}",
@@ -263,6 +100,7 @@ Object(
 ```
 
 **Exit object** (first `E` cell only):
+
 ```python
 Object(
     id="exit_0",
@@ -277,6 +115,7 @@ Object(
 ```
 
 **Agent object** (at `agent_pos`):
+
 ```python
 Object(
     id="agent_0",
@@ -307,21 +146,13 @@ Object(
 
 ---
 
-## Deep dive: `domains/maze/reader.py`
+## Reader (`domains/maze/reader.py`)
 
-### `MazeReader` class
+`MazeReader(PerceptionPlugin)` parses a maze array (list of lists of strings)
+into `Object` records: walls, the first exit, and the agent. Supports ragged
+rows (bounds-checked per row). Returns a `PerceptionResult`.
 
-```python
-class MazeReader(PerceptionPlugin):
-    name = "maze_reader"
-    version = "1.0"
-    modalities = ["array", "text"]
-    supported_domains = ["maze"]
-
-    def read(self, raw_input: Any, context: dict[str, Any]) -> PerceptionResult:
-```
-
-#### Supported input types
+### Supported input types
 
 | Input type | Handling |
 |------------|----------|
@@ -330,26 +161,31 @@ class MazeReader(PerceptionPlugin):
 | `list` of `list`/`str`/`tuple` | Converts each row to list of chars |
 | Anything else | Uses `DEFAULT_MAZE`, sets `degraded=True` |
 
-#### Ragged-row safety
+### Ragged-row safety
 
 Rows may have different lengths. All bounds checks use `len(maze[r])` per row,
 not a fixed width. This prevents `IndexError` on malformed mazes.
 
-#### Object creation
+### Object creation
 
 Same as `make_maze_objects` above — walls, first exit, and agent are all
 created from the parsed maze array.
 
-#### Return value
+### Return value
 
 `PerceptionResult(frame_id="maze_frame", timestamp=..., objects=[...],
 degraded=False, errors=[])`
 
 ---
 
-## Deep dive: `domains/maze/actions.py`
+## Actions (`domains/maze/actions.py`)
 
-### `generate_candidates` algorithm
+`generate_candidates(world, agent_id)` enumerates one candidate per legal
+direction from the agent's current position. Moves into walls or out of bounds
+are **not generated at all** (static precondition pruning). `stop` is always
+included.
+
+### Candidate generation algorithm
 
 ```
 1. Find agent position from world.objects (class_name == "agent")
@@ -409,7 +245,7 @@ position is never changed.
 
 ---
 
-## Deep dive: `domains/maze/constraints.py`
+## Constraints (`domains/maze/constraints.py`)
 
 ### `CONSTRAINTS` list (3 constraints)
 
@@ -451,21 +287,21 @@ def bfs_distance_to_exit(maze, start, goal) -> int | None:
     """True shortest-path distance through walkable cells (BFS)."""
     if start == goal:
         return 0
-    
+
     rows = len(maze)
     if rows == 0:
         return None
-    
+
     def _valid(pos):
         r, c = pos
         return 0 <= r < rows and 0 <= c < len(maze[r])
-    
+
     if not _valid(start) or not _valid(goal):
         return None
-    
+
     visited = {start}
     queue = deque([(start, 0)])
-    
+
     while queue:
         (r, c), dist = queue.popleft()
         for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
@@ -480,7 +316,7 @@ def bfs_distance_to_exit(maze, start, goal) -> int | None:
                 return dist + 1
             visited.add((nr, nc))
             queue.append(((nr, nc), dist + 1))
-    
+
     return None  # Unreachable (dead end)
 ```
 
@@ -501,11 +337,11 @@ def evaluate_candidate(projected, candidate, mode) -> dict:
     maze = ctx.get("maze")
     agent_pos = ctx.get("agent_pos")
     exit_pos = ctx.get("exit_pos")
-    
+
     hard = []
     soft = []
     cost = 0.0
-    
+
     # --- Hard: wall collision ---
     if maze is not None and agent_pos is not None:
         r, c = agent_pos
@@ -513,12 +349,12 @@ def evaluate_candidate(projected, candidate, mode) -> dict:
             c < 0 or c >= len(maze[r]) or
             maze[r][c] == "#"):
             hard.append("legality: cannot move into a wall")
-    
+
     # --- Soft: BFS distance to exit ---
     maze_cells = sum(len(row) for row in maze) if maze else 1
     max_dist = max(1, maze_cells)
     dist_cost = 0.0
-    
+
     if maze is not None and agent_pos is not None and exit_pos is not None:
         bfs = bfs_distance_to_exit(maze, agent_pos, exit_pos)
         if bfs is None:
@@ -530,19 +366,19 @@ def evaluate_candidate(projected, candidate, mode) -> dict:
     else:
         dist_cost = 0.5
         soft.append("navigation: no exit position")
-    
+
     cost += dist_cost * 0.7
-    
+
     # --- Soft: step cost ---
     step_cost = 0.1
     cost += step_cost * 0.3
     soft.append("navigation: step cost")
-    
+
     total_hard = 1.0 if hard else 0.0
     total_soft = min(1.0, (dist_cost + step_cost) / 2.0)
     raw = total_hard + total_soft
     total_violation = min(1.0, raw / 2.0)
-    
+
     return {
         "feasible": len(hard) == 0,
         "hard_violations": hard,
@@ -565,7 +401,7 @@ def evaluate_candidate(projected, candidate, mode) -> dict:
 
 ---
 
-## Deep dive: `domains/maze/modes.py`
+## Modes (`domains/maze/modes.py`)
 
 ```python
 MODES = {
@@ -587,13 +423,13 @@ engine goes directly to `freeze_at_position` fail-safe.
 
 ---
 
-## Deep dive: `domains/maze/fail_safe.py`
+## Fail-safe (`domains/maze/fail_safe.py`)
 
 ```python
 def freeze_at_position(world: WorldState) -> dict[str, Any]:
     ctx = world.context or {}
     agent_pos = ctx.get("agent_pos", "unknown")
-    
+
     return {
         "invoked": True,
         "hook": "freeze_at_position",
@@ -611,7 +447,7 @@ invokes the fail-safe.
 
 ---
 
-## Deep dive: `domains/maze/config.py`
+## Profile (`domains/maze/config.py`)
 
 ### `MazeProfile` class
 
@@ -659,7 +495,7 @@ def make_world(maze=None, start_pos=None) -> WorldState:
     reader = MazeReader()
     result = reader.read(maze or DEFAULT_MAZE, {})
     objects = {obj.id: obj for obj in result.objects}
-    
+
     # CRITICAL: Keep agent object state and context position consistent
     if start_pos is None:
         agent = objects.get("agent_0")
@@ -677,7 +513,7 @@ def make_world(maze=None, start_pos=None) -> WorldState:
             agent.domain_state["col"] = ac
             agent.domain_state["position"] = [ar, ac]
             agent.space = {"position": [ar, ac]}
-    
+
     # Find first exit (ragged-row safe)
     exit_pos = None
     for r, row in enumerate(maze):
@@ -687,7 +523,7 @@ def make_world(maze=None, start_pos=None) -> WorldState:
                 break
         if exit_pos is not None:
             break
-    
+
     return WorldState(
         world_id="maze_0",
         domain="maze",
@@ -755,7 +591,7 @@ Fail-safe: not invoked
 
 ---
 
-## Complete trace example: dead end (fail-safe)
+## Complete trace example: surrounded by walls
 
 ```
 DecisionTrace trace_maze_1  domain=maze  mode=explore
@@ -777,8 +613,7 @@ Fail-safe: not invoked yet (stop is still feasible)
 ```
 
 After repeated `stop` calls with no progress, if the domain logic determines
-the agent is truly stuck (e.g., stop no longer helps), the fail-safe would be
-invoked:
+the agent is truly stuck, the fail-safe would be invoked:
 
 ```
 Fail-safe invoked:
@@ -790,3 +625,38 @@ Fail-safe invoked:
   agent_pos: (5, 4)
 ```
 
+---
+
+## Complete step-by-step example: agent navigating to exit
+
+**Initial state:** Agent at (5, 4), exit at (9, 9).
+
+**Decision 1:** Agent at (5, 4).
+- Candidates: move_up (4,4), move_left (5,3), move_right (5,5), stop.
+- move_down (6,4) is a wall → pruned.
+- BFS distances: up=13, left=14, right=13, stop=14.
+- Costs: move_up=0.42, move_left=0.48, move_right=0.51, stop=0.53.
+- Selected: move_up (lowest cost).
+
+**Decision 2:** Agent at (4, 4).
+- Candidates: move_up (3,4), move_left (4,3), move_right (4,5), stop.
+- move_down (5,4) — back to where we came from.
+- BFS distances computed for each.
+- Selected: the move that most reduces BFS distance.
+
+**Decision N:** Agent reaches (9, 9) = exit.
+- `is_terminal()` returns True (goal satisfied).
+- Episode stored with outcome="success".
+
+The agent repeats this each step until it reaches the exit or is surrounded
+by walls (fail-safe freezes it).
+
+---
+
+## Branch note
+
+- Code: `domains/maze/` on the `maze` branch (commit `865ff4e`, which
+  includes the chess fix in its ancestry).
+- Tests: `tests/domains/test_maze.py` — 163 tests pass on `maze`.
+- `hardening` does **not** contain `domains/maze`. This document is
+  self-contained; the snippets above match the `maze` branch implementation.

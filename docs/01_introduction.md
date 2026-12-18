@@ -6,6 +6,8 @@ documentation. It assumes **no prior knowledge of artificial intelligence,
 machine learning, neural networks, chess engines, or search algorithms**. If
 you can read Python and follow a flowchart, you can understand ANYA.
 
+---
+
 ## What ANYA is
 
 ANYA is a Python framework for making decisions in "domains" — concrete
@@ -28,7 +30,21 @@ a constraint, a cost, or a piece of recognized geometry. The reasoning is
 **spatiotemporal**: it thinks about *where* things are (space) and *what would
 happen next* if it took an action (time), before deciding what to do.
 
-### The core decision loop in plain language
+### The name: "Amodal Networked Yield Architecture"
+
+- **Amodal**: ANYA works across modalities — text (FEN strings), grids (mazes),
+  contours (terrain/AV), structured data (scheduling). It does not depend on
+  vision, audio, or any single sensory modality.
+- **Networked**: Objects relate to each other through derived relations
+  (same agent, attached to, attacks, etc.) and through shared memory episodes.
+- **Yield**: ANYA yields control — it produces a decision and a trace, then
+  waits. It does not run continuously or autonomously in a loop.
+- **Architecture**: ANYA is a complete system design with five blocks, not
+  just a library or algorithm.
+
+---
+
+## The core decision loop in plain language
 
 Here is what ANYA does, in order, every time it needs to make a decision:
 
@@ -63,7 +79,39 @@ Here is what ANYA does, in order, every time it needs to make a decision:
 
 ---
 
-### Domain-physics-before-rules ordering
+### Concrete trace through the loop: chess opening
+
+Consider white to move from the starting position
+`rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1`:
+
+| Step | What happens | Concrete example |
+|------|-------------|------------------|
+| **Perceive** | ChessReader parses FEN → 32 piece Objects | `white_pawn` on a2, `white_king` on e1, `black_king` on e8, etc. |
+| **Recognize** | Object Book matches each by `class_name` | 32 MATCH results, confidence 1.0 each |
+| **Think ahead** | Generate 20 legal first moves; project each on Thought Copies | e2-e4, d2-d4, Nb1-c3, Ng1-f3, ... each projected with opponent reply |
+| **Choose** | Rank by (feasible, violation, cost, action_id) | `move(e2-e4)` selected (lowest cost: center control) |
+| **Explain** | DecisionTrace records all 20 candidates and reasoning | Trace shows e2-e4 cost=0.120 vs d2-d4 cost=0.150 |
+| **Remember** | Episode stored in MemorySystem | Agent model updated: white played e2-e4 from start |
+
+---
+
+### Why "classical" matters
+
+A classical system means:
+
+- **Deterministic**: Same input always produces same output. No randomness,
+  no temperature, no sampling.
+- **Auditable**: Every decision can be traced to a specific constraint,
+  cost, or rule. You can print the trace and see exactly why.
+- **No black box**: There are no hidden layers, no learned weights, no
+  embeddings that you cannot inspect. Every number in the system has a
+  definable meaning.
+- **Small data**: ANYA works from zero training data. It starts with an empty
+  Object Book and learns from one human-taught example at a time.
+
+---
+
+## Domain-physics-before-rules ordering
 
 ANYA follows a strict ordering for describing every domain, taken from the
 ANYA Foundation specification:
@@ -93,7 +141,7 @@ derives the move selection from those physics.
 
 ---
 
-### The five blocks
+## The five blocks
 
 ANYA's core is split into five numbered blocks. Every block lives under
 `core/`. Each block is described in detail in `02_architecture.md` and
@@ -172,7 +220,7 @@ None of these appear anywhere in the codebase, and none may be added:
 
 | Forbidden approach | Why it is excluded | Code-level enforcement |
 |-------------------|-------------------|----------------------|
-| Neural networks / deep learning | Reasoning must be auditable and rule-based | No `torch`, `tensorflow`, `jax`, or neural layer imports |
+| Neural networks / deep learning | Reasoning must be auditable and rule-based | No `torch`, `tensorflow`, `jax`, or neural layer imports anywhere |
 | LLMs / free-form language parsing | No natural-language understanding; rules are structured | Teacher uses `compile_rule()` with a formal grammar, not `openai` or `anthropic` |
 | Learned embeddings or vector databases | Signatures are classical (Fourier, Hu, curvature) | `core/signature.py` uses pure-Python DFT, Hu moments, curvature histograms |
 | Gradient training / backpropagation | No learning signal to propagate | Learner uses classical counting/grouping, no gradients |

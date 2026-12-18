@@ -4,6 +4,8 @@ Plain-English definitions of ANYA terms, for readers with no AI background.
 Terms appear in approximately the order you'll encounter them. Each entry
 includes the module where it's defined.
 
+---
+
 ## A–C
 
 **Action schema** — A description of one thing a domain can do (e.g. "move a
@@ -18,6 +20,12 @@ belong to an agent.
 **Alpha-beta / minimax** — A classic game-tree search technique. **Forbidden**
 in ANYA. ANYA decides by constraint evaluation on Thought Copies, not by
 searching a game tree.
+
+**Amode** — (See "Mode"). A regime a domain operates in.
+
+**Amodal** — Working across modalities — text (FEN strings), grids (mazes),
+contours (terrain/AV), structured data (scheduling). ANYA does not depend on
+vision, audio, or any single sensory modality.
 
 **Associative index** — A memory index that maps episodes to searchable keys
 (mode, outcome, action, concept, signature) and supports spread activation.

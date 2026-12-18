@@ -2297,6 +2297,429 @@ The engine imports from all other core modules but never imports a domain.
 Domains import only from `core/` and their own `domains/<name>/` package.
 
 ## Where to go next
+---
+
+## Deep dive: End-to-end trace across all five blocks
+
+Here is exactly what each block produces during one complete chess decision
+cycle: white to move `e2-e4` from the starting position.
+
+```
+Input FEN: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
+```
+
+### Block 1 — Reader output
+
+`ChessReader.read(FEN, {})` produces:
+
+```python
+PerceptionResult(
+    frame_id="chess_frame",
+    timestamp=1734512345.123,
+    objects=[
+        Object(id="wp_a2", class_name="white_pawn", class_type="object",
+               domain_state={"symbol": "P", "color": "white", "square": "a2",
+                             "piece_type": "pawn", "has_moved": False},
+               actions_allowed=["move"], recognition_confidence=1.0, state="KNOWN"),
+        Object(id="wp_b2", class_name="white_pawn", ...),
+        ...  # 32 piece objects total
+        Object(id="bk_e8", class_name="black_king", ...),
+    ],
+    degraded=False,
+    errors=[],
+)
+```
+
+### Block 2 — Object Book recognition
+
+`ObjectBook.classify(obj)` for each of the 32 objects:
+
+| Object | class_name | classify result | confidence |
+|--------|-----------|-----------------|------------|
+| wp_a2 | white_pawn | MATCH (white_pawn concept) | 1.0 |
+| wp_b2 | white_pawn | MATCH (white_pawn concept) | 1.0 |
+| ... | ... | ... | ... |
+| bk_e8 | black_king | MATCH (black_king concept) | 1.0 |
+
+All 32 objects match via symbolic path (exact `class_name` equality). Zero UNKNOWN, zero DISPUTED.
+
+### Block 3 — Thought Copy creation
+
+For each of the 20 legal white first moves, `copy_world()` is called:
+
+```
+Thought Copy 1: world_id="chess_0_copy_1", parent_world_id="chess_0"
+  ├── Applied: move(e2-e4)
+  ├── side_to_move → "black"
+  ├── board: pawn now on e4, e2 empty
+  └── Constraints evaluated: king_safety OK, no king capture OK
+
+Thought Copy 2: world_id="chess_0_copy_2", parent_world_id="chess_0"
+  ├── Applied: move(d2-d4)
+  ├── side_to_move → "black"
+  ├── board: pawn now on d4, d2 empty
+  └── Constraints evaluated: king_safety OK, no king capture OK
+
+... (18 more Thought Copies, one per candidate)
+```
+
+The real world (`world_id="chess_0"`) is never mutated.
+
+### Block 4 — Thought Engine nine steps
+
+**Step 1 — Context facts:** No incoming context facts; `thought_world == world`.
+
+**Step 2 — Working memory admission:**
+- Ego object `wp_e2` (side to move) — pinned
+- Goal-relevant object `bk_e8` (opponent king) — pinned
+- Other white pieces admitted by salience
+- Black pieces not admitted (low salience, not goal-relevant)
+- Result: ~5 objects in working memory (capacity 7)
+
+**Step 3 — Candidate generation:**
+`generate_candidates(board, "white", ep=None, cr={...})` produces 20 candidates:
+`e2-e4, e2-e3, d2-d4, d2-d3, Nb1-c3, Ng1-f3, c2-c4, c2-c3, ...`
+
+**Step 4 — Associative chaining:** Empty memory (first decision), no activation links.
+
+**Step 5 — Mode traversal:** `reachable_modes({"normal": ...}, "normal", [])` → `["normal"]`.
+
+**Step 6 — Projection** (for each candidate, horizon=2):
+
+```
+Candidate: move(e2-e4)
+  Thought Copy 1a (my move):
+    └─ Apply e2-e4: white pawn e2→e4
+    └─ side_to_move → "black"
+    └─ Predict black's reply: memory.predict_action("agent_black", state_hash)
+       → No prior episodes → fallback → domain default
+    └─ Thought Copy 1b (opponent reply):
+         └─ Apply black's reply (e.g. Nf6)
+         └─ side_to_move → "white"
+    └─ Evaluate constraints on Copy 1b:
+         c_king_safety: white king on e1 not attacked → OK (hard)
+         c_material: no capture → neutral
+         c_check_given: white pawn on e4 does not give check → 0.0
+         c_piece_safety: e4 not attacked by black → OK
+
+Candidate: move(e2-e3)
+  ... similar projection ...
+  └─ c_piece_safety: e3 is attacked by black? No → OK
+  └─ Cost higher than e2-e4 (less center control)
+
+... (all 20 candidates projected)
+```
+
+**Step 7 — Constraint & cost evaluation:**
+All 20 candidates pass hard constraints (no move from start leaves king in check).
+Soft costs differentiate them: `e2-e4` has lowest cost (center control).
+
+**Step 8 — Selection:**
+Sort by `(0, 0.0, 0.120, "move(e2-e4)")` → `move(e2-e4)` selected.
+
+**Step 9 — Trace & episode:**
+- `DecisionTrace` emitted with all 20 candidates, selected `move(e2-e4)`
+- `Episode` stored in `MemorySystem` with outcome="success"
+
+### Block 5 — Memory storage
+
+`MemorySystem.add_episode(episode)`:
+- Episode stored with `world_state_before_hash`, `world_state_after_hash`
+- Agent models updated: `agent_white` observed `e2-e4` outcome="success"
+- Associative index updated with keys: `("mode", "normal")`, `("outcome", "success")`,
+  `("action", "move")`, `("agent", "agent_white")`
+- No Unknown Bucket entries (all objects recognized)
+
+---
+
+## Deep dive: `_project_candidate` internals
+
+The projection loop (`ThoughtEngine._project_candidate`, `core/engine.py` line 904)
+is the heart of spatiotemporal reasoning. Here is the exact algorithm:
+
+```
+_project_candidate(candidate, world, profile, memory, horizon, agent_id, now)
+    projected = copy_world(world)                                    # Block 3
+    candidate.projection = []                                        # reset
+
+    FOR step IN 1..horizon:
+        # --- Record projection step ---
+        step_record = {
+            "step": step,
+            "world_state_hash": state_hash(projected, profile),
+            "agent_predictions": {},
+            "events": [],
+        }
+
+        # --- Apply candidate on first step ---
+        IF step == 1:
+            profile.apply_candidate(projected, candidate)           # domain hook
+
+        # --- Predict other agents ---
+        FOR each active_agent_id IN profile.active_agent_ids(projected):
+            IF active_agent_id == agent_id: CONTINUE                # ego doesn't predict self
+            predicted = profile.predict_agent_action(projected, active_agent_id)
+            IF predicted is not None:
+                step_record["agent_predictions"][active_agent_id] = predicted
+                profile.apply_candidate(projected, predicted)      # apply opponent's move
+
+        # --- Consult memory at this projected step ---
+        memory_keys = build_keys_from_state(projected)
+        memories = memory.query_memory(memory_keys, top_k=10)
+        candidate.memories_consulted.extend(memories)
+
+        # --- Check terminal ---
+        IF profile.is_terminal(projected):
+            step_record["events"].append({"type": "terminal_reached"})
+            break
+
+        # --- Apply kinematic projection (continuous domains only) ---
+        apply_kinematic_projection(projected, world.time_step)
+
+        candidate.projection.append(step_record)
+        projected = copy_world(projected)                            # prepare next step
+
+    return candidate, projected
+```
+
+### Key details
+
+1. **Candidate applied only on step 1:** The candidate being evaluated is applied once, on the first projection step. Subsequent steps apply predicted opponent actions.
+
+2. **Opponent prediction per step:** At every projected step, every non-ego active agent gets its action predicted via `predict_agent_action`. This creates the multi-agent lookahead.
+
+3. **Memory consultation per step:** At each projected step, the engine queries memory for relevant past episodes. This means the engine "remembers" similar positions while projecting.
+
+4. **Terminal check per step:** If `is_terminal()` returns True at any projected step, projection stops early (the game is over).
+
+5. **World copying between steps:** After each step, `copy_world()` is called again to prepare for the next projection step. This ensures each step's state is independent.
+
+6. **Horizon limit:** The loop runs at most `horizon` times (default 2). With horizon=2: my move → opponent's reply → evaluate.
+
+7. **Budget check:** Before each projection, `budget_exhausted_now()` checks `max_projections` and `budget_ms`. If exceeded, projection stops.
+
+---
+
+## Deep dive: Spread activation math
+
+`AssociativeIndex.query()` (`core/memory.py` line 267) implements spread activation:
+
+### Step 1 — Key scoring
+
+```python
+def _key_score(key_type, key_value) -> float:
+    # Base score from frequency: how many episodes have this key
+    freq = posting_count(key_type, key_value) / total_episodes
+    # Base score from recency: how recently was this key seen
+    recency = 1.0 / (1.0 + now - last_seen(key_type, key_value))
+    return 0.7 * freq + 0.3 * recency
+```
+
+### Step 2 — Initial activation
+
+For each query key `(key_type, key_value)`:
+- Find all episodes in the posting for that key
+- Each episode gets initial activation = `_key_score(key_type, key_value)`
+
+### Step 3 — Spread activation through the graph
+
+The activation graph connects episodes through shared keys:
+
+```
+Episode A ──(shares mode="normal")──▶ Episode B
+Episode B ──(shares outcome="success")──▶ Episode C
+Episode C ──(shares agent="agent_white")──▶ Episode D
+```
+
+At each hop:
+- Activation decays by `ACTIVATION_DECAY = 0.5`
+- Only propagate if activation > `ACTIVATION_THRESHOLD = 0.2`
+- Maximum `MAX_HOPS = 3`
+
+```python
+def _spread_activation(episodes, initial_activations, hops_remaining):
+    if hops_remaining == 0:
+        return initial_activations
+
+    next_activations = {}
+    for episode_id, activation in initial_activations.items():
+        if activation < ACTIVATION_THRESHOLD:
+            continue
+        # Find all episodes sharing any key with this episode
+        neighbors = find_neighbors(episode_id)
+        for neighbor_id in neighbors:
+            spread = activation * ACTIVATION_DECAY
+            if neighbor_id not in next_activations:
+                next_activations[neighbor_id] = spread
+            else:
+                next_activations[neighbor_id] = max(
+                    next_activations[neighbor_id], spread
+                )
+
+    # Merge with original activations
+    merged = {**initial_activations, **next_activations}
+    return _spread_activation(episodes, merged, hops_remaining - 1)
+```
+
+### Step 4 — Return top-k
+
+Sort all activated episodes by final activation score, return `top_k=10` with their activation paths.
+
+---
+
+## Deep dive: Unknown policy behavior
+
+`UnknownPolicy` (`core/engine.py` line 85) controls how the engine handles unrecognized objects during projection:
+
+```python
+@dataclass
+class UnknownPolicy:
+    mode: str = "cautious"           # strict | cautious | permissive
+    inflation_radius: float = 1.0     # spatial radius for threat inflation
+    max_unknown_fraction: float = 0.5 # max unknown objects before fail-safe
+    on_critical_unknown: str = "fail_safe"  # fail_safe | ask_human | stop
+```
+
+### How it works during projection (`_apply_unknown_policy`, `core/engine.py` line 1168)
+
+```
+_for each projected world:
+    unknown_objects = [obj for obj in projected.objects
+                       if obj.state == "UNKNOWN" or obj.recognition_confidence < 0.5]
+
+    unknown_fraction = len(unknown_objects) / total_objects
+
+    IF unknown_fraction > max_unknown_fraction:
+        candidate.feasible = False
+        candidate.rejection_reason = "too many unknown objects"
+        RETURN
+
+    FOR each unknown_object:
+        IF mode == "strict":
+            # Treat unknown as maximally threatening
+            unknown_object.threat_level = 1.0
+            candidate.cost += inflation_radius * 0.5
+        ELIF mode == "cautious":
+            # Moderate threat inflation
+            unknown_object.threat_level = 0.5
+            candidate.cost += inflation_radius * 0.25
+        ELIF mode == "permissive":
+            # Low threat inflation
+            unknown_object.threat_level = 0.1
+            candidate.cost += inflation_radius * 0.1
+
+    IF any unknown_object.threat_level >= 1.0 AND on_critical_unknown == "fail_safe":
+        candidate.feasible = False
+        candidate.rejection_reason = "critical unknown object"
+```
+
+### Mode comparison
+
+| Mode | threat_level for unknown | cost addition | Critical unknown behavior |
+|------|------------------------|---------------|--------------------------|
+| `strict` | 1.0 | `inflation_radius × 0.5` | Fail-safe if any unknown has threat ≥ 1.0 |
+| `cautious` | 0.5 | `inflation_radius × 0.25` | Fail-safe if any unknown has threat ≥ 1.0 |
+| `permissive` | 0.1 | `inflation_radius × 0.1` | Fail-safe if any unknown has threat ≥ 1.0 |
+
+### Example: AV domain
+
+```
+Scenario: ego vehicle approaches an unrecognized object on the road
+
+Objects: ego_vehicle (KNOWN), pedestrian_1 (KNOWN), blob_1 (UNKNOWN)
+
+UnknownPolicy(mode="strict", inflation_radius=2.0, ...):
+  → blob_1.threat_level = 1.0
+  → candidate.cost += 2.0 × 0.5 = 1.0 (very high cost)
+  → If blob_1 is in the path, candidate likely rejected
+
+UnknownPolicy(mode="permissive", inflation_radius=0.5, ...):
+  → blob_1.threat_level = 0.1
+  → candidate.cost += 0.5 × 0.1 = 0.05 (negligible cost)
+  → Candidate likely accepted
+```
+
+---
+
+## Deep dive: `derive_relations` built-in predicates
+
+`CORE_RELATIONS` in `core/relations.py` defines the built-in relation predicates:
+
+### `same_agent(world, a, b)`
+
+```python
+def _same_agent(world, a, b):
+    """Two objects share the same agent_id."""
+    return (a.agent_id is not None
+            a.agent_id == b.agent_id and
+            a is not b)
+```
+
+Returns `True` when objects `a` and `b` are controlled by the same agent. Used in chess (all white pieces share `agent_white`), AV (all vehicles controlled by `agent_ego`), etc.
+
+### `attached_to(world, a, b)`
+
+```python
+def _attached_to(world, a, b):
+    """Object a is attached to object b."""
+    return b.id in a.attachments
+```
+
+Returns `True` when object `a` has `b.id` in its `attachments` list. Used for physical assemblies (e.g. a trailer attached to a truck).
+
+### Custom profile relations
+
+Domains can extend `CORE_RELATIONS` via `DomainProfile.relation_vocabulary`:
+
+```python
+# Example: chess "attacks" relation
+profile.relation_vocabulary["attacks"] = lambda world, a, b: \
+    is_square_attacked(board, b.domain_state["square"], a.domain_state["color"])
+```
+
+This would let the engine query "which objects does the white queen attack?" via `derive_relations`.
+
+---
+
+## Deep dive: DecisionTrace field semantics
+
+Every field in `DecisionTrace` (`core/engine.py` line 326) and when it is populated:
+
+| Field | Populated when | Example value |
+|-------|---------------|---------------|
+| `trace_id` | Always | `"trace_0"` |
+| `timestamp` | Always | `1734512345.123` |
+| `domain` | Always | `"chess"` |
+| `snapshot_id` | Always | `"chess_0:a3f7c2"` |
+| `world_state_hash` | Always | `"a3f7c2..."` |
+| `mode` | Always (start mode) | `"normal"` |
+| `final_mode` | If mode changed | `"normal"` |
+| `goal_summary` | Always | `["checkmate the opponent"]` |
+| `working_memory` | Always | `["wp_e2", "wp_d2", "bk_e8", ...]` |
+| `activation_chain` | If memory has episodes | `[{episode_id, score, path}, ...]` |
+| `candidates` | Always | `[Candidate.to_trace(), ...]` |
+| `selected` | If feasible candidate found | `"move(e2-e4)"` |
+| `selection_key` | If selected | `(0, 0.0, 0.12, "move(e2-e4)")` |
+| `reason` | Always | `"lowest cost among feasible candidates"` |
+| `context_injections` | If context facts applied | `["traffic_light_change"]` |
+| `constraints_overridden` | If constraints overridden | `[]` |
+| `mode_switches` | If mode changed | `[{from: "normal", to: "cautious"}, ...]` |
+| `unknown_objects` | If any unknowns | `["obj_0042"]` |
+| `unknown_policy_applied` | If unknown policy triggered | `"cautious"` |
+| `budget` | Always | `{"projections": 20, "elapsed_ms": 4.1, "exhausted": False}` |
+| `fail_safe` | If fail-safe invoked | `{"invoked": True, "hook": "game_over", "result": "checkmate"}` |
+| `weights` | Always | `{"salience": {...}, "cost": {...}}` |
+| `plugin_versions` | If readers used | `{"chess_reader": "1.0"}` |
+| `configuration_hash` | Always | `"f4a2b1..."` |
+| `candidate_generation` | Always | `{"total": 20, "pruned": 0, "cap": 64}` |
+| `mode_attempts` | If multiple modes tried | `[{"mode": "normal", "candidates": 20, "feasible": 20}, ...]` |
+| `context_injection_details` | If context facts applied | `[{fact_id, objects_touched}, ...]` |
+| `intentions` | If policy predictions made | `[{"agent_id": "agent_black", "intent": "Nf6", "confidence": 0.8}]` |
+| `abandoned_modes` | If modes abandoned | `[]` |
+| `budget_exhausted` | If budget ran out | `False` |
+
+---
+
 
 - `03_core_reference.md` — exact class/function signatures for every `core/`
   module.

@@ -16,6 +16,8 @@ python3 demos/terrain_bucket_demo.py
 
 Assumes you have read `01_introduction.md` and `02_architecture.md`.
 
+---
+
 ## What the terrain demo is
 
 ANYA is shown line drawings of four terrain types: mountain, hill, plain,
@@ -29,6 +31,8 @@ No neural networks, no LLMs, no gradients. Classical shape signatures
 (Fourier + Hu moments + curvature) + bucket clustering + one-shot teacher
 rule.
 
+---
+
 ## The four terrain contours
 
 Closed 2D contours (lists of (x, y) points):
@@ -39,149 +43,6 @@ Closed 2D contours (lists of (x, y) points):
 | Hill | short broad hump |
 | Plain | flat rectangle |
 | Sea | low wavy line |
-
-Example contours (from `demos/terrain_bucket_demo.py`):
-
-```
-MOUNTAIN = [(0, 0), (1, 0), (2, 1), (3, 5), (4, 9), (5, 5), (6, 1),
-            (7, 0), (7, 1), (6, 1), (5, 1), (4, 1), (3, 1), (2, 1),
-            (1, 1), (0, 1)]
-HILL     = [(0, 0), (2, 0), (4, 0.4), (6, 0.9), (8, 1.4), (10, 1.9),
-            (12, 1.4), (14, 0.9), (16, 0.4), (18, 0), (20, 0),
-            (20, 1), (18, 1), (16, 1), (14, 1), (12, 1), (10, 1),
-            (8, 1), (6, 1), (4, 1), (2, 1), (0, 1)]
-PLAIN    = [(0, 0), (15, 0), (15, 1), (0, 1), (0, 0)]
-SEA      = [(0, 0), (1, 0.2), (2, 0), (3, 0.2), (4, 0), ...]
-```
-
-## Step 1 — Extract classical shape signatures (`core.signature`)
-
-For each contour, `build_visual_signature(contour=contour)` extracts:
-
-| Channel | Length | What it captures |
-|---------|--------|------------------|
-| shape | 41 values | Fourier descriptors (16), Hu moments (7), curvature histogram (16), aspect ratio, fill ratio |
-| movement | None | no trajectory provided |
-| acceleration | None | no trajectory provided |
-
-Returns a signature dict and a validity mask. For contours, only `shape` is
-valid.
-
-Example output:
-```
-mountain  type=mountain   aspect=1.125   shape_valid=True
-hill      type=hill       aspect=0.078   shape_valid=True
-plain     type=plain      aspect=0.067   shape_valid=True
-sea       type=sea        aspect=0.0     shape_valid=True
-```
-
-The `make_terrain_object` helper builds each `Object` with `signature` and
-`signature_valid` from `build_visual_signature`, plus `domain_state`
-containing `symbol`, `terrain_type`, `width`, `height`, `aspect_ratio`,
-`point_count`, and `metadata` with `terrain_type` and `contour`.
-
-## Step 2 — Classify against an empty Object Book (`core.book`)
-
-An empty `ObjectBook()` has no concepts, so every object classifies as
-`UNKNOWN`. This is expected: ANYA starts with no terrain concepts.
-
-All four objects enter the Unknown Bucket.
-
-## Step 3 — Unknown Bucket clustering (`core.memory`)
-
-`MemorySystem().bucket` is an `UnknownBucket` (leader clustering). Each
-object's signature is compared to existing cluster means by signature
-distance; if within `radius = 0.2`, it joins that cluster, otherwise a new
-cluster is created.
-
-Result: mountain, hill, plain, and sea each form their own cluster (their
-shapes are far apart). Clusters start with status `"collecting"`.
-
-## Step 4 — One-shot teaching: create the "mountain" concept (`core.teacher`)
-
-A human teaches ONE mountain example using a structured rule language:
-
-```
-concept mountain:
-  when has_property(terrain_type, mountain)
-  properties symbol: mountain, terrain_type: mountain
-  actions []
-  threshold 0.3
-```
-
-`compile_rule(rule_text, book=book, bucket_members=[positive],
-             positive_example=positive, negative_examples=[hill, plain, sea],
-             bucket=bucket, cluster_id=pos_cluster, memory=memory)`
-
-The teacher:
-1. Parses the rule into a `RuleAST` (no `eval`, no `exec`, no dynamic imports,
-   no LLM — deterministic interpreter).
-2. Validates against the positive example (must match) and negative examples
-   (must not match). A failed positive or matching negative raises
-   `TeacherError`.
-3. Creates a `Concept` named "mountain" with the positive example's signature
-   as the template.
-4. Adds it to the `ObjectBook`.
-
-The mountain cluster is marked `taught` / `archived`.
-
-## Step 5 — Recognition: does ANYA spot a mountain?
-
-After teaching, `book.classify(obj)` is called on each terrain:
-
-| Object | Terrain type | Result | Concept |
-|--------|--------------|--------|---------|
-| mountain | mountain | MATCH | mountain |
-| hill | hill | UNKNOWN | — |
-| plain | plain | UNKNOWN | — |
-| sea | sea | UNKNOWN | — |
-
-Only the mountain is recognized.
-
-## Step 6 — Generalization: new drawings never seen before
-
-Four NEW drawings (different contours, never shown in training):
-
-| New drawing | Terrain type | Result | Concept |
-|-------------|--------------|--------|---------|
-| new_mountain | mountain | MATCH | mountain |
-| new_hill | hill | UNKNOWN | — |
-| new_plain | plain | UNKNOWN | — |
-| new_sea | sea | UNKNOWN | — |
-
-The new mountain (a different spike shape) is recognized because its classical
-shape signature is close enough to the mountain template (within the distance
-threshold). Hills, plains, and seas are rejected because their signatures are
-far from the mountain template.
-
-This is one-shot generalization: one human-taught example generalizes to
-future mountain-like drawings.
-
-## Key concepts demonstrated
-
-| Concept | Where it appears |
-|---------|------------------|
-| `Object` | each terrain drawing is an `Object` with `signature` and `domain_state` |
-| `build_visual_signature` | `core.signature` — Fourier + Hu + curvature extraction |
-| `ObjectBook()` (empty) | `core.book` — no concepts → everything UNKNOWN |
-| `MemorySystem().bucket` | `core.memory` — UnknownBucket leader clustering |
-| `compile_rule` | `core.teacher` — one-shot human teaching, no LLM |
-| `book.classify(obj)` | `core.book` — signature-based matching |
-
-## Branch note
-
-- Demo: `demos/terrain_bucket_demo.py` on the `terrain` branch (commit
-  `4800f7a`, which also updates `domains/av/__init__.py`).
-- `hardening` does **not** contain `demos/terrain_bucket_demo.py`. This
-  document is self-contained; the flow above matches the `terrain` branch
-  implementation.
-- The AV domain (`domains/av/`) on `hardening` is a related physical-profile
-  reference that also uses shape/movement/acceleration signatures from
-  `core.signature.py`.
-
----
-
-## Deep dive: `demos/terrain_bucket_demo.py` — complete flow
 
 ### Full contour definitions
 
@@ -230,19 +91,30 @@ NEW_SEA = [(0, 0), (1, 0.3), (2, 0), (3, 0.3), (4, 0), (5, 0.3),
 
 ---
 
-## Deep dive: Step 1 — Shape signature extraction
+## Step 1 — Extract classical shape signatures (`core.signature`)
+
+For each contour, `build_visual_signature(contour=contour)` extracts:
+
+| Channel | Length | What it captures |
+|---------|--------|------------------|
+| shape | 41 values | Fourier descriptors (16), Hu moments (7), curvature histogram (16), aspect ratio, fill ratio |
+| movement | None | no trajectory provided |
+| acceleration | None | no trajectory provided |
+
+Returns a signature dict and a validity mask. For contours, only `shape` is
+valid.
 
 ### `make_terrain_object` helper
 
 ```python
 def make_terrain_object(obj_id, contour, terrain_type):
     signature, signature_valid = build_visual_signature(contour=contour)
-    
+
     xs = [p[0] for p in contour]
     ys = [p[1] for p in contour]
     width = max(xs) - min(xs)
     height = max(ys) - min(ys)
-    
+
     domain_state = {
         "symbol": terrain_type,
         "terrain_type": terrain_type,
@@ -251,7 +123,7 @@ def make_terrain_object(obj_id, contour, terrain_type):
         "aspect_ratio": round(height / width if width > 0 else 0.0, 4),
         "point_count": len(contour),
     }
-    
+
     return Object(
         id=obj_id, class_name="terrain", class_type="object", agent_id=None,
         domain_state=domain_state, signature=signature,
@@ -293,7 +165,10 @@ the shape signature.
 
 ---
 
-## Deep dive: Step 2 — Empty Object Book classification
+## Step 2 — Classify against an empty Object Book (`core.book`)
+
+An empty `ObjectBook()` has no concepts, so every object classifies as
+`UNKNOWN`. This is expected: ANYA starts with no terrain concepts.
 
 ```python
 empty_book = ObjectBook()  # No concepts
@@ -305,13 +180,20 @@ for name, obj in drawings.items():
     # result.confidence == 0.0
 ```
 
+All four objects enter the Unknown Bucket.
+
 **Why UNKNOWN:** `ObjectBook.classify()` iterates over all concepts. With zero
 concepts, there are no candidates, so the result is `UNKNOWN`. Every object
 is unrecognized and eligible for the Unknown Bucket.
 
 ---
 
-## Deep dive: Step 3 — Unknown Bucket leader clustering
+## Step 3 — Unknown Bucket clustering (`core.memory`)
+
+`MemorySystem().bucket` is an `UnknownBucket` (leader clustering). Each
+object's signature is compared to existing cluster means by signature
+distance; if within `radius = 0.2`, it joins that cluster, otherwise a new
+cluster is created.
 
 ### `UnknownBucket` parameters
 
@@ -359,9 +241,9 @@ cluster. If we added more mountain-like objects, they'd join cluster_0001
 
 ---
 
-## Deep dive: Step 4 — One-shot teaching via `compile_rule`
+## Step 4 — One-shot teaching: create the "mountain" concept (`core.teacher`)
 
-### Rule text
+A human teaches ONE mountain example using a structured rule language:
 
 ```
 concept mountain:
@@ -370,6 +252,10 @@ concept mountain:
   actions []
   threshold 0.3
 ```
+
+`compile_rule(rule_text, book=book, bucket_members=[positive],
+             positive_example=positive, negative_examples=[hill, plain, sea],
+             bucket=bucket, cluster_id=pos_cluster, memory=memory)`
 
 ### `compile_rule` pipeline (step by step)
 
@@ -435,18 +321,28 @@ memory.bucket.mark_taught("cluster_0001")
 a `RuleAST` (JSON AST nodes) and evaluated by `match_rule_against_object()` —
 a deterministic predicate interpreter.
 
+### Hardening limits
+
+| Limit | Value |
+|-------|-------|
+| MAX_PREDICATES_PER_RULE | 256 |
+| MAX_RULE_CHARS | 65536 |
+| MAX_PREDICATE_ARGS | 64 |
+| MAX_RULES_PER_CONCEPT | 1024 |
+| MAX_ACTIONS_PER_RULE | 256 |
+
 ---
 
-## Deep dive: Step 5 — Recognition after teaching
+## Step 5 — Recognition: does ANYA spot a mountain?
 
-### Classification results
+After teaching, `book.classify(obj)` is called on each terrain:
 
-| Object | class_name | signature_valid | classify result | confidence |
-|--------|-----------|-----------------|-----------------|------------|
-| mountain | terrain | {"shape": True} | MATCH (mountain) | ~0.95 |
-| hill | terrain | {"shape": True} | UNKNOWN | 0.0 |
-| plain | terrain | {"shape": True} | UNKNOWN | 0.0 |
-| sea | terrain | {"shape": True} | UNKNOWN | 0.0 |
+| Object | Terrain type | Result | Concept | Confidence |
+|--------|--------------|--------|---------|------------|
+| mountain | mountain | MATCH | mountain | ~0.95 |
+| hill | hill | UNKNOWN | — | 0.0 |
+| plain | plain | UNKNOWN | — | 0.0 |
+| sea | sea | UNKNOWN | — | 0.0 |
 
 **Why hill/plain/sea are UNKNOWN:** Their shape signatures are far from the
 mountain template. The weighted-L2 distance exceeds `distance_threshold = 0.3`,
@@ -456,13 +352,23 @@ so `combined_confidence()` returns 0.0 for each.
 template, since it was used as the positive example). Confidence is 1.0 (or
 very close), well above `min_confidence = 0.5`.
 
+Only the mountain is recognized.
+
 ---
 
-## Deep dive: Step 6 — Generalization to new drawings
+## Step 6 — Generalization: new drawings never seen before
 
-### New mountain recognition
+Four NEW drawings (different contours, never shown in training):
 
-`NEW_MOUNTAIN` has a different contour than the original `MOUNTAIN`:
+| New drawing | Terrain type | Result | Concept | Confidence |
+|-------------|--------------|--------|---------|------------|
+| new_mountain | mountain | MATCH | mountain | ~0.87 |
+| new_hill | hill | UNKNOWN | — | 0.0 |
+| new_plain | plain | UNKNOWN | — | 0.0 |
+| new_sea | sea | UNKNOWN | — | 0.0 |
+
+**Why new_mountain is recognized:** `NEW_MOUNTAIN` has a different contour than
+the original `MOUNTAIN`:
 - Original: peak at (4, 9), base width 7, height 9
 - New: peak at (5, 10), base width 9, height 10
 
@@ -470,20 +376,12 @@ Despite the differences, both are "tall narrow spikes" with high aspect ratio
 (~1.0-1.25). Their shape signatures are close enough that `combined_confidence`
 returns >= 0.5 (above `min_confidence`).
 
-Result: `MATCH` (mountain) — the new mountain is recognized even though it
-was never shown during teaching.
+**Why hill/plain/sea are still rejected:** Their shape signatures are far from
+the mountain template. The geometric differences (short hump, flat rectangle,
+wavy line) are preserved in the 41-value shape channel.
 
-### Why hill/plain/sea are still rejected
-
-| Object | Distance from mountain template | Result |
-|--------|--------------------------------|--------|
-| new_hill | > 0.3 (different shape) | UNKNOWN |
-| new_plain | > 0.3 (flat rectangle) | UNKNOWN |
-| new_sea | > 0.3 (wavy line) | UNKNOWN |
-
-The shape signatures capture the essential geometry: mountain = tall spike,
-hill = short hump, plain = flat rectangle, sea = wavy line. These geometric
-differences are preserved in the 41-value shape channel.
+This is one-shot generalization: one human-taught example generalizes to
+future mountain-like drawings.
 
 ---
 
@@ -555,3 +453,15 @@ Step 6 — Generalization: new drawings never seen before
 | `book.classify(obj)` | Signature-based matching | `core/book.py` |
 | `UnknownCluster` | Cluster with count, variance, status | `core/memory.py` |
 
+---
+
+## Branch note
+
+- Demo: `demos/terrain_bucket_demo.py` on the `terrain` branch (commit
+  `4800f7a`, which also updates `domains/av/__init__.py`).
+- `hardening` does **not** contain `demos/terrain_bucket_demo.py`. This
+  document is self-contained; the flow above matches the `terrain` branch
+  implementation.
+- The AV domain (`domains/av/`) on `hardening` is a related physical-profile
+  reference that also uses shape/movement/acceleration signatures from
+  `core.signature.py`.
