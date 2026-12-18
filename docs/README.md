@@ -17,6 +17,12 @@ the actual code.
 | `06_maze_example.md` | Maze domain walkthrough (code on the `maze` branch) | Concrete example 2 |
 | `07_terrain_example.md` | Terrain bucket demo walkthrough (code on the `terrain` branch) | Concrete example 3 |
 | `08_glossary.md` | Plain-English definitions of every term | Quick reference |
+| `09_quick_start.md` | Your first thirty minutes: run, read output, make a change | First run |
+| `10_installation.md` | Install, verify, run tests, virtual environments | Setup |
+| `11_troubleshooting.md` | Symptoms, causes, and fixes for common problems | Debugging |
+| `12_faq.md` | Plain-language answers to common questions | Quick answers |
+| `13_performance.md` | Cost model, tuning knobs, scaling recommendations | Performance |
+| `14_diagrams.md` | ASCII architecture, data flow, and decision-cycle diagrams | Visual reference |
 
 ## Branch notes
 

@@ -1,0 +1,245 @@
+# 12 — Frequently Asked Questions
+
+Plain-language answers to the questions beginners ask most often about ANYA.
+
+---
+
+## General
+
+### Q: What is ANYA, in one sentence?
+
+ANYA is a domain-neutral, classical-recognition decision framework: it
+perceives the world as objects, recognizes them against known concepts,
+thinks about possible actions on private thought copies, picks the best one
+using hard and soft constraints, and remembers what happened — all without
+neural networks, LLMs, or learned weights.
+
+### Q: Do I need to know AI or machine learning to use ANYA?
+
+No. ANYA assumes no AI background. If you can read Python and understand
+if/then rules, you can use it. All reasoning is explicit, deterministic,
+and explainable.
+
+### Q: What does "amodal" mean?
+
+It means ANYA is not tied to one sensory modality. It works equally well
+with text (FEN chess strings), grids (mazes), contours (terrain shapes),
+and structured data (scheduling jobs). There is no vision, audio, or camera
+dependency.
+
+### Q: Is ANYA a chess engine?
+
+No. Chess is one reference domain among several. ANYA's core is
+domain-neutral; chess, AV, Go, tic-tac-toe, and scheduling are all just
+`DomainProfile` extensions of the same engine.
+
+### Q: Why no neural networks / LLMs / embeddings?
+
+Because ANYA's design goal is explainable, deterministic, classical
+reasoning. Every decision emits a `DecisionTrace` that shows exactly why an
+action was chosen. Learned weights would make that impossible.
+
+---
+
+## The five blocks
+
+### Q: What are the five blocks?
+
+1. **Reader** — turns raw input into `Object` records.
+2. **Object Book** — matches objects against known concepts.
+3. **Thought Copy** — a private deep copy of the world for safe projection.
+4. **Thought Engine** — generates candidates, projects them, evaluates
+   constraints, picks the best.
+5. **Memory & Teaching** — stores episodes, clusters unknowns, supports
+   one-shot teaching and autonomous learning.
+
+See `02_architecture.md` for the full tour.
+
+---
+
+## Objects and concepts
+
+### Q: What is an Object?
+
+The universal record ANYA uses for every entity in the world. It holds an
+id, class_name, domain_state, signature, space, kinematics, relations,
+salience, confidence, and more. Defined in `core/object.py` (`Object`).
+
+### Q: What is domain_state?
+
+A dictionary on each `Object` holding domain-specific fields (symbol,
+color, square, position, speed, ...). The core never interprets it — only
+the domain does.
+
+### Q: What is a Concept?
+
+A named idea that ANYA can recognize (e.g. "white_pawn", "wall",
+"mountain"). Carries name, version, status, signature templates,
+properties, allowed actions, and rules. Defined in `core/book.py`
+(`Concept`).
+
+### Q: What is the Object Book?
+
+The book of known concepts. Classifies perceived objects against concepts
+(MATCH / UNKNOWN / DISPUTED). Defined in `core/book.py` (`ObjectBook`).
+
+### Q: Why does classify() return UNKNOWN for a new object?
+
+An empty Object Book has no concepts, so every object classifies as
+UNKNOWN. This is expected: ANYA starts with no domain concepts. Teach it
+via the teacher (`core/teacher.py`) or add concepts directly.
+
+---
+
+## The decision engine
+
+### Q: How does the engine pick an action?
+
+1. Admit objects to working memory (capacity 7; ego and goal-relevant
+   objects pinned).
+2. Generate candidate actions (cap 64; static precondition pruning).
+3. Project each candidate ahead on a Thought Copy (horizon controls how
+   far, default 2).
+4. Evaluate hard/soft constraints on each projection.
+5. Compare candidates by the lexicographic key: feasibility, violation,
+   cost, action_id.
+6. If no feasible candidate in the current mode, try the next mode in the
+   mode graph.
+7. If no mode works or the budget expires, invoke the fail-safe.
+8. Emit a `DecisionTrace` and store an `Episode`.
+
+### Q: What is a Thought Copy?
+
+A private deep copy of the world used to project candidates without
+touching reality. The real world is never mutated during thinking.
+
+### Q: What is a hard constraint vs. a soft constraint?
+
+- **Hard constraint**: violation makes a candidate infeasible (filtered
+  out).
+- **Soft constraint**: violation adds weighted cost rather than filtering.
+  The candidate stays in the running but is less attractive.
+
+Defined in `core/constraint.py` (`Constraint`, `hard=True` / `hard=False`).
+
+### Q: What is the mode graph?
+
+A directed graph of modes (normal, explore, cautious, emergency_stop,
+recovery) and their allowed transitions. The engine walks it when the
+current mode has no feasible candidate. Defined in `core/mode.py`
+(`Mode`, `mode_graph`, `reachable_modes`).
+
+### Q: What is the fail-safe?
+
+The hook a domain invokes when no feasible candidate exists in any mode
+(e.g. chess `game_over`, maze `freeze_at_position`, AV `controlled_stop`).
+
+---
+
+## Memory and teaching
+
+### Q: What is an Episode?
+
+A record of one decision cycle stored in memory: world before, world after,
+actions, observations, outcome. Defined in `core/memory.py` (`Episode`).
+
+### Q: What is the Unknown Bucket?
+
+Clusters objects that match no known concept, so they can be taught later.
+Defined in `core/memory.py` (`UnknownBucket`).
+
+### Q: How does one-shot teaching work?
+
+A human provides one example and a structured rule. `compile_rule()`
+parses the rule into a `RuleAST`, validates it against positive and
+negative examples, creates a `Concept`, and adds it to the Object Book. No
+`eval`, no `exec`, no LLM. Defined in `core/teacher.py`.
+
+### Q: Can ANYA learn on its own?
+
+Yes — `core/learner.py` (`AutonomousLearner`) finds recurring patterns in
+episodes and proposes new concepts autonomously, using classical (not
+neural) pattern matching.
+
+---
+
+## Domains
+
+### Q: How do I add a new domain?
+
+1. Create `domains/<name>/` with `objects.py`, `reader.py`, `actions.py`,
+   `constraints.py`, `modes.py`, `fail_safe.py`, `config.py`,
+   `__init__.py`.
+2. Implement a `DomainProfile` in `config.py`.
+3. Wire `__init__.py` to export `PROFILE`, `make_world`, etc.
+4. Test.
+
+See `04_building_a_domain.md` for the complete step-by-step guide.
+
+### Q: Which domains exist?
+
+- **scheduling** — built-in entry point (`main.py`).
+- **chess** — fully implemented on `hardening` (`domains/chess/`).
+- **AV** — autonomous vehicle reference profile (`domains/av/`).
+- **Go** — reference profile (`domains/go/`).
+- **tic-tac-toe** — reference profile (`domains/tictactoe/`).
+- **maze** — on the `maze` branch (documented in `06_maze_example.md`).
+- **terrain** — bucket demo on the `terrain` branch
+  (`07_terrain_example.md`).
+
+### Q: Can I run two domains at once?
+
+Not in a single `ThoughtEngine` instance — each engine is bound to one
+`DomainProfile`. Create two engines (one per domain) if you need both.
+
+---
+
+## Performance and limits
+
+### Q: How fast is ANYA?
+
+The scheduling sanity test runs in under a millisecond per decision.
+Projection cost scales with `horizon × candidates × steps`. See
+`13_performance.md` for details.
+
+### Q: What are the hard limits?
+
+| Limit | Value | Where |
+|-------|-------|-------|
+| Working memory capacity | 7 objects | `WORKING_MEMORY_CAPACITY` |
+| Candidate cap | 64 | `CANDIDATE_CAP` |
+| Max projections | 1000 | `DEFAULT_MAX_PROJECTIONS` |
+| Activation hops | 3 | `MAX_HOPS` |
+| Max reader plugins | 256 | `MAX_PLUGINS` |
+| Max error message length | 4096 | `MAX_ERROR_MESSAGE_LENGTH` |
+| Max predicates per rule | 256 | `MAX_PREDICATES_PER_RULE` |
+| Max rule chars | 65536 | `MAX_RULE_CHARS` |
+
+---
+
+## Troubleshooting
+
+### Q: I get `ModuleNotFoundError: No module named 'core'`
+
+Set `PYTHONPATH=.` and run from the repository root:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
+```
+
+See `11_troubleshooting.md` for the full list.
+
+### Q: My classify() returns UNKNOWN for everything
+
+The Object Book is empty — add concepts or run the teacher. See
+section 11.6 in `11_troubleshooting.md`.
+
+### Q: All candidates are FEASIBLE=False
+
+A hard constraint is too strict, or `generate_candidates` returns nothing.
+See section 11.3 in `11_troubleshooting.md`.
+
+### Q: The fail-safe fires when I don't expect it
+
+No feasible candidate exists in any mode. Add more actions or relax
+constraints. See section 11.5 in `11_troubleshooting.md`.

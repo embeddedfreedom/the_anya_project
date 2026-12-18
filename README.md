@@ -13,6 +13,12 @@ Documentation lives under [`docs/`](docs/README.md):
 - [`docs/06_maze_example.md`](docs/06_maze_example.md) — maze domain walkthrough (code on the `maze` branch)
 - [`docs/07_terrain_example.md`](docs/07_terrain_example.md) — terrain bucket demo walkthrough (code on the `terrain` branch)
 - [`docs/08_glossary.md`](docs/08_glossary.md) — plain-English definitions
+- [`docs/09_quick_start.md`](docs/09_quick_start.md) — your first thirty minutes
+- [`docs/10_installation.md`](docs/10_installation.md) — install, verify, run tests
+- [`docs/11_troubleshooting.md`](docs/11_troubleshooting.md) — symptoms, causes, fixes
+- [`docs/12_faq.md`](docs/12_faq.md) — frequently asked questions
+- [`docs/13_performance.md`](docs/13_performance.md) — cost model, tuning, scaling
+- [`docs/14_diagrams.md`](docs/14_diagrams.md) — architecture and data-flow diagrams
 
 ## Principles
 
