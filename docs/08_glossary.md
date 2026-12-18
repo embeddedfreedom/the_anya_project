@@ -1,12 +1,12 @@
 # 08 — Glossary
 
 Plain-English definitions of ANYA terms, for readers with no AI background.
-Terms appear in approximately the order you'll encounter them. Each entry
-includes the module where it's defined.
+Terms are grouped alphabetically by their first letter. Each entry includes
+the module where it's defined.
 
 ---
 
-## A–C
+## A–E (Terms starting with A through E)
 
 **Action schema** — A description of one thing a domain can do (e.g. "move a
 piece", "stop a vehicle", "reassign a job"). It names the action, its
@@ -87,6 +87,10 @@ domain-specific fields (symbol, color, square, position, speed, ...).
 world after, actions, observations, outcome. Defined in `core/memory.py`
 (`Episode`).
 
+---
+
+## F–L (Terms starting with F through L)
+
 **Fail-safe** — The hook a domain invokes when no feasible candidate exists
 in any mode (e.g. chess `game_over`, maze `freeze_at_position`, AV
 `controlled_stop`).
@@ -100,10 +104,6 @@ consecutive degraded/failed frames (Section 9.9). Defined in `core/errors.py`.
 **Fourier descriptors** — Classical shape features from a contour's frequency
 spectrum. 16 values, part of the 41-value shape signature channel. No neural
 network. Defined in `core/signature.py`.
-
----
-
-## D–H
 
 **Hard constraint** — A constraint whose violation makes a candidate
 infeasible (filtered out). Contrast with soft constraint. Defined in
@@ -125,7 +125,7 @@ free-form prose and never calls a language model.
 
 ---
 
-## I–M
+## M–P (Terms starting with M through P)
 
 **MatchResult** — The output of `ObjectBook.classify()`: `MATCH`,
 `UNKNOWN`, or `DISPUTED`, plus the matched concept and confidence.
@@ -177,6 +177,10 @@ far).
 and raises `FailSafeRequired` after three consecutive failures. Defined in
 `core/reader.py` (`ReaderRegistry`).
 
+---
+
+## Q–Z (Terms starting with Q through Z)
+
 **Salience** — A score used to admit objects to working memory (capacity 7;
 ego and goal-relevant objects are pinned). Higher salience = more likely to
 be in working memory.
@@ -202,10 +206,6 @@ Copies.
 
 **State hash** — A content-addressed hash of a world state, used for change
 detection and cache keys. Defined in `core/signature.py` (`state_hash`).
-
----
-
-## N–Z
 
 **Thought Copy** — A private deep copy of the world used to project
 candidates without touching reality. Defined in `core/copy.py` (`copy_world`).

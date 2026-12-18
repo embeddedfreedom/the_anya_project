@@ -21,7 +21,7 @@ No packages to install. ANYA uses only the Python standard library.
 ## Step 1 — Clone and run (2 minutes)
 
 ```bash
-cd /home/dipto/3.Technology/AI/the_anya_project
+cd /path/to/your/anya/repository
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
 ```
 

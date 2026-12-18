@@ -209,6 +209,8 @@ Domains also implement hooks:
 | `constraint_is_hard(constraint, mode)` | Is constraint hard? | King safety is always hard |
 | `conflict_is_hard(event, mode)` | Is conflict hard? | Domain-specific |
 | `goal_deadline_exceeded(goal, candidate)` | Did deadline exceed? | N/A for chess |
+| `apply_context_fact(world, fact)` | Inject external context fact | Traffic light state, weather |
+| `invoke_context_fact(world, fact)` | Alias for apply_context_fact | Traffic light state, weather |
 | `canonical_state(state)` | Canonical state representation | Sorted dict of domain_state fields |
 
 ---
@@ -270,6 +272,12 @@ imported onto `hardening` — this is a documentation-only change.
 | `06_maze_example.md` | Maze walkthrough (code on `maze` branch) | Concrete example 2 — self-contained |
 | `07_terrain_example.md` | Terrain bucket demo walkthrough (code on `terrain` branch) | Concrete example 3 — self-contained |
 | `08_glossary.md` | Plain-English definitions | Quick reference for any term |
+| `09_quick_start.md` | Your first thirty minutes: run, read output, make a change | First run |
+| `10_installation.md` | Install, verify, run tests, virtual environments | Setup |
+| `11_troubleshooting.md` | Symptoms, causes, and fixes for common problems | Debugging |
+| `12_faq.md` | Plain-language answers to common questions | Quick answers |
+| `13_performance.md` | Cost model, tuning knobs, scaling recommendations | Performance |
+| `14_diagrams.md` | ASCII architecture diagrams | Visual reference |
 
 ---
 

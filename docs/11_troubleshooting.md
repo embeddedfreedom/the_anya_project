@@ -57,7 +57,7 @@ If it is empty or does not contain the repository root, that is the cause.
 **Fix:**
 
 ```bash
-export PYTHONPATH=/home/dipto/3.Technology/AI/the_anya_project
+export PYTHONPATH=/path/to/your/anya/repository
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
 ```
 
