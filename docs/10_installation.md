@@ -15,12 +15,6 @@ running. No external packages are required.
 are **not hardened production systems** — the core engine (`core/`) is the
 hardened component, and each `domains/<name>/` is a proof-of-concept.
 
-**Learning:** ANYA learns symbolically from its own decisions — hazards on
-failure, benefits on success, and autonomous pattern mining after enough
-episodes. All learning events can be logged to a JSONL file via
-`--learning-log` on `run_domain.py` for user review. No external packages
-are required.
-
 ---
 
 ## Prerequisites

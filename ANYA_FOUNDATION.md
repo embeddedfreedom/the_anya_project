@@ -1239,47 +1239,6 @@ AnyaError
 
 There is no bare `except: pass`. Every caught exception is either handled with a defined policy or re-raised.
 
-### 9.10 Immediate symbolic learning — Hazard Registry
-
-Every decision creates an `Episode`. When a decision leads to `fail_safe` or `failure`, the state+candidate pair is recorded as a *hazard* with severity 1.0. When a decision succeeds, the pair gets a *benefit* (higher for low-cost, efficient moves).
-
-On the next decision in the same state:
-- **Hazard penalty:** The candidate's cost increases by `severity * 0.5`, making it less likely to be selected.
-- **Efficiency bonus:** The candidate's cost decreases by `benefit * 0.4`, making it more likely to be selected.
-
-Old lessons persist as unused but retained — severity and benefit decay over time but are never deleted unless repeatedly contradicted by successes.
-
-```python
-class HazardRecord:
-    key: str                    # domain:state_hash:candidate_id
-    domain: str
-    state_hash: str
-    candidate_id: str
-    severity: float = 1.0       # 0.0 = harmless, 1.0 = severe
-    count: int = 1
-    first_seen: float
-    last_seen: float
-    successes_since: int = 0
-    benefit: float = 0.0        # positive reinforcement from successes
-```
-
-`HazardRegistry` methods:
-
-| Method | Purpose |
-|---|---|
-| `record_hazard(domain, state_hash, candidate_id, severity)` | Record that this candidate in this state led to a bad outcome. |
-| `record_success(domain, state_hash, candidate_id, benefit)` | Record that this candidate in this state succeeded — reduces hazard severity, builds benefit. |
-| `get_penalty(domain, state_hash, candidate_id)` | Return cost penalty (0.0–1.0) for this candidate in this state. |
-| `get_benefit(domain, state_hash, candidate_id)` | Return cost reduction bonus (0.0–1.0) for this candidate in this state. |
-| `get_all_penalties(domain, state_hash, candidate_ids)` | Return penalties for multiple candidates in one call. |
-| `get_all_benefits(domain, state_hash, candidate_ids)` | Return benefits for multiple candidates in one call. |
-
-Decay: `severity * decay_rate ** (age_hours / 3600)`, capped at `max_hazards` (default 4096). Oldest entries evicted when full.
-
-### 9.11 Human input on critical unknowns
-
-When a projected state contains too many unknown objects (exceeds `max_unknown_fraction` under cautious unknown policy), ANYA does not invoke fail-safe — instead it marks the candidate with `needs_human_input=True`. The caller (e.g., `run_domain.py`) can prompt the human for guidance and re-run the decision with that context fact as input.
-
 ---
 
 ## 10. Atomic Action Primitives and Action Schemas

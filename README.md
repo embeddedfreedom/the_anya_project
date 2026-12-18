@@ -38,11 +38,6 @@ Documentation lives under [`docs/`](docs/README.md):
   The core engine (`core/`) is the hardened, domain-neutral component; each `domains/<name>/`
   is a proof-of-concept showing how the same five blocks can be applied to a different problem area.
 - Python standard library first.
-- **Learning is symbolic and immediate:** ANYA learns from its own decisions — a move that
-  leads to failure (fail_safe) gets a hazard penalty so it's avoided next time in the same
-  position; a move that reaches the goal efficiently gets a benefit so it's preferred.
-  Old lessons persist as unused but retained — they decay but are never deleted unless
-  repeatedly contradicted by successes. No gradients, no neural networks.
 
 ## Project layout
 
