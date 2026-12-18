@@ -12,370 +12,440 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
-'''
-ANYA Chess Visualizer — pygame + OpenGL
+"""
+ANYA Chess Visualizer — PySide6 + PyGame
 
-Runs the ANYA ThoughtEngine step by step on the chess domain and renders the
-board in 3D: white pieces as light cubes, black pieces as dark cubes, piece
-type encoded by height.  A heads-up display shows the selected move, side to
-move, cost, violation, projection confidence, and auto-play speed.
+Shows ANYA playing chess in slow motion with a heads-up display of her
+thoughts (candidates, costs, violations, selected action, reasoning).
 
-Controls:
-  SPACE  — step one engine decision
-  P      — toggle auto-play on/off
-  + / UP — faster auto-play
-  - / DN — slower auto-play
-  R      — reset to starting position
-  ESC    — quit
+No core files are touched — this is purely a domain-layer visualization tool.
+"""
 
-No neural networks, no LLMs.  Pure pygame + OpenGL.
-'''
-
+import json
 import sys
+import time
+from pathlib import Path
 
 import pygame
-from pygame.locals import *
-from OpenGL.GL import *
-from OpenGL.GLU import *
-import math
+from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QLabel, QPushButton, QSlider, QCheckBox, QGroupBox, QTextEdit,
+)
 
-# --- ANYA core imports ---
-from domains.chess import PROFILE, make_world, DEFAULT_BOARD
-from domains.chess.actions import apply_candidate, piece_at, SQUARE_NAMES
-from domains.chess.objects import INDEX_TO_SQUARE, square_to_index
+# ---- ANYA core imports ----
+from domains.chess import PROFILE, make_world
+from domains.chess.actions import apply_candidate, piece_at, find_king, is_king_in_check
+from domains.chess.objects import SQUARE_TO_INDEX, INDEX_TO_SQUARE
 from core.engine import ThoughtEngine, EngineConfig
 from core.memory import MemorySystem
 from trace.log import candidate_action
 
-# --- DISPLAY ---
-DISPLAY = [1000, 800]
 
-# --- COLORS ---
-COL_LIGHT_SQUARE = (0.90, 0.90, 0.92)
-COL_DARK_SQUARE  = (0.55, 0.70, 0.85)
-COL_WHITE_PIECE  = (0.95, 0.95, 0.98)
-COL_BLACK_PIECE  = (0.15, 0.15, 0.20)
-COL_HIGHLIGHT    = (0.30, 0.80, 0.30, 0.35)
-COL_LAST_MOVE    = (0.90, 0.90, 0.20, 0.30)
-COL_CHECK        = (0.90, 0.20, 0.20, 0.45)
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
 
-# Piece height by type (K tallest, P shortest)
-PIECE_HEIGHT = {"K": 1.4, "Q": 1.2, "R": 1.0, "B": 0.9, "N": 0.85, "P": 0.7}
-PIECE_RADIUS = 0.35
+MAZE_FILE = Path("/tmp/complex_maze.json")  # kept for API parity, unused in chess
+CELL_SIZE = 52          # pixels per board square
+FPS = 30
+STEP_DELAY_MS = 600     # ms between ANYA's decisions (slow animation)
 
-# --- GLOBAL STATE ---
-world = None
-engine = None
-memory = None
-step = 0
-finished = False
-selected_candidate = None
-current_trace = None
-status_text = "Ready — press SPACE to step, P to auto-play"
-auto_play = False
-play_timer = 0.0
-step_delay = 0.8          # seconds between auto-play steps
-candidate_count = 0       # candidates evaluated at last step
+# Colours (3D-styled palette, matches maze visualiser)
+COL_LIGHT_SQUARE = (230, 230, 230)
+COL_DARK_SQUARE  = (120, 140, 160)
+COL_FLOOR        = (230, 230, 230)
+COL_FLOOR_SHADE  = (200, 200, 210)
+COL_AGENT        = (255, 100, 100)
+COL_EXIT         = (100, 255, 100)
+COL_EXIT_GLOW    = (150, 255, 150)
+COL_PATH         = (255, 220, 120)
+COL_PATH_DIM     = (200, 170, 90)
+COL_HUD_BG       = (20, 20, 30, 220)
+COL_HUD_TEXT     = (240, 240, 255)
+COL_HUD_GOOD     = (120, 255, 120)
+COL_HUD_BAD      = (255, 120, 120)
+COL_HUD_WARN     = (255, 220, 100)
+COL_LAST_MOVE    = (255, 255, 0, 120)
+COL_CHECK        = (255, 60, 60, 140)
 
-
-def draw_cube(r, g, b, size=1.0):
-    glColor3f(r, g, b)
-    s = size / 2.0
-    glBegin(GL_QUADS)
-    glVertex3f(-s, s, -s); glVertex3f(s, s, -s); glVertex3f(s, s, s); glVertex3f(-s, s, s)
-    glVertex3f(-s, -s, -s); glVertex3f(-s, -s, s); glVertex3f(s, -s, s); glVertex3f(s, -s, -s)
-    glVertex3f(-s, -s, s); glVertex3f(s, -s, s); glVertex3f(s, s, s); glVertex3f(-s, s, s)
-    glVertex3f(-s, -s, -s); glVertex3f(-s, s, -s); glVertex3f(s, s, -s); glVertex3f(s, -s, -s)
-    glVertex3f(-s, -s, -s); glVertex3f(-s, -s, s); glVertex3f(-s, s, s); glVertex3f(-s, s, -s)
-    glVertex3f(s, -s, -s); glVertex3f(s, s, -s); glVertex3f(s, s, s); glVertex3f(s, -s, s)
-    glEnd()
+PIECE_SYMBOLS = {
+    "white": {"K": "♔", "Q": "♕", "R": "♖", "B": "♗", "N": "♘", "P": "♙"},
+    "black": {"K": "♚", "Q": "♛", "R": "♜", "B": "♝", "N": "♞", "P": "♟"},
+}
+PIECE_COLORS = {
+    "white": (60, 120, 255),
+    "black": (200, 60, 60),
+}
 
 
-def draw_square(x, z, r, g, b, a=1.0, size=1.0):
-    glColor4f(r, g, b, a)
-    s = size / 2.0
-    glBegin(GL_QUADS)
-    glVertex3f(x - s, 0, z - s)
-    glVertex3f(x + s, 0, z - s)
-    glVertex3f(x + s, 0, z + s)
-    glVertex3f(x - s, 0, z + s)
-    glEnd()
+class ChessVisualizer(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("ANYA — Chess Visualizer")
+        self.resize(1400, 900)
 
+        # ---- Load world ----
+        self.world = make_world()
+        self.board = self.world.context.get("board")
+        self.rows = 8
+        self.cols = 8
+        self.board_w = self.cols * CELL_SIZE
+        self.board_h = self.rows * CELL_SIZE
 
-def draw_piece(symbol, x, z):
-    """Draw a chess piece as a colored cylinder of type-dependent height."""
-    if symbol is None:
-        return
-    color = "white" if symbol.isupper() else "black"
-    ptype = symbol.upper()
-    r, g, b = COL_WHITE_PIECE if color == "white" else COL_BLACK_PIECE
-    h = PIECE_HEIGHT.get(ptype, 0.8)
-    glPushMatrix()
-    glTranslatef(x, h / 2.0, z)
-    glColor3f(r, g, b)
-    slices = 16
-    glBegin(GL_TRIANGLE_FAN)
-    glVertex3f(0, h / 2.0, 0)
-    for i in range(slices + 1):
-        ang = 2 * math.pi * i / slices
-        glVertex3f(PIECE_RADIUS * math.cos(ang), h / 2.0, PIECE_RADIUS * math.sin(ang))
-    glEnd()
-    glBegin(GL_QUAD_STRIP)
-    for i in range(slices + 1):
-        ang = 2 * math.pi * i / slices
-        glVertex3f(PIECE_RADIUS * math.cos(ang), 0, PIECE_RADIUS * math.sin(ang))
-        glVertex3f(PIECE_RADIUS * math.cos(ang), h / 2.0, PIECE_RADIUS * math.sin(ang))
-    glEnd()
-    glBegin(GL_TRIANGLE_FAN)
-    glVertex3f(0, 0, 0)
-    for i in range(slices, -1, -1):
-        ang = 2 * math.pi * i / slices
-        glVertex3f(PIECE_RADIUS * math.cos(ang), 0, PIECE_RADIUS * math.sin(ang))
-    glEnd()
-    glPopMatrix()
+        # ---- ANYA engine ----
+        self.memory = MemorySystem()
+        self.engine = ThoughtEngine(
+            PROFILE, self.memory,
+            EngineConfig(horizon=2, max_projections=1000),
+        )
+        self.step = 0
+        self.path = []          # list of (from_sq, to_sq) for move trail
+        self.finished = False
+        self.current_trace = None
+        self.selected_candidate = None
 
+        # ---- UI layout ----
+        central = QWidget()
+        self.setCentralWidget(central)
+        main = QHBoxLayout(central)
 
-def draw_ui_overlay(display):
-    """ Renders the green text HUD with black background bar (pendulum style). """
-    glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity()
-    glOrtho(0, display[0], 0, display[1], -1, 1)
-    glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity()
-    glDisable(GL_DEPTH_TEST)
-    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        # Left: pygame canvas
+        self.canvas = QLabel()
+        self.canvas.setFixedSize(self.board_w + 40, self.board_h + 160)
+        self.canvas.setStyleSheet("background-color: #101018; border: 2px solid #333;")
+        main.addWidget(self.canvas, stretch=2)
 
-    header_height = 130
-    glColor4f(0.0, 0.0, 0.0, 0.75)
-    glBegin(GL_QUADS)
-    glVertex2f(0, display[1] - header_height)
-    glVertex2f(display[0], display[1] - header_height)
-    glVertex2f(display[0], display[1])
-    glVertex2f(0, display[1])
-    glEnd()
+        # Right: controls + HUD
+        right = QVBoxLayout()
+        main.addLayout(right, stretch=1)
 
-    font = pygame.font.SysFont('Consolas', 19, bold=True)
-    font_sm = pygame.font.SysFont('Consolas', 17)
+        # Controls
+        ctrl = QGroupBox("Controls")
+        ctrl_layout = QVBoxLayout(ctrl)
+        self.btn_step = QPushButton("Step Once")
+        self.btn_step.setMaximumWidth(150)
+        self.btn_step.clicked.connect(self._step_once)
+        self.btn_play = QPushButton("Play / Pause")
+        self.btn_play.setMaximumWidth(150)
+        self.btn_play.clicked.connect(self._toggle_play)
+        self.btn_reset = QPushButton("Reset")
+        self.btn_reset.setMaximumWidth(150)
+        self.btn_reset.clicked.connect(self._reset)
+        self.chk_slow = QCheckBox("Slow motion")
+        self.chk_slow.setMaximumWidth(150)
+        self.chk_slow.setChecked(True)
+        self.slider_speed = QSlider(Qt.Horizontal)
+        self.slider_speed.setRange(50, 2000)
+        self.slider_speed.setValue(STEP_DELAY_MS)
+        self.slider_speed.valueChanged.connect(self._set_speed)
+        ctrl_layout.addWidget(self.btn_step)
+        ctrl_layout.addWidget(self.btn_play)
+        ctrl_layout.addWidget(self.btn_reset)
+        ctrl_layout.addWidget(self.chk_slow)
+        ctrl_layout.addWidget(QLabel("Step delay (ms):"))
+        ctrl_layout.addWidget(self.slider_speed)
+        right.addWidget(ctrl)
 
-    # Line 1: status / last decision
-    surf_t = font.render(status_text, True, (0, 255, 150))
+        # HUD / thoughts
+        hud = QGroupBox("ANYA's Thoughts (HUD)")
+        hud_layout = QVBoxLayout(hud)
+        self.lbl_pos = QLabel("Position: start")
+        self.lbl_action = QLabel("Selected: —")
+        self.lbl_reason = QLabel("Reason: —")
+        self.lbl_cost = QLabel("Cost: —")
+        self.lbl_viol = QLabel("Violation: —")
+        self.lbl_step = QLabel("Step: 0")
+        self.txt_candidates = QTextEdit()
+        self.txt_candidates.setReadOnly(True)
+        self.txt_candidates.setMaximumHeight(200)
+        self.txt_candidates.setStyleSheet(
+            "QTextEdit { background: #1a1a2e; color: #e0e0ff; font-family: monospace; font-size: 12px; }"
+        )
+        for w in (self.lbl_pos, self.lbl_action, self.lbl_reason, self.lbl_cost,
+                  self.lbl_viol, self.lbl_step, self.txt_candidates):
+            hud_layout.addWidget(w)
+        right.addWidget(hud)
 
-    # Line 2: step / side / move / auto-play / speed / finished
-    ctx = world.context or {}
-    side = ctx.get("side_to_move", "white")
-    fm = ctx.get("fullmove_number", 1)
-    last_move = ctx.get("last_move")
-    mv_txt = ""
-    if last_move:
-        mv_txt = f"  {last_move['from_square']}→{last_move['to_square']}"
-    cost_txt = ""
-    viol_txt = ""
-    conf_txt = ""
-    if selected_candidate is not None:
-        cost_txt = f"  cost={selected_candidate.get('cost', 0):.4f}"
-        viol_txt = f"  viol={selected_candidate.get('total_violation', 0):.4f}"
-        conf_txt = f"  conf={selected_candidate.get('projection_confidence', 0):.2f}"
-    surf_s = font_sm.render(
-        f"Step: {step}   Side: {side}   Move: {fm}{mv_txt}"
-        f"{cost_txt}{viol_txt}{conf_txt}"
-        f"   Cands: {candidate_count}"
-        f"   Auto: {'ON' if auto_play else 'OFF'}  "
-        f"delay={step_delay:.2f}s   "
-        f"{'FINISHED' if finished else 'RUNNING'}",
-        True, (255, 255, 255),
-    )
+        # Status
+        self.lbl_status = QLabel("Ready — press Play or Step")
+        self.lbl_status.setStyleSheet("color: #aaa; font-style: italic;")
+        right.addWidget(self.lbl_status)
+        right.addStretch()
 
-    # Line 3: controls hint
-    surf_h = font_sm.render(
-        "SPACE=step  P=auto-play  +/-=speed  R=reset  ESC=quit",
-        True, (180, 180, 200),
-    )
+        # ---- PyGame surface (off-screen rendering) ----
+        pygame.init()
+        self.surface = pygame.Surface((self.board_w + 40, self.board_h + 160))
+        self.font = pygame.font.SysFont("monospace", 16)
+        self.font_big = pygame.font.SysFont("monospace", 24, bold=True)
+        self.font_piece = pygame.font.SysFont("DejaVu Sans", 32, bold=True)
 
-    glWindowPos2d(30, display[1] - 36)
-    glDrawPixels(
-        surf_t.get_width(), surf_t.get_height(),
-        GL_RGBA, GL_UNSIGNED_BYTE, pygame.image.tostring(surf_t, "RGBA", True),
-    )
-    glWindowPos2d(30, display[1] - 70)
-    glDrawPixels(
-        surf_s.get_width(), surf_s.get_height(),
-        GL_RGBA, GL_UNSIGNED_BYTE, pygame.image.tostring(surf_s, "RGBA", True),
-    )
-    glWindowPos2d(30, display[1] - 102)
-    glDrawPixels(
-        surf_h.get_width(), surf_h.get_height(),
-        GL_RGBA, GL_UNSIGNED_BYTE, pygame.image.tostring(surf_h, "RGBA", True),
-    )
+        # ---- Timer for animation ----
+        self.timer = QTimer()
+        self.timer.timeout.connect(self._tick)
+        self._playing = False
 
-    glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); glPopMatrix()
-    glMatrixMode(GL_PROJECTION); glPopMatrix(); glMatrixMode(GL_MODELVIEW)
+        # Initial render
+        self._render()
+        self._update_hud(None)
 
+    # ------------------------------------------------------------------
+    # Control handlers
+    # ------------------------------------------------------------------
+    def _set_speed(self, value: int) -> None:
+        if self._playing:
+            self.timer.stop()
+            self.timer.start(value)
 
-def reset_engine():
-    """Reset to the starting position."""
-    global world, engine, memory, step, finished, selected_candidate, \
-        current_trace, status_text, candidate_count
-    world = make_world()
-    memory = MemorySystem()
-    engine = ThoughtEngine(
-        PROFILE, memory, EngineConfig(horizon=2, max_projections=1000),
-    )
-    step = 0
-    finished = False
-    selected_candidate = None
-    current_trace = None
-    candidate_count = 0
-    status_text = "Reset — press SPACE to step, P to auto-play"
+    def _toggle_play(self) -> None:
+        if self.finished:
+            self._reset()
+            return
+        self._playing = not self._playing
+        if self._playing:
+            delay = self.slider_speed.value() if self.chk_slow.isChecked() else 50
+            self.timer.start(delay)
+            self.lbl_status.setText("Playing…")
+        else:
+            self.timer.stop()
+            self.lbl_status.setText("Paused")
 
+    def _step_once(self) -> None:
+        if self.finished:
+            return
+        self._tick()
 
-def step_engine():
-    global world, engine, memory, step, finished, selected_candidate, \
-        current_trace, status_text, candidate_count
-    if finished:
-        return
-    trace = engine.decide(world, PROFILE, trace_id=f"viz_{step}")
-    sel_id = trace.get("selected")
-    if sel_id is None:
-        finished = True
-        status_text = f"FAIL-SAFE: {trace['fail_safe'].get('message', 'no feasible action')}"
-        return
-    sel = next(c for c in trace["candidates"] if c.get("action_id") == sel_id)
-    current_trace = trace
-    selected_candidate = sel
-    candidate_count = len(trace.get("candidates", []))
-    apply_candidate(world, candidate_action(sel))
-    step += 1
-    ctx = world.context or {}
-    side = ctx.get("side_to_move", "white")
-    fm = ctx.get("fullmove_number", 1)
-    cost = sel.get('cost', 0)
-    viol = sel.get('total_violation', 0)
-    conf = sel.get('projection_confidence', 0)
-    status_text = (
-        f"Selected: {sel['action_id']}  side={side} move={fm}  "
-        f"cost={cost:.4f} viol={viol:.4f} conf={conf:.2f}"
-    )
+    def _reset(self) -> None:
+        self.timer.stop()
+        self._playing = False
+        self.finished = False
+        self.step = 0
+        self.world = make_world()
+        self.board = self.world.context.get("board")
+        self.memory = MemorySystem()
+        self.engine = ThoughtEngine(
+            PROFILE, self.memory,
+            EngineConfig(horizon=2, max_projections=1000),
+        )
+        self.path = []
+        self.current_trace = None
+        self.selected_candidate = None
+        self.btn_play.setText("Play / Pause")
+        self.lbl_status.setText("Reset — press Play or Step")
+        self._render()
+        self._update_hud(None)
 
+    # ------------------------------------------------------------------
+    # Simulation tick
+    # ------------------------------------------------------------------
+    def _tick(self) -> None:
+        if self.finished:
+            self.timer.stop()
+            return
 
-def main():
-    global world, engine, memory, step, finished, auto_play, play_timer, step_delay
+        trace = self.engine.decide(self.world, PROFILE, trace_id=f"viz_{self.step}")
+        sel_id = trace.get("selected")
 
-    pygame.init()
-    display = DISPLAY[:]
-    pygame.display.set_mode(display, DOUBLEBUF | OPENGL | RESIZABLE)
-    pygame.display.set_caption("ANYA — Chess Visualizer")
-    glClearColor(0.82, 0.82, 0.85, 1.0)
-    glEnable(GL_DEPTH_TEST)
+        if sel_id is None:
+            self.finished = True
+            self.timer.stop()
+            self.lbl_status.setText(
+                f"FAIL-SAFE: {trace['fail_safe'].get('message', 'no feasible action')}"
+            )
+            self._render()
+            self._update_hud(trace)
+            return
 
-    # ---- init engine ----
-    reset_engine()
+        sel = next(c for c in trace["candidates"] if c.get("action_id") == sel_id)
+        self.current_trace = trace
+        self.selected_candidate = sel
 
-    view_rot_x, view_rot_y, zoom = 20, 45, -16
-    mouse_down = False
-    last_mouse_pos = (0, 0)
-    clock = pygame.time.Clock()
+        # Apply to real world
+        apply_candidate(self.world, candidate_action(sel))
+        self.board = self.world.context.get("board")
+        last_move = self.world.context.get("last_move")
+        if last_move:
+            self.path.append((last_move["from_square"], last_move["to_square"]))
+        self.step += 1
 
-    while True:
-        dt = clock.tick(60) / 1000.0
-        for event in pygame.event.get():
-            if event.type == QUIT:
-                pygame.quit()
-                return
-            if event.type == VIDEORESIZE:
-                display[0], display[1] = event.w, event.h
-                glViewport(0, 0, display[0], display[1])
-            if event.type == KEYDOWN:
-                if event.key == K_ESCAPE:
-                    pygame.quit()
-                    return
-                if event.key == K_SPACE:
-                    step_engine()
-                if event.key == K_p:
-                    auto_play = not auto_play
-                if event.key in (K_EQUALS, K_KP_PLUS, K_UP):
-                    step_delay = max(0.1, step_delay - 0.1)
-                    status_text = f"Auto-play delay: {step_delay:.2f}s"
-                if event.key in (K_MINUS, K_KP_MINUS, K_DOWN):
-                    step_delay = min(3.0, step_delay + 0.1)
-                    status_text = f"Auto-play delay: {step_delay:.2f}s"
-                if event.key == K_r:
-                    reset_engine()
-            if event.type == MOUSEBUTTONDOWN:
-                mouse_down = True
-                last_mouse_pos = event.pos
-            if event.type == MOUSEBUTTONUP:
-                mouse_down = False
-            if event.type == MOUSEMOTION and mouse_down:
-                dx, dy = event.pos[0] - last_mouse_pos[0], event.pos[1] - last_mouse_pos[1]
-                if pygame.mouse.get_pressed()[0]:
-                    view_rot_y += dx * 0.5
-                    view_rot_x += dy * 0.5
-                if pygame.mouse.get_pressed()[2]:
-                    zoom += dy * 0.1
-                last_mouse_pos = event.pos
+        ctx = self.world.context or {}
+        side = ctx.get("side_to_move", "white")
+        fm = ctx.get("fullmove_number", 1)
+        if sel is not None:
+            self.lbl_status.setText(
+                f"Selected: {sel['action_id']}  side={side} move={fm}  "
+                f"cost={sel.get('cost', 0):.4f} viol={sel.get('total_violation', 0):.4f}"
+            )
+        self._render()
+        self._update_hud(trace)
 
-        if auto_play and not finished:
-            play_timer += dt
-            if play_timer > step_delay:
-                step_engine()
-                play_timer = 0.0
+    # ------------------------------------------------------------------
+    # Rendering (PyGame off-screen -> QImage -> QLabel)
+    # ------------------------------------------------------------------
+    def _render(self) -> None:
+        s = self.surface
+        s.fill((10, 10, 16))
 
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
-        glMatrixMode(GL_PROJECTION)
-        glLoadIdentity()
-        gluPerspective(45, (display[0] / display[1]), 0.1, 100.0)
-        glMatrixMode(GL_MODELVIEW)
-        glLoadIdentity()
-        glTranslatef(0, -5, zoom)
-        glRotatef(view_rot_x, 1, 0, 0)
-        glRotatef(view_rot_y, 0, 1, 0)
+        # Draw floor shading
+        for r in range(self.rows):
+            for c in range(self.cols):
+                x = 20 + c * CELL_SIZE
+                y = 20 + r * CELL_SIZE
+                shade = COL_FLOOR if (r + c) % 2 == 0 else COL_FLOOR_SHADE
+                pygame.draw.rect(s, shade, (x, y, CELL_SIZE, CELL_SIZE))
+                pygame.draw.line(s, (255, 255, 255, 40), (x, y), (x + CELL_SIZE - 1, y), 1)
+                pygame.draw.line(s, (255, 255, 255, 40), (x, y), (x, y + CELL_SIZE - 1), 1)
 
-        # Board offset: center the 8x8 board at origin
-        ox = -3.5
-        oz = -3.5
+        # Draw board squares (light/dark)
+        for r in range(self.rows):
+            for c in range(self.cols):
+                x = 20 + c * CELL_SIZE
+                y = 20 + r * CELL_SIZE
+                if (c + r) % 2 == 1:
+                    pygame.draw.rect(s, COL_DARK_SQUARE, (x, y, CELL_SIZE, CELL_SIZE))
 
-        # Draw board squares
-        for rank in range(8):
-            for file in range(8):
-                x = ox + file
-                z = oz + rank
-                is_light = (file + rank) % 2 == 0
-                r, g, b = COL_LIGHT_SQUARE if is_light else COL_DARK_SQUARE
-                draw_square(x, z, r, g, b, size=1.0)
+        # Draw path trail (last moves)
+        for from_sq, to_sq in self.path[-4:]:
+            tf, tr = SQUARE_TO_INDEX[to_sq] % 8, SQUARE_TO_INDEX[to_sq] // 8
+            tx = 20 + tf * CELL_SIZE + CELL_SIZE // 4
+            ty = 20 + tr * CELL_SIZE + CELL_SIZE // 4
+            pygame.draw.rect(s, COL_PATH_DIM, (tx, ty, CELL_SIZE // 2, CELL_SIZE // 2))
 
-        # Highlight last move squares
-        ctx = world.context or {}
+        # Draw last move highlight
+        ctx = self.world.context or {}
         last_move = ctx.get("last_move")
         if last_move:
             for sq in (last_move.get("from_square"), last_move.get("to_square")):
-                f, r = square_to_index(sq) % 8, square_to_index(sq) // 8
-                x = ox + f
-                z = oz + r
-                draw_square(x, z, *COL_LAST_MOVE, size=1.0)
+                f, r = SQUARE_TO_INDEX[sq] % 8, SQUARE_TO_INDEX[sq] // 8
+                x = 20 + f * CELL_SIZE
+                y = 20 + r * CELL_SIZE
+                glow = pygame.Surface((CELL_SIZE, CELL_SIZE), pygame.SRCALPHA)
+                pygame.draw.rect(glow, COL_LAST_MOVE, (0, 0, CELL_SIZE, CELL_SIZE))
+                s.blit(glow, (x, y))
 
-        # Highlight king in check
+        # Draw check highlight on side-to-move king
         side = ctx.get("side_to_move", "white")
-        board = ctx.get("board")
-        if board is not None:
-            from domains.chess.actions import find_king, is_king_in_check
-            if is_king_in_check(board, side):
-                ks = find_king(board, side)
-                if ks:
-                    f, r = square_to_index(ks) % 8, square_to_index(ks) // 8
-                    x = ox + f
-                    z = oz + r
-                    draw_square(x, z, *COL_CHECK, size=1.0)
+        board = self.board
+        if board is not None and is_king_in_check(board, side):
+            ks = find_king(board, side)
+            if ks:
+                f, r = SQUARE_TO_INDEX[ks] % 8, SQUARE_TO_INDEX[ks] // 8
+                x = 20 + f * CELL_SIZE
+                y = 20 + r * CELL_SIZE
+                glow = pygame.Surface((CELL_SIZE, CELL_SIZE), pygame.SRCALPHA)
+                pygame.draw.rect(glow, COL_CHECK, (0, 0, CELL_SIZE, CELL_SIZE))
+                s.blit(glow, (x, y))
 
         # Draw pieces
-        for rank in range(8):
-            for file in range(8):
-                symbol = board[rank][file] if board else None
+        for r in range(self.rows):
+            for c in range(self.cols):
+                symbol = board[r][c] if board else None
                 if symbol is None:
                     continue
-                x = ox + file
-                z = oz + rank
-                draw_piece(symbol, x, z)
+                color = "white" if symbol.isupper() else "black"
+                ptype = symbol.upper()
+                glyph = PIECE_SYMBOLS[color].get(ptype, "?")
+                piece_color = PIECE_COLORS[color]
+                x = 20 + c * CELL_SIZE
+                y = 20 + r * CELL_SIZE
+                text = self.font_piece.render(glyph, True, piece_color)
+                tw = text.get_width()
+                th = text.get_height()
+                s.blit(text, (x + (CELL_SIZE - tw) // 2, y + (CELL_SIZE - th) // 2))
 
-        draw_ui_overlay(display)
-        pygame.display.flip()
+        # HUD overlay on the canvas surface
+        hud = pygame.Surface((self.board_w + 40, 120), pygame.SRCALPHA)
+        hud.fill(COL_HUD_BG)
+        pygame.draw.rect(hud, (80, 80, 100), (0, 0, self.board_w + 40, 120), 2)
+
+        title = self.font_big.render("ANYA — Spaciotemporal Chess Reasoning", True, COL_HUD_TEXT)
+        hud.blit(title, (10, 6))
+
+        ctx = self.world.context or {}
+        side = ctx.get("side_to_move", "white")
+        fm = ctx.get("fullmove_number", 1)
+        pos_txt = self.font.render(f"Side: {side}   Move: {fm}   Step: {self.step}", True, COL_HUD_TEXT)
+        hud.blit(pos_txt, (10, 34))
+
+        step_txt = self.font.render(f"Board: {ctx.get('fen', '—')[:40]}", True, COL_HUD_TEXT)
+        hud.blit(step_txt, (320, 34))
+
+        if self.selected_candidate is not None:
+            sel = self.selected_candidate
+            act_txt = self.font.render(f"Selected: {sel['action_id']}", True, COL_HUD_GOOD)
+            hud.blit(act_txt, (10, 56))
+            cost_txt = self.font.render(f"Cost: {sel.get('cost', 0):.4f}   Violation: {sel.get('total_violation', 0):.4f}", True, COL_HUD_TEXT)
+            hud.blit(cost_txt, (250, 56))
+            proj_txt = self.font.render(f"Projection confidence: {sel.get('projection_confidence', 0):.2f}", True, COL_HUD_TEXT)
+            hud.blit(proj_txt, (500, 56))
+        else:
+            idle = self.font.render("Waiting to start…", True, (150, 150, 160))
+            hud.blit(idle, (10, 56))
+
+        s.blit(hud, (0, self.board_h + 20))
+
+        # Convert to QImage and show
+        data = pygame.image.tostring(s, "RGBA")
+        img = QImage(data, s.get_width(), s.get_height(), QImage.Format_RGBA8888)
+        pix = QPixmap.fromImage(img)
+        self.canvas.setPixmap(pix)
+
+    # ------------------------------------------------------------------
+    # HUD text panel (PySide6 side panel)
+    # ------------------------------------------------------------------
+    def _update_hud(self, trace) -> None:
+        ctx = self.world.context or {}
+        side = ctx.get("side_to_move", "white")
+        fm = ctx.get("fullmove_number", 1)
+        self.lbl_pos.setText(f"Side: {side}   Move: {fm}")
+        self.lbl_step.setText(f"Step: {self.step}")
+
+        if trace is None:
+            self.lbl_action.setText("Selected: —")
+            self.lbl_reason.setText("Reason: —")
+            self.lbl_cost.setText("Cost: —")
+            self.lbl_viol.setText("Violation: —")
+            self.txt_candidates.setPlainText("Press Play or Step to begin ANYA's navigation.")
+            return
+
+        sel = self.selected_candidate
+        if sel is not None:
+            self.lbl_action.setText(f"Selected: {sel['action_id']}")
+            self.lbl_cost.setText(f"Cost: {sel.get('cost', 0):.4f}")
+            self.lbl_viol.setText(f"Violation: {sel.get('total_violation', 0):.4f}")
+        else:
+            self.lbl_action.setText("Selected: FAIL-SAFE")
+            self.lbl_cost.setText("Cost: —")
+            self.lbl_viol.setText("Violation: —")
+
+        reason = trace.get("reason", "")
+        self.lbl_reason.setText(f"Reason: {reason}")
+
+        # Candidate list
+        lines = []
+        lines.append("Candidates evaluated this step:")
+        lines.append("-" * 44)
+        for c in trace.get("candidates", []):
+            status = "FEASIBLE" if c.get("feasible") else "REJECTED"
+            marker = ">>> " if c.get("action_id") == trace.get("selected") else "    "
+            rej = f"  [rejected: {c.get('rejection_reason')}]" if c.get("rejection_reason") else ""
+            lines.append(
+                f"{marker}{c.get('action_id'):<14} {status:<10} "
+                f"cost={c.get('cost', 0):.4f} viol={c.get('total_violation', 0):.4f}{rej}"
+            )
+        if trace.get("fail_safe"):
+            fs = trace["fail_safe"]
+            lines.append("")
+            lines.append(f"Fail-safe: {fs.get('message', '')}")
+        self.txt_candidates.setPlainText("\n".join(lines))
+
+
+def main() -> None:
+    app = QApplication(sys.argv)
+    win = ChessVisualizer()
+    win.show()
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":
