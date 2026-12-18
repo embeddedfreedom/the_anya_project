@@ -171,7 +171,7 @@ import time
 class ChessReader(PerceptionPlugin):
     name = "chess_reader"
     version = "1.0"
-    modalities = ["fen", "text"]
+    modalities = ["fen", "array"]
     supported_domains = ["chess"]
 
     def read(self, raw_input, context):

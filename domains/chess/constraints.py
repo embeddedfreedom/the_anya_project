@@ -311,39 +311,64 @@ def evaluate_candidate(
     else:
         captured_piece = ctx.get("captured_piece")
 
-    # --- Hard: king safety (temporal) ---
-    if board is not None and is_king_in_check(board, color):
+    # --- Hard: king safety & no king capture ---
+    # On step 1 (side_to_move != color), leaving our own king in check is
+    # illegal.  On step 2 (side_to_move == color), the opponent just moved, so
+    # being in check means the opponent gave check (handled below as mate or
+    # soft threat rather than false-positive self-check).
+    if board is not None and side_to_move != color and is_king_in_check(board, color):
         hard.append("king_safety: own king left in check after move")
 
-    # --- Hard: no king capture ---
     if captured_piece is not None and _piece_type_of(captured_piece) == "K":
         hard.append("legality: cannot capture the opposing king")
 
     # --- Terminal: checkmate or stalemate on projected board ---
-    if board is not None and (
-        is_checkmate(board, side_to_move, ep, cr)
-        or is_stalemate(board, side_to_move, ep, cr)
-    ):
-        if is_checkmate(board, side_to_move, ep, cr) and side_to_move != color:
-            # Opponent checkmated = we won.  Cost goes to 0.
-            pass
-        else:
+    if board is not None:
+        if is_checkmate(board, side_to_move, ep, cr):
+            if side_to_move != color:
+                return {
+                    "feasible": True,
+                    "hard_violations": [],
+                    "soft_violations": [],
+                    "total_violation": 0.0,
+                    "cost": 0.0,
+                    "cost_breakdown": {
+                        "check": -0.5,
+                        "material": 0.0,
+                        "safety": 0.0,
+                        "positional": 0.0,
+                    },
+                }
             return {
-                "feasible": False,
-                "hard_violations": hard + ["terminal: checkmate or stalemate"],
-                "soft_violations": [],
-                "total_violation": 1.0,
+                "feasible": len(hard) == 0,
+                "hard_violations": hard,
+                "soft_violations": ["king_safety: opponent has checkmate"],
+                "total_violation": 1.0 if hard else 0.5,
                 "cost": 1.0,
                 "cost_breakdown": {
                     "check": 0.0,
                     "material": 0.0,
-                    "safety": 0.0,
+                    "safety": 0.5,
                     "positional": 0.0,
                 },
             }
-    else:
-        # Non-terminal: proceed with scoring.
-        pass
+        if is_stalemate(board, side_to_move, ep, cr):
+            my_mat = _count_material(board, color)
+            opp_mat = _count_material(board, opponent)
+            stalemate_cost = 0.85 if my_mat >= opp_mat else 0.45
+            return {
+                "feasible": len(hard) == 0,
+                "hard_violations": hard,
+                "soft_violations": ["terminal: stalemate"],
+                "total_violation": 1.0 if hard else 0.25,
+                "cost": stalemate_cost,
+                "cost_breakdown": {
+                    "check": 0.0,
+                    "material": 0.0,
+                    "safety": 0.0,
+                    "positional": stalemate_cost - 0.5,
+                },
+            }
 
     # --- Initialize cost ---
     cost = 0.5  # neutral baseline
@@ -460,6 +485,23 @@ def evaluate_candidate(
     if promotion == "castle_kingside" or promotion == "castle_queenside":
         cost -= 0.20
         cost_breakdown["positional"] = round(cost_breakdown["positional"] - 0.20, 6)
+
+    # --- Soft: opponent check threat after reply ---
+    if side_to_move == color and is_king_in_check(board, color):
+        cost += 0.15
+        cost_breakdown["safety"] = round(cost_breakdown["safety"] + 0.15, 6)
+        soft.append("safety: opponent can give check")
+
+    # --- Soft: repetition avoidance ---
+    pos_history = ctx.get("position_history") or []
+    step1_key = (ctx.get("last_position_key_by_color") or {}).get(color)
+    if step1_key and pos_history.count(step1_key) >= 2:
+        repeat_penalty = min(0.50, 0.30 + 0.10 * (pos_history.count(step1_key) - 2))
+        cost += repeat_penalty
+        cost_breakdown["positional"] = round(
+            cost_breakdown["positional"] + repeat_penalty, 6
+        )
+        soft.append("positional: repeats prior position")
 
     # --- Normalize cost to [0, 1] ---
     cost = max(0.0, min(1.0, cost))

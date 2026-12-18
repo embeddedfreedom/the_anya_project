@@ -173,7 +173,7 @@ For the continuous autonomous-vehicle profile (`domains.av`), pass a scene to `m
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-Success prints `Ran 163 tests in X.XXXs` followed by `OK`.
+Success prints `Ran 168 tests in X.XXXs` followed by `OK`.
 
 You can also run an individual domain's tests:
 

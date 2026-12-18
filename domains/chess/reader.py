@@ -12,8 +12,11 @@ from typing import Any
 from core.object import Object
 from core.reader import PerceptionPlugin, PerceptionResult
 
-from domains.chess.actions import VALID_PIECE_SYMBOLS, board_from_fen, piece_at
-from domains.chess.objects import CHESS_PIECES, INDEX_TO_SQUARE, SQUARE_NAMES, square_to_index
+from domains.chess.actions import (
+    VALID_PIECE_SYMBOLS,
+    board_from_fen,
+    reader_objects,
+)
 
 
 class ChessReader(PerceptionPlugin):
@@ -40,8 +43,6 @@ class ChessReader(PerceptionPlugin):
         board: list[list[str | None]] | None = None
         if fen is not None:
             try:
-                from domains.chess.actions import board_from_fen
-
                 board = board_from_fen(fen)
             except Exception as exc:
                 degraded = True
@@ -64,54 +65,9 @@ class ChessReader(PerceptionPlugin):
                 board = [[None] * 8 for _ in range(8)]
         else:
             # Default starting position.
-            from domains.chess.actions import board_from_fen
-
             board = board_from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
 
-        objects: list[Object] = []
-        for rank in range(8):
-            for file in range(8):
-                symbol = board[rank][file]
-                if symbol is None:
-                    continue
-                square = INDEX_TO_SQUARE[file + rank * 8]
-                color = "white" if symbol.isupper() else "black"
-                ptype = symbol.upper()
-                piece_name = f"{color}_{ptype.lower()}"
-                concept_name = f"{color}_{ptype}"
-                obj = Object(
-                    id=f"{color}_{ptype}_{square}",
-                    class_name=concept_name,
-                    class_type="object",
-                    agent_id=f"agent_{color}",
-                    domain_state={
-                        "symbol": symbol,
-                        "color": color,
-                        "square": square,
-                        "piece_type": ptype.lower(),
-                        "has_moved": False,
-                        # Spaciotemporal physics: board coordinates for generic
-                        # proximity-based salience (Section 4.2, Section 8.9).
-                        "position": [float(file), float(rank)],
-                    },
-                    signature={},
-                    signature_valid={},
-                    space={"position": [float(file), float(rank)]},
-                    kinematics=None,
-                    material=None,
-                    relations={},
-                    actions_allowed=["move"],
-                    salience=0.0,
-                    recognition_confidence=1.0,
-                    state="KNOWN",
-                    intentions=[],
-                    memory_links=[],
-                    constraints=[],
-                    attachments=[],
-                    metadata={},
-                    last_accessed=0.0,
-                )
-                objects.append(obj)
+        objects = reader_objects(board)
 
         return PerceptionResult(
             frame_id="chess_frame",

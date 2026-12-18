@@ -2027,12 +2027,12 @@ Step 1: Object matches no concept → UNKNOWN
 
 Step 2: All four enter UnknownBucket
   MemorySystem().bucket.add(mountain_item) → cluster_0001 (collecting, count=1)
-  MemorySystem().bucket.add(hill_item) → cluster_0002 (collecting, count=1)
-  MemorySystem().bucket.add(plain_item) → cluster_0003 (collecting, count=1)
-  MemorySystem().bucket.add(sea_item) → cluster_0004 (collecting, count=1)
+  MemorySystem().bucket.add(hill_item) → cluster_0001 (collecting, count=2)
+  MemorySystem().bucket.add(plain_item) → cluster_0001 (count=3, status="ready")
+  MemorySystem().bucket.add(sea_item) → cluster_0001 (count=4, status="ready")
 
 Step 3: Cluster reaches ready_for_teaching (3)
-  After adding 3 more mountain-like objects:
+  All four terrains cluster together (each within `radius = 0.2` of the mean).
   cluster_0001: count=4, status="ready"
 
 Step 4: Human teaches via compile_rule

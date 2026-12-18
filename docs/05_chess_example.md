@@ -13,7 +13,7 @@ ANYA plays chess by:
 
 1. **Reading** a FEN string into piece objects (Block 1 reader).
 2. **Recognizing** each piece against the Object Book (Block 2 — symbolic
-   match on `class_name`, e.g. `white_pawn`, `black_king`).
+   match on `class_name`, e.g. `white_P`, `black_K`).
 3. **Generating** all legal candidate moves (piece geometry + king safety).
 4. **Projecting** each move on a Thought Copy: my move → opponent's reply →
    evaluate the resulting position (Block 3 + Block 4).
@@ -36,7 +36,7 @@ No alpha-beta, no transposition tables, no opening book, no neural eval.
 | `modes` | `{"normal": ...}` (single mode) |
 | `constraints` | `c_king_safety`, `c_no_king_capture` (hard); `c_check_given`, `c_material`, `c_piece_safety`, `c_center_control`, `c_development` (soft) |
 | `fail_safe` | `"game_over"` |
-| `configuration` | `unknown_policy: strict`, `budget_ms: 1000`, `abandonment_threshold: 0.8` |
+| `configuration` | `unknown_policy: strict`, `budget_ms: 1000`, `abandonment_threshold: 0.8`, `salience_weights: {proximity: 0.0, relevance: 0.4, novelty: 0.1, threat: 0.5}` |
 
 Hooks implemented: `make_book`, `make_world`, `generate_candidates`,
 `apply_candidate`, `evaluate_candidate`, `find_at_risk`, `fallback_modes`,
@@ -70,10 +70,11 @@ maps, and helpers `square_to_index`, `index_to_square`, `square_color`,
 
 ## Reader (`domains/chess/reader.py`)
 
-`ChessReader` parses a FEN string into one `Object` per piece. Each piece
-object has `class_name` like `"white_P"` or `"black_K"`,
-`domain_state = {"symbol": ..., "color": ..., "square": ..., "piece_type": ..., "position": [file, rank]}`,
-`space = {"position": [file, rank]}`, and `recognition_confidence = 1.0`.
+`ChessReader` parses a FEN string (via `reader_objects(board)`) into one `Object`
+per piece. Each piece object has `class_name` like `"white_P"` or `"black_K"`,
+`domain_state = {"symbol": ..., "color": ..., "square": ..., "piece_type": ..., "has_moved": False, "position": [file, rank]}`,
+`space = {"position": [file, rank]}`, `metadata = {"critical": ptype == "K", "threat_level": ...}` (`1.0` for checked king, `0.8` for attacked piece, `0.0` otherwise),
+and `recognition_confidence = 1.0`.
 
 The Object Book recognizes them by exact `class_name` match (symbolic path,
 confidence 1.0). No signatures needed for chess.
@@ -102,7 +103,8 @@ Each candidate: `action_id`, `action = "move"`, `agent_id`,
 
 `apply_candidate` mutates a Thought Copy only: updates the board array,
 context (`side_to_move`, `en_passant_square`, `castling_rights`), halfmove /
-fullmove clocks.
+fullmove clocks, `captured_piece_by_color`, `position_history`, and
+`last_position_key_by_color`.
 
 Helpers: `parse_fen`, `board_from_fen`, `fen_from_state`, `fen_from_board`,
 `is_square_attacked`, `is_king_in_check`, `is_checkmate`, `is_stalemate`,
@@ -145,6 +147,7 @@ exists, the fail-safe (`game_over`) is invoked.
 
 - checkmate → opponent wins
 - stalemate → draw
+- insufficient material / fifty-move rule → draw
 - no legal move → game over
 
 Returns a dict: `{invoked, hook, reason, result, winner?, message}`.
@@ -154,17 +157,19 @@ Returns a dict: `{invoked, hook, reason, result, winner?, message}`.
 FEN: `rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1`
 
 1. Reader creates 32 piece objects. Object Book matches each by `class_name`.
-2. Working memory admits the white pieces (side to move) plus the black king
-   (goal-relevant).
+2. Working memory pins both kings (`critical=True`) and admits threatened
+   pieces (`threat_level`) using `salience_weights`.
 3. `generate_candidates` produces all legal white opening moves:
    `e2-e4`, `d2-d4`, `Nb1-c3`, `Ng1-f3`, `c2-c4`, etc. (20 legal first moves).
 4. For each candidate, project on a Thought Copy:
    - apply white's move
-   - predict black's reply via `predict_agent_action` (deterministically picks
-     highest-value captures first, then checks, then first legal move)
+   - predict black's reply via `predict_agent_action` (deterministically ranks
+     checkmate first, then winning/equal captures, safe checks, and safe quiet
+     moves, avoiding hanging pieces)
    - project black's reply
-5. Evaluate constraints: king safety (hard) filters out any move leaving the
-   white king in check; material and piece safety add soft cost.
+5. Evaluate constraints: king safety rejects step-1 self-checks, penalizes
+   opponent check/mate threats after step 2, and scores material, piece
+   safety, center control, development, and repetition avoidance.
 6. Select the best feasible candidate by
    `(feasible, total_violation, cost, action_id)`.
 7. Emit a `DecisionTrace` with the selected move and reasoning.
@@ -204,18 +209,18 @@ Maze and terrain examples are also on `master` and documented in
 
 | Piece | Symbol | Color | Value | class_name |
 |-------|--------|-------|-------|------------|
-| White pawn | P | white | 100 | `white_pawn` |
-| White knight | N | white | 320 | `white_knight` |
-| White bishop | B | white | 330 | `white_bishop` |
-| White rook | R | white | 500 | `white_rook` |
-| White queen | Q | white | 900 | `white_queen` |
-| White king | K | white | 0 | `white_king` |
-| Black pawn | p | black | 100 | `black_pawn` |
-| Black knight | n | black | 320 | `black_knight` |
-| Black bishop | b | black | 330 | `black_bishop` |
-| Black rook | r | black | 500 | `black_rook` |
-| Black queen | q | black | 900 | `black_queen` |
-| Black king | k | black | 0 | `black_king` |
+| White pawn | P | white | 100 | `white_P` |
+| White knight | N | white | 320 | `white_N` |
+| White bishop | B | white | 330 | `white_B` |
+| White rook | R | white | 500 | `white_R` |
+| White queen | Q | white | 900 | `white_Q` |
+| White king | K | white | 0 | `white_K` |
+| Black pawn | p | black | 100 | `black_P` |
+| Black knight | n | black | 320 | `black_N` |
+| Black bishop | b | black | 330 | `black_B` |
+| Black rook | r | black | 500 | `black_R` |
+| Black queen | q | black | 900 | `black_Q` |
+| Black king | k | black | 0 | `black_K` |
 
 The king's value is 0 because king safety is enforced by a hard constraint
 (`c_king_safety`), not by material value.
@@ -307,7 +312,7 @@ rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
 class ChessReader(PerceptionPlugin):
     name = "chess_reader"
     version = "1.0"
-    modalities = ["fen", "text"]
+    modalities = ["fen", "array"]
     supported_domains = ["chess"]
 
     def read(self, raw_input: Any, context: dict[str, Any]) -> PerceptionResult:
@@ -320,10 +325,10 @@ class ChessReader(PerceptionPlugin):
 2. Parse the board field: iterate over ranks (8 to 1), expand digits to
    empty squares, create one `Object` per piece.
 3. Each piece object gets:
-   - `id`: `f"{color}_{piece}_{square}"` (e.g. `"white_pawn_a2"`)
-   - `class_name`: `f"{color}_{piece_type}"` (e.g. `"white_pawn"`)
+   - `id`: `f"{color}_{ptype}_{square}"` (e.g. `"black_R_a8"`)
+   - `class_name`: `f"{color}_{ptype}"` (e.g. `"white_P"`, `"black_K"`)
    - `class_type`: `"object"`
-   - `domain_state`: `{"symbol": ..., "color": ..., "square": ..., "piece_type": ..., "has_moved": False}`
+   - `domain_state`: `{"symbol": ..., "color": ..., "square": ..., "piece_type": ..., "has_moved": False, "position": [file, rank]}`
    - `actions_allowed`: `["move"]`
    - `recognition_confidence`: `1.0`
    - `state`: `"KNOWN"`
@@ -516,6 +521,12 @@ super().__init__(
         "unknown_policy": "strict",
         "budget_ms": 1000,
         "abandonment_threshold": 0.8,
+        "salience_weights": {
+            "proximity": 0.0,
+            "relevance": 0.4,
+            "novelty": 0.1,
+            "threat": 0.5,
+        },
     },
 )
 ```
@@ -533,7 +544,7 @@ super().__init__(
 | `fallback_modes(current_mode)` | Returns `[current_mode]` (single mode) |
 | `invoke_fail_safe(world)` | Returns `game_over(world)` |
 | `active_agent_ids(world)` | Returns `["agent_white"]` or `["agent_black"]` |
-| `predict_agent_action(world, agent_id)` | Picks highest-value capture, then check, then first legal move |
+| `predict_agent_action(world, agent_id)` | Ranks replies by `(mate_flag, tier, net_capture, capture_value, check_flag)` |
 | `is_terminal(world)` | Checks checkmate, stalemate, insufficient material, and fifty-move rule |
 | `constraint_is_hard(constraint, mode)` | Returns `constraint.hard` |
 | `conflict_is_hard(event, mode)` | Returns `severity == "hard"` |
@@ -623,11 +634,12 @@ basic move legality.
 
 `evaluate_candidate(projected, candidate, mode)` starts from a neutral baseline `cost = 0.5` and evaluates the projected board (`board`, `side_to_move`, `en_passant_square`, `castling_rights`, and `captured_piece_by_color`):
 
-- **Hard (`c_king_safety`, `c_no_king_capture`):** Marks the candidate infeasible if our king is left in check (`is_king_in_check(board, color)`) or if the move captured the opposing king; also rejects non-winning terminal states (opponent checkmate against us or stalemate).
+- **Hard (`c_king_safety`, `c_no_king_capture`):** Marks the candidate infeasible on step 1 (`side_to_move != color`) if our own king is left in check (`is_king_in_check(board, color)`), or if the move captured the opposing king.
+- **Terminal checkmate / stalemate:** Returns `feasible=True, cost=0.0` immediately when we deliver checkmate (`side_to_move != color`). If the opponent checkmates us on step 2 (`side_to_move == color`), returns `cost=1.0` with `king_safety: opponent has checkmate` (keeping the move legal if mate is unavoidable). Stalemate scores `0.85` when ahead/equal in material or `0.45` when behind.
 - **Soft (`c_check_given`):** Gives `-0.25` when delivering check, `+0.05` otherwise.
 - **Soft (`c_material`):** Evaluates absolute material balance (`(my_material - opp_material) / 3900.0 * -0.4`) plus an explicit capture bonus (`min(0.8, captured_val / 100.0 * 0.3)`).
-- **Soft (`c_piece_safety`):** Adds `+0.25` if the moved piece can be captured on `to_square`, or `-0.05` if safe.
-- **Soft (`c_center_control`, `c_development`, activity, castling):** Rewards attacking enemy pieces (`-0.08` per target), occupying/attacking central squares (`d4`, `d5`, `e4`, `e5` and neighbors), developing pieces off the back rank (`-0.10`), and castling (`-0.20`).
+- **Soft (`c_piece_safety` & check threat):** Adds `+0.25` if the moved piece can be captured on `to_square` (`-0.05` if safe), plus `+0.15` if the opponent's step-2 reply delivers check.
+- **Soft (`c_center_control`, `c_development`, activity, castling, repetition):** Rewards attacking enemy pieces (`-0.08` per target), occupying/attacking central squares (`d4`, `d5`, `e4`, `e5` and neighbors), developing pieces off the back rank (`-0.10`), and castling (`-0.20`); penalizes repeating an earlier board+turn state in `position_history` (`+0.30` up to `+0.50`).
 - **Normalization:** Clamps `cost` to `[0.0, 1.0]`, computes `total_violation`, and returns `{feasible, hard_violations, soft_violations, total_violation, cost, cost_breakdown}` with breakdown keys `check`, `material`, `safety`, `positional`.
 
 ---

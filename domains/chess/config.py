@@ -20,6 +20,7 @@ from domains.chess.actions import (
     _index,
     apply_candidate as _apply_candidate_impl,
     captured_piece_for_move,
+    fen_from_board,
     fen_from_state,
     generate_candidates,
     is_checkmate,
@@ -151,6 +152,7 @@ def make_world(
             "castling_rights": dict(castling_rights),
             "reader_errors": result.errors,
             "board": board,
+            "position_history": [f"{fen_from_board(board)} {side_to_move}"],
         },
         goals=[
             Goal(
@@ -208,6 +210,12 @@ class ChessProfile(DomainProfile):
                 "unknown_policy": "strict",
                 "budget_ms": 1000,
                 "abandonment_threshold": 0.8,
+                "salience_weights": {
+                    "proximity": 0.0,
+                    "relevance": 0.4,
+                    "novelty": 0.1,
+                    "threat": 0.5,
+                },
             },
         )
 
@@ -285,16 +293,10 @@ class ChessProfile(DomainProfile):
             return None
         opponent = "black" if side == "white" else "white"
 
-        def _priority(c: dict[str, Any]) -> tuple[int, int, int]:
+        def _priority(c: dict[str, Any]) -> tuple[int, int, int, int, int]:
             captured = captured_piece_for_move(
                 board, c["from_square"], c["to_square"], ep
             )
-            if captured is not None and _color_of(captured) != side:
-                capture_flag = 1
-                capture_value = piece_value(captured)
-            else:
-                capture_flag = 0
-                capture_value = 0
             new_board = _apply_move_on_board(
                 board,
                 c["from_square"],
@@ -302,8 +304,31 @@ class ChessProfile(DomainProfile):
                 c.get("promotion"),
                 ep,
             )
+            mate_flag = 1 if is_checkmate(new_board, opponent) else 0
             check_flag = 1 if is_king_in_check(new_board, opponent) else 0
-            return (capture_flag, capture_value, check_flag)
+            attacked = is_square_attacked(new_board, c["to_square"], opponent)
+            moved_val = piece_value(c.get("piece"))
+            if captured is not None and _color_of(captured) != side:
+                capture_value = piece_value(captured)
+                net_capture = (
+                    capture_value - moved_val if attacked else capture_value
+                )
+                if net_capture > 0:
+                    tier = 3
+                elif net_capture == 0:
+                    tier = 2
+                else:
+                    tier = -1
+            else:
+                capture_value = 0
+                net_capture = -moved_val if attacked else 0
+                if check_flag and not attacked:
+                    tier = 1
+                elif not attacked:
+                    tier = 0
+                else:
+                    tier = -1
+            return (mate_flag, tier, net_capture, capture_value, check_flag)
 
         return max(cands, key=_priority)
 

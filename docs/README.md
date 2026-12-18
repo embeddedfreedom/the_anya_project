@@ -40,5 +40,5 @@ Run the full test suite from the repository root:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 163 tests pass on `master`.
+All 168 tests pass on `master`.
 

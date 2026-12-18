@@ -43,7 +43,7 @@ Closed 2D contours (lists of (x, y) points):
 ### Full contour definitions
 
 ```python
-# Mountain: tall narrow spike (aspect ratio ~1.125)
+# Mountain: tall narrow spike (aspect ratio ~1.286)
 MOUNTAIN = [
     (0, 0), (1, 0), (2, 1), (3, 5), (4, 9), (5, 5), (6, 1), (7, 0),
     (7, 1), (6, 1), (5, 1), (4, 1), (3, 1), (2, 1), (1, 1), (0, 1),
@@ -137,10 +137,10 @@ def make_terrain_object(obj_id, contour, terrain_type):
 
 | Object | shape[0] (Fourier Z1) | aspect_ratio | fill_ratio | shape_valid |
 |--------|----------------------|-------------|------------|-------------|
-| mountain | 1.0 (normalized) | 1.125 | ~0.9 | True |
-| hill | 1.0 (normalized) | 0.078 | ~1.0 | True |
+| mountain | 1.0 (normalized) | 1.286 | ~0.9 | True |
+| hill | 1.0 (normalized) | 0.095 | ~1.0 | True |
 | plain | 1.0 (normalized) | 0.067 | 1.0 | True |
-| sea | 1.0 (normalized) | 0.0 | ~1.0 | True |
+| sea | 1.0 (normalized) | 0.017 | ~1.0 | True |
 
 The first Fourier magnitude (Z1) is always normalized to 1.0 by the shape
 extraction algorithm. The remaining 40 shape values capture the distinctive
@@ -150,7 +150,7 @@ geometry of each contour.
 
 | Object | width | height | aspect_ratio |
 |--------|-------|--------|-------------|
-| mountain | 7 | 9 | 1.125 |
+| mountain | 7 | 9 | 1.286 |
 | hill | 20 | 1.9 | 0.095 |
 | plain | 15 | 1 | 0.067 |
 | sea | 12 | 0.2 | 0.017 |
@@ -209,31 +209,31 @@ Item 1: mountain_object
   → variance = 0.0 (single item)
 
 Item 2: hill_object
-  → Compare to cluster_0001: distance(hill_sig, mountain_sig) > 0.2
-  → Create cluster_0002 (collecting, count=1)
+  → Compare to cluster_0001: distance(hill_sig, mountain_sig) <= 0.2
+  → Joins cluster_0001 (collecting, count=2)
 
 Item 3: plain_object
-  → Compare to cluster_0001: distance(plain_sig, mountain_sig) > 0.2
-  → Compare to cluster_0002: distance(plain_sig, hill_sig) > 0.2
-  → Create cluster_0003 (collecting, count=1)
+  → Compare to cluster_0001: distance(plain_sig, mountain_mean) <= 0.2
+  → Joins cluster_0001 (collecting, count=3)
+  → count >= ready_for_teaching (3) → status becomes "ready"
 
 Item 4: sea_object
-  → Compare to all three: all distances > 0.2
-  → Create cluster_0004 (collecting, count=1)
+  → Compare to cluster_0001: distance(sea_sig, mountain_mean) <= 0.2
+  → Joins cluster_0001 (collecting, count=4)
+  → status becomes "ready"
 ```
 
 ### Result
 
 | Cluster | Members | Status | Variance |
 |---------|---------|--------|----------|
-| cluster_0001 | mountain | collecting | 0.0 |
-| cluster_0002 | hill | collecting | 0.0 |
-| cluster_0003 | plain | collecting | 0.0 |
-| cluster_0004 | sea | collecting | 0.0 |
+| cluster_0001 | mountain, hill, plain, sea | ready | ≈ 0.01 |
 
-All four terrains are far apart in signature space, so each forms its own
-cluster. If we added more mountain-like objects, they'd join cluster_0001
-(within `radius = 0.2` of the mountain mean signature).
+All four terrains are close together in signature space (each within
+`radius = 0.2` of the cluster mean), so they form a single cluster rather
+than four separate ones. Once the cluster reaches `ready_for_teaching = 3`
+members it becomes "ready" and is eligible for one-shot teaching. If we
+added more mountain-like objects, they'd join cluster_0001 as well.
 
 ---
 
@@ -358,7 +358,7 @@ Four NEW drawings (different contours, never shown in training):
 
 | New drawing | Terrain type | Result | Concept | Confidence |
 |-------------|--------------|--------|---------|------------|
-| new_mountain | mountain | MATCH | mountain | ~0.87 |
+| new_mountain | mountain | MATCH | mountain | ~0.85 |
 | new_hill | hill | UNKNOWN | — | 0.0 |
 | new_plain | plain | UNKNOWN | — | 0.0 |
 | new_sea | sea | UNKNOWN | — | 0.0 |
@@ -387,10 +387,10 @@ future mountain-like drawings.
 === ANYA Terrain Bucket — One-Shot Mountain Teaching ===
 
 Step 1 — Extract classical shape signatures
-    mountain  type=mountain   aspect=1.125   shape_valid=True
-    hill      type=hill       aspect=0.078   shape_valid=True
+    mountain  type=mountain   aspect=1.286   shape_valid=True
+    hill      type=hill       aspect=0.095   shape_valid=True
     plain     type=plain      aspect=0.067   shape_valid=True
-    sea       type=sea        aspect=0.0     shape_valid=True
+    sea       type=sea        aspect=0.017   shape_valid=True
 
 Step 2 — Classify against empty Object Book
     mountain -> UNKNOWN
@@ -401,9 +401,9 @@ Step 2 — Classify against empty Object Book
 
 Step 3 — Unknown Bucket clustering
     mountain -> cluster_0001 (count=1, status=collecting)
-    hill     -> cluster_0002 (count=1, status=collecting)
-    plain    -> cluster_0003 (count=1, status=collecting)
-    sea      -> cluster_0004 (count=1, status=collecting)
+    hill     -> cluster_0001 (count=2, status=collecting)
+    plain    -> cluster_0001 (count=3, status=ready)
+    sea      -> cluster_0001 (count=4, status=ready)
 
 Step 4 — One-shot teaching: create 'mountain' concept
   Rule:
@@ -422,7 +422,7 @@ Step 5 — Recognition: does ANYA spot a mountain?
     sea       type=sea        -> UNKNOWN  None      conf=0.0000
 
 Step 6 — Generalization: new drawings never seen before
-    new_mountain  type=mountain   -> MATCH    mountain  conf=0.8700  >>> RECOGNIZED AS MOUNTAIN
+    new_mountain  type=mountain   -> MATCH    mountain  conf=0.8502  >>> RECOGNIZED AS MOUNTAIN
     new_hill      type=hill       -> UNKNOWN  None      conf=0.0000
     new_plain     type=plain      -> UNKNOWN  None      conf=0.0000
     new_sea       type=sea        -> UNKNOWN  None      conf=0.0000

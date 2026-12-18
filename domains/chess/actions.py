@@ -973,6 +973,18 @@ def apply_candidate(world: Any, candidate: dict[str, Any]) -> None:
     capture_by_color[moved_color] = captured_piece
     ctx["captured_piece_by_color"] = capture_by_color
     ctx["captured_piece"] = captured_piece
+
+    # Track board+turn keys to detect and discourage repetition loops.
+    pos_key = f"{fen_from_board(new_board)} {new_side}"
+    history = list(ctx.get("position_history") or [])
+    history.append(pos_key)
+    if len(history) > 32:
+        history = history[-32:]
+    ctx["position_history"] = history
+    pos_by_color = dict(ctx.get("last_position_key_by_color") or {})
+    pos_by_color[moved_color] = pos_key
+    ctx["last_position_key_by_color"] = pos_by_color
+
     world.objects = {obj.id: obj for obj in reader_objects(new_board)}
 
 
@@ -982,7 +994,7 @@ def apply_candidate(world: Any, candidate: dict[str, Any]) -> None:
 
 
 def reader_objects(board: list[list[str | None]]) -> list[Any]:
-    """Build Object records from a board array."""
+    """Build Object records from a board array with spatial and threat cues."""
     from core.object import Object
 
     objects: list[Any] = []
@@ -994,6 +1006,8 @@ def reader_objects(board: list[list[str | None]]) -> list[Any]:
             square = INDEX_TO_SQUARE[_index(file, rank)]
             color = "white" if symbol.isupper() else "black"
             ptype = symbol.upper()
+            under_attack = is_square_attacked(board, square, _opponent(color))
+            threat_level = 1.0 if (ptype == "K" and under_attack) else (0.8 if under_attack else 0.0)
             obj = Object(
                 id=f"{color}_{ptype}_{square}",
                 class_name=f"{color}_{ptype}",
@@ -1005,6 +1019,7 @@ def reader_objects(board: list[list[str | None]]) -> list[Any]:
                     "square": square,
                     "piece_type": ptype.lower(),
                     "has_moved": False,
+                    "position": [float(file), float(rank)],
                 },
                 signature={},
                 signature_valid={},
@@ -1020,7 +1035,8 @@ def reader_objects(board: list[list[str | None]]) -> list[Any]:
                 memory_links=[],
                 constraints=[],
                 attachments=[],
-                metadata={},
+                metadata={"critical": ptype == "K", "threat_level": threat_level},
+                threat_level=threat_level,
                 last_accessed=0.0,
             )
             objects.append(obj)

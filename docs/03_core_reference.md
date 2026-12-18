@@ -179,8 +179,8 @@ result = reader.read("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
 ```
 
 The chess reader produces one `Object` per piece with `class_name` like
-`"white_pawn"` or `"black_king"` and `domain_state` containing `symbol`,
-`color`, `square`, etc.
+`"white_P"` or `"black_K"` and `domain_state` containing `symbol`,
+`color`, `square`, `piece_type`, `has_moved`, and `position`.
 
 ---
 
@@ -1207,9 +1207,9 @@ rejects unknown primitives.
 ## Where to go next
 
 - `04_building_a_domain.md` — step-by-step guide to writing a new domain.
-- `05_chess_example.md` — chess walkthrough (code on this branch).
+- `05_chess_example.md` — chess walkthrough (code on `master` under `domains/chess/`).
 - `06_maze_example.md` / `07_terrain_example.md` — maze and terrain
-  walkthroughs (code on their own branches).
+  walkthroughs (code on `master` under `domains/maze/` and `demos/terrain_bucket_demo.py`).
 - `08_glossary.md` — plain-English definitions.
 
 

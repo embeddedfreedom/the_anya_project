@@ -10,6 +10,8 @@ from __future__ import annotations
 import unittest
 
 from core.copy import copy_world
+from core.engine import EngineConfig, ThoughtEngine
+from core.memory import MemorySystem
 from domains.chess import (
     PROFILE,
     apply_candidate,
@@ -261,6 +263,91 @@ class ChessRegressionTests(unittest.TestCase):
         malformed_array = ChessReader().read([[None] * 8 for _ in range(3)], {})
         self.assertTrue(malformed_array.degraded)
         self.assertEqual(malformed_array.objects, [])
+
+    def test_opponent_check_reply_not_rejected_as_illegal_self_check(self) -> None:
+        # After 1. Nc3 Nc6 2. Nd5, Black has legal responses and must not throw
+        # away the knight on b4 just to distract a predicted Nxc7+ check.
+        world = make_world()
+        for from_sq, to_sq in [("b1", "c3"), ("b8", "c6"), ("c3", "d5")]:
+            apply_candidate(world, {"from_square": from_sq, "to_square": to_sq})
+        engine = ThoughtEngine(
+            PROFILE, MemorySystem(), EngineConfig(horizon=2, max_projections=200)
+        )
+        trace = engine.decide(world, PROFILE, trace_id="check_reply")
+        feasible = [c for c in trace["candidates"] if c.get("feasible")]
+        self.assertGreater(len(feasible), 1)
+        self.assertNotEqual(trace.get("selected"), "move(c6 -> b4)")
+
+    def test_predict_agent_action_prioritizes_checkmate_and_avoids_mate_blunder(self) -> None:
+        # On 1. e4 Nf6 2. Nf3 Nxe4 3. Bc4 Nxd2 4. Ng5, White threatens Bxf7#.
+        world = make_world()
+        for from_sq, to_sq in [
+            ("e2", "e4"),
+            ("g8", "f6"),
+            ("g1", "f3"),
+            ("f6", "e4"),
+            ("f1", "c4"),
+            ("e4", "d2"),
+            ("f3", "g5"),
+        ]:
+            apply_candidate(world, {"from_square": from_sq, "to_square": to_sq})
+        engine = ThoughtEngine(
+            PROFILE, MemorySystem(), EngineConfig(horizon=2, max_projections=200)
+        )
+        trace = engine.decide(world, PROFILE, trace_id="defend_f7")
+        selected = trace.get("selected")
+        self.assertIsNotNone(selected)
+        cand = next(c for c in trace["candidates"] if c["action_id"] == selected)
+        projected = copy_world(world)
+        apply_candidate(projected, cand["parameters"])
+        reply = PROFILE.predict_agent_action(projected, "agent_white")
+        self.assertIsNotNone(reply)
+        self.assertNotEqual((reply["from_square"], reply["to_square"]), ("c4", "f7"))
+
+    def test_winning_checkmate_scores_zero_cost(self) -> None:
+        world = make_world(fen="6k1/5ppp/8/8/8/8/8/Q5K1 w - - 0 1")
+        engine = ThoughtEngine(
+            PROFILE, MemorySystem(), EngineConfig(horizon=2, max_projections=200)
+        )
+        trace = engine.decide(world, PROFILE, trace_id="mate_in_1")
+        self.assertEqual(trace.get("selected"), "move(a1 -> a8)")
+        chosen = next(
+            c for c in trace["candidates"] if c["action_id"] == "move(a1 -> a8)"
+        )
+        self.assertEqual(chosen["cost"], 0.0)
+
+    def test_repetition_penalty_discourages_revisiting_position(self) -> None:
+        world = make_world(fen="4k3/8/8/8/8/8/8/3QK3 w - - 0 1")
+        apply_candidate(world, {"from_square": "d1", "to_square": "e2"})
+        apply_candidate(world, {"from_square": "e8", "to_square": "d8"})
+        apply_candidate(world, {"from_square": "e2", "to_square": "d1"})
+        apply_candidate(world, {"from_square": "d8", "to_square": "e8"})
+        # Moving Qd1 -> e2 again repeats the earlier position after d1->e2.
+        projected = copy_world(world)
+        move_repeat = {
+            "action_id": "move(d1 -> e2)",
+            "from_square": "d1",
+            "to_square": "e2",
+            "promotion": None,
+            "piece": "Q",
+            "color": "white",
+        }
+        apply_candidate(projected, move_repeat)
+        ev = evaluate_candidate(projected, move_repeat, "normal")
+        self.assertIn("positional: repeats prior position", ev["soft_violations"])
+
+    def test_working_memory_prioritizes_kings_and_attacked_pieces(self) -> None:
+        # Open h-file: queen on h1 attacks rook on h8; kings and threatened
+        # h8 rook should enter working memory ahead of passive pawns.
+        world = make_world(fen="4k2r/ppppppp1/8/8/8/8/PPPPPPP1/4K2Q w - - 0 1")
+        engine = ThoughtEngine(
+            PROFILE, MemorySystem(), EngineConfig(horizon=2, max_projections=200)
+        )
+        trace = engine.decide(world, PROFILE, trace_id="salience_wm")
+        wm = set(trace["working_memory"])
+        self.assertIn("white_K_e1", wm)
+        self.assertIn("black_K_e8", wm)
+        self.assertIn("black_R_h8", wm)
 
 
 if __name__ == "__main__":

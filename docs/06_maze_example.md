@@ -565,24 +565,24 @@ Working memory (1 object):
 Activation chain (0 links):
   — no prior episodes in memory —
 
-Candidates in explore mode (4 evaluated):
-  move_up    FEASIBLE  violation=0.000000  cost=0.420000  ← SELECTED
-  move_left  FEASIBLE  violation=0.000000  cost=0.480000
-  move_right FEASIBLE  violation=0.000000  cost=0.510000
-  stop       FEASIBLE  violation=0.000000  cost=0.530000
-  (move_down pruned: wall at (6,4))
+Candidates in explore mode (3 evaluated):
+  move_down  FEASIBLE  violation=0.000000  cost=0.110992  ← SELECTED
+  move_left  FEASIBLE  violation=0.000000  cost=0.122562
+  stop       FEASIBLE  violation=0.000000  cost=0.116777
+  (move_up pruned: wall at (4,4))
+  (move_right pruned: wall at (5,5))
 
-SELECTED: move_up  (mode=explore)
-  reason: lowest cost among feasible candidates (BFS distance to exit: 13 steps)
+SELECTED: move_down  (mode=explore)
+  reason: lowest cost among feasible candidates (BFS distance to exit: 14 steps)
   projection:
-    step 1: agent moves from (5,4) to (4,4)
-    step 2: BFS distance from (4,4) to exit (9,9) = 13
+    step 1: agent moves from (5,4) to (6,4)
+    step 2: BFS distance from (6,4) to exit (9,9) = 14
     constraint evaluation:
-      c_wall_collision: satisfied (4,4 is ".")
-      c_distance_to_exit: bfs=13, cost=0.28
+      c_wall_collision: satisfied (6,4 is ".")
+      c_distance_to_exit: bfs=14, cost=0.080992
       c_step_cost: cost=0.03
 Final mode: explore
-Budget: projections=4, elapsed_ms=1.2, exhausted=False
+Budget: projections=3, elapsed_ms=1.2, exhausted=False
 Fail-safe: not invoked
 ```
 
@@ -629,17 +629,19 @@ Fail-safe invoked:
 **Initial state:** Agent at (5, 4), exit at (9, 9).
 
 **Decision 1:** Agent at (5, 4).
-- Candidates: move_up (4,4), move_left (5,3), move_right (5,5), stop.
-- move_down (6,4) is a wall → pruned.
-- BFS distances: up=13, left=14, right=13, stop=14.
-- Costs: move_up=0.42, move_left=0.48, move_right=0.51, stop=0.53.
-- Selected: move_up (lowest cost).
+- Candidates: move_down (6,4), move_left (5,3), stop.
+- move_up (4,4) and move_right (5,5) are walls → pruned.
+- BFS distances: down=14, left=16, stop=15.
+- Costs: move_down≈0.11, move_left≈0.12, stop≈0.12.
+- Selected: move_down (lowest cost, most reduces BFS distance).
 
-**Decision 2:** Agent at (4, 4).
-- Candidates: move_up (3,4), move_left (4,3), move_right (4,5), stop.
-- move_down (5,4) — back to where we came from.
-- BFS distances computed for each.
-- Selected: the move that most reduces BFS distance.
+**Decision 2:** Agent at (6, 4).
+- Candidates: move_down (7,4), move_up (5,4), stop.
+- move_left (6,3) and move_right (6,5) are walls → pruned.
+- BFS distances: down=13, up=15, stop=14.
+- Selected: move_down (most reduces BFS distance).
+
+From there the greedy path continues down column 4 to row 7, left along row 7 to column 1, down to row 9, then right across row 9 to the exit at (9, 9).
 
 **Decision N:** Agent reaches (9, 9) = exit.
 - `is_terminal()` returns True (goal satisfied).
@@ -654,4 +656,4 @@ by walls (fail-safe freezes it).
 
 - Code: `domains/maze/` on `master` (pulled from the `maze` branch).
 - Optional visualizer: `visualize_maze.py` (PySide6 + PyGame GUI).
-- Tests: `tests/domains/test_maze.py` and `tests/test_maze.py` (163 total tests pass on `master`).
+- Tests: `tests/domains/test_maze.py` and `tests/test_maze.py` (168 total tests pass on `master`).
