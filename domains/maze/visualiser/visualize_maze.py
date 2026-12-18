@@ -1,312 +1,448 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026 Diptopal Basu (embeddedfreedom)
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
-'''
-ANYA Maze Visualizer — pygame + OpenGL
+"""
+ANYA Maze Visualizer — PySide6 + PyGame
 
-Runs the ANYA ThoughtEngine step by step on the maze domain and renders the
-spatiotemporal projection in 3D: walls as cubes, the agent as a moving cube,
-the exit as a glowing cube.  A heads-up display shows the selected candidate,
-cost, violation, and projection confidence.
+Shows ANYA navigating a maze in slow motion with a heads-up display of her
+thoughts (candidates, costs, violations, selected action, reasoning).
 
-No neural networks, no LLMs.  Pure pygame + OpenGL.
-'''
+No core files are touched — this is purely a domain-layer visualization tool.
+"""
 
+import json
 import sys
+import time
 from pathlib import Path
 
 import pygame
-from pygame.locals import *
-from OpenGL.GL import *
-from OpenGL.GLU import *
-import math
+from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QLabel, QPushButton, QSlider, QCheckBox, QGroupBox, QTextEdit,
+)
 
-# --- ANYA core imports ---
-from domains.maze import PROFILE, make_world, DEFAULT_MAZE
-from domains.maze.objects import DEFAULT_START_POS
+# ---- ANYA core imports ----
+from domains.maze import PROFILE, make_world
 from domains.maze.actions import apply_candidate
 from core.engine import ThoughtEngine, EngineConfig
 from core.memory import MemorySystem
 from trace.log import candidate_action
 
-# --- DISPLAY ---
-DISPLAY = [1200, 800]
 
-# --- COLORS ---
-COL_WALL = (0.15, 0.15, 0.20)
-COL_WALL_TOP = (0.35, 0.35, 0.42)
-COL_FLOOR = (0.90, 0.90, 0.92)
-COL_AGENT = (0.95, 0.25, 0.25)
-COL_EXIT = (0.25, 0.95, 0.25)
-COL_PATH = (0.95, 0.85, 0.30)
-COL_GRID = (0.70, 0.70, 0.72)
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+MAZE_FILE = Path("/tmp/complex_maze.json")
+CELL_SIZE = 40          # pixels per maze cell
+FPS = 30
+STEP_DELAY_MS = 600     # ms between ANYA's decisions (slow animation)
 
-CELL = 1.0
-
-# --- GLOBAL STATE (shared with render loop) ---
-world = None
-engine = None
-memory = None
-path = []
-step = 0
-finished = False
-selected_candidate = None
-current_trace = None
-status_text = "Ready — press SPACE to step, P to auto-play"
-maze = None
-start_pos = None
-exit_pos = None
-rows = 0
-cols = 0
+# Colours (3D-styled palette)
+COL_WALL_TOP   = (60, 60, 70)
+COL_WALL_SIDE  = (40, 40, 45)
+COL_WALL_HIGHL = (90, 90, 100)
+COL_FLOOR      = (230, 230, 230)
+COL_FLOOR_SHADE= (200, 200, 210)
+COL_AGENT      = (255, 100, 100)
+COL_AGENT_SHAD = (200, 60, 60)
+COL_EXIT       = (100, 255, 100)
+COL_EXIT_GLOW  = (150, 255, 150)
+COL_PATH       = (255, 220, 120)
+COL_PATH_DIM   = (200, 170, 90)
+COL_HUD_BG     = (20, 20, 30, 220)
+COL_HUD_TEXT   = (240, 240, 255)
+COL_HUD_GOOD   = (120, 255, 120)
+COL_HUD_BAD    = (255, 120, 120)
+COL_HUD_WARN   = (255, 220, 100)
 
 
-def draw_cube(r, g, b, size=1.0):
-    glColor3f(r, g, b)
-    s = size / 2.0
-    # top
-    glBegin(GL_QUADS)
-    glVertex3f(-s, s, -s); glVertex3f(s, s, -s); glVertex3f(s, s, s); glVertex3f(-s, s, s)
-    # bottom
-    glVertex3f(-s, -s, -s); glVertex3f(-s, -s, s); glVertex3f(s, -s, s); glVertex3f(s, -s, -s)
-    # front
-    glVertex3f(-s, -s, s); glVertex3f(s, -s, s); glVertex3f(s, s, s); glVertex3f(-s, s, s)
-    # back
-    glVertex3f(-s, -s, -s); glVertex3f(-s, s, -s); glVertex3f(s, s, -s); glVertex3f(s, -s, -s)
-    # left
-    glVertex3f(-s, -s, -s); glVertex3f(-s, -s, s); glVertex3f(-s, s, s); glVertex3f(-s, s, -s)
-    # right
-    glVertex3f(s, -s, -s); glVertex3f(s, s, -s); glVertex3f(s, s, s); glVertex3f(s, -s, s)
-    glEnd()
+class MazeVisualizer(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("ANYA — Maze Navigation Visualizer")
+        self.resize(1200, 800)
 
+        # ---- Load maze ----
+        self.maze, self.start, self.exit_pos = self._load_maze()
+        self.rows = len(self.maze)
+        self.cols = len(self.maze[0])
+        self.maze_w = self.cols * CELL_SIZE
+        self.maze_h = self.rows * CELL_SIZE
 
-def draw_ui_overlay(display):
-    """ Renders the green text HUD with black background bar (pendulum style). """
-    glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity()
-    glOrtho(0, display[0], 0, display[1], -1, 1)
-    glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity()
-    glDisable(GL_DEPTH_TEST)
-    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        # ---- ANYA engine ----
+        self.world = make_world(maze=self.maze, start_pos=self.start)
+        self.memory = MemorySystem()
+        self.engine = ThoughtEngine(
+            PROFILE, self.memory,
+            EngineConfig(horizon=5, max_projections=10000),
+        )
+        self.step = 0
+        self.path = [self.start]
+        self.finished = False
+        self.current_trace = None
+        self.selected_candidate = None
 
-    header_height = 100
-    glColor4f(0.0, 0.0, 0.0, 0.7)
-    glBegin(GL_QUADS)
-    glVertex2f(0, display[1] - header_height)
-    glVertex2f(display[0], display[1] - header_height)
-    glVertex2f(display[0], display[1])
-    glVertex2f(0, display[1])
-    glEnd()
+        # ---- UI layout ----
+        central = QWidget()
+        self.setCentralWidget(central)
+        main = QHBoxLayout(central)
 
-    font = pygame.font.SysFont('Consolas', 20, bold=True)
-    surf_t = font.render(status_text, True, (0, 255, 150))
-    surf_s = font.render(
-        f"Step: {step}   {'FINISHED' if finished else 'RUNNING'}   "
-        f"Auto-play: {'ON' if auto_play else 'OFF'}",
-        True, (255, 255, 255),
-    )
+        # Left: pygame canvas
+        self.canvas = QLabel()
+        self.canvas.setFixedSize(self.maze_w + 40, self.maze_h + 40)
+        self.canvas.setStyleSheet("background-color: #101018; border: 2px solid #333;")
+        main.addWidget(self.canvas, stretch=2)
 
-    glWindowPos2d(30, display[1] - 40)
-    glDrawPixels(
-        surf_t.get_width(), surf_t.get_height(),
-        GL_RGBA, GL_UNSIGNED_BYTE, pygame.image.tostring(surf_t, "RGBA", True),
-    )
+        # Right: controls + HUD
+        right = QVBoxLayout()
+        main.addLayout(right, stretch=1)
 
-    glWindowPos2d(30, display[1] - 75)
-    glDrawPixels(
-        surf_s.get_width(), surf_s.get_height(),
-        GL_RGBA, GL_UNSIGNED_BYTE, pygame.image.tostring(surf_s, "RGBA", True),
-    )
+        # Controls
+        ctrl = QGroupBox("Controls")
+        ctrl_layout = QVBoxLayout(ctrl)
+        self.btn_step = QPushButton("Step Once")
+        self.btn_step.clicked.connect(self._step_once)
+        self.btn_play = QPushButton("Play / Pause")
+        self.btn_play.clicked.connect(self._toggle_play)
+        self.btn_reset = QPushButton("Reset")
+        self.btn_reset.clicked.connect(self._reset)
+        self.chk_slow = QCheckBox("Slow motion")
+        self.chk_slow.setChecked(True)
+        self.slider_speed = QSlider(Qt.Horizontal)
+        self.slider_speed.setRange(50, 2000)
+        self.slider_speed.setValue(STEP_DELAY_MS)
+        self.slider_speed.valueChanged.connect(self._set_speed)
+        ctrl_layout.addWidget(self.btn_step)
+        ctrl_layout.addWidget(self.btn_play)
+        ctrl_layout.addWidget(self.btn_reset)
+        ctrl_layout.addWidget(self.chk_slow)
+        ctrl_layout.addWidget(QLabel("Step delay (ms):"))
+        ctrl_layout.addWidget(self.slider_speed)
+        right.addWidget(ctrl)
 
-    glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); glPopMatrix()
-    glMatrixMode(GL_PROJECTION); glPopMatrix(); glMatrixMode(GL_MODELVIEW)
+        # HUD / thoughts
+        hud = QGroupBox("ANYA's Thoughts (HUD)")
+        hud_layout = QVBoxLayout(hud)
+        self.lbl_pos = QLabel("Position: —")
+        self.lbl_action = QLabel("Selected: —")
+        self.lbl_reason = QLabel("Reason: —")
+        self.lbl_cost = QLabel("Cost: —")
+        self.lbl_viol = QLabel("Violation: —")
+        self.lbl_step = QLabel("Step: 0")
+        self.txt_candidates = QTextEdit()
+        self.txt_candidates.setReadOnly(True)
+        self.txt_candidates.setMaximumHeight(200)
+        self.txt_candidates.setStyleSheet(
+            "QTextEdit { background: #1a1a2e; color: #e0e0ff; font-family: monospace; font-size: 12px; }"
+        )
+        for w in (self.lbl_pos, self.lbl_action, self.lbl_reason, self.lbl_cost,
+                  self.lbl_viol, self.lbl_step, self.txt_candidates):
+            hud_layout.addWidget(w)
+        right.addWidget(hud)
 
+        # Status
+        self.lbl_status = QLabel("Ready — press Play or Step")
+        self.lbl_status.setStyleSheet("color: #aaa; font-style: italic;")
+        right.addWidget(self.lbl_status)
+        right.addStretch()
 
-def step_engine():
-    global world, engine, memory, path, step, finished, selected_candidate, \
-        current_trace, status_text, exit_pos, auto_play
-    if finished:
-        return
-    trace = engine.decide(world, PROFILE, trace_id=f"viz_{step}")
-    sel_id = trace.get("selected")
-    if sel_id is None:
-        finished = True
-        status_text = f"FAIL-SAFE: {trace['fail_safe'].get('message', 'no feasible action')}"
-        return
-    sel = next(c for c in trace["candidates"] if c.get("action_id") == sel_id)
-    current_trace = trace
-    selected_candidate = sel
-    apply_candidate(world, candidate_action(sel))
-    path.append(tuple(world.context["agent_pos"]))
-    step += 1
-    pos = world.context["agent_pos"]
-    if pos == exit_pos:
-        finished = True
-        status_text = f"ANYA REACHED THE EXIT at {pos} in {step} steps!"
-    else:
-        cost = sel.get('cost', 0)
-        viol = sel.get('total_violation', 0)
-        status_text = f"Selected: {sel['action_id']}  cost={cost:.4f} viol={viol:.4f}"
+        # ---- PyGame surface (off-screen rendering) ----
+        pygame.init()
+        self.surface = pygame.Surface((self.maze_w + 40, self.maze_h + 40))
+        self.font = pygame.font.SysFont("monospace", 16)
+        self.font_big = pygame.font.SysFont("monospace", 20, bold=True)
 
+        # ---- Timer for animation ----
+        self.timer = QTimer()
+        self.timer.timeout.connect(self._tick)
+        self._playing = False
 
-# auto_play is declared in main(); referenced here as a module global.
-auto_play = False
+        # Initial render
+        self._render()
+        self._update_hud(None)
 
+    # ------------------------------------------------------------------
+    # Maze loading
+    # ------------------------------------------------------------------
+    def _load_maze(self):
+        if MAZE_FILE.exists():
+            data = json.loads(MAZE_FILE.read_text())
+            maze = data["maze"]
+            start = tuple(data["start"])
+            exit_pos = tuple(data["exit"])
+            # Ensure the exit cell is marked E
+            maze[exit_pos[0]][exit_pos[1]] = "E"
+            return maze, start, exit_pos
 
-def main():
-    pygame.init()
-    display = DISPLAY[:]
-    pygame.display.set_mode(display, DOUBLEBUF | OPENGL | RESIZABLE)
-    pygame.display.set_caption("ANYA — Maze Visualizer")
-    glClearColor(0.82, 0.82, 0.85, 1.0)
-    glEnable(GL_DEPTH_TEST)
+        # Fallback: default 11x11 maze
+        from domains.maze.objects import DEFAULT_MAZE, DEFAULT_START_POS
+        maze = [row[:] for row in DEFAULT_MAZE]
+        # find exit
+        exit_pos = None
+        for r in range(len(maze)):
+            for c in range(len(maze[r])):
+                if maze[r][c] == "E":
+                    exit_pos = (r, c)
+        return maze, DEFAULT_START_POS, exit_pos
 
-    # ---- init engine ----
-    global world, engine, memory, path, step, finished, maze, start_pos, \
-        exit_pos, rows, cols, auto_play
-    maze = [row[:] for row in DEFAULT_MAZE]
-    start_pos = DEFAULT_START_POS
-    exit_pos = None
-    for r in range(len(maze)):
-        for c in range(len(maze[r])):
-            if maze[r][c] == "E":
-                exit_pos = (r, c)
-    rows = len(maze)
-    cols = len(maze[0])
-    world = make_world(maze=maze, start_pos=start_pos)
-    memory = MemorySystem()
-    engine = ThoughtEngine(
-        PROFILE, memory, EngineConfig(horizon=5, max_projections=10000),
-    )
-    path = [start_pos]
-    step = 0
-    finished = False
-    auto_play = False
+    # ------------------------------------------------------------------
+    # Control handlers
+    # ------------------------------------------------------------------
+    def _set_speed(self, value: int) -> None:
+        if self._playing:
+            self.timer.stop()
+            self.timer.start(value)
 
-    view_rot_x, view_rot_y, zoom = 20, 45, -(rows + cols)
-    mouse_down = False
-    last_mouse_pos = (0, 0)
-    clock = pygame.time.Clock()
-    play_timer = 0.0
+    def _toggle_play(self) -> None:
+        if self.finished:
+            self._reset()
+            return
+        self._playing = not self._playing
+        if self._playing:
+            delay = self.slider_speed.value() if self.chk_slow.isChecked() else 50
+            self.timer.start(delay)
+            self.lbl_status.setText("Playing…")
+        else:
+            self.timer.stop()
+            self.lbl_status.setText("Paused")
 
-    while True:
-        dt = clock.tick(60) / 1000.0
-        for event in pygame.event.get():
-            if event.type == QUIT:
-                pygame.quit()
-                return
-            if event.type == VIDEORESIZE:
-                display[0], display[1] = event.w, event.h
-                glViewport(0, 0, display[0], display[1])
-            if event.type == KEYDOWN:
-                if event.key == K_ESCAPE:
-                    pygame.quit()
-                    return
-                if event.key == K_SPACE:
-                    step_engine()
-                if event.key == K_p:
-                    auto_play = not auto_play
-            if event.type == MOUSEBUTTONDOWN:
-                mouse_down = True
-                last_mouse_pos = event.pos
-            if event.type == MOUSEBUTTONUP:
-                mouse_down = False
-            if event.type == MOUSEMOTION and mouse_down:
-                dx, dy = event.pos[0] - last_mouse_pos[0], event.pos[1] - last_mouse_pos[1]
-                if pygame.mouse.get_pressed()[0]:
-                    view_rot_y += dx * 0.5
-                    view_rot_x += dy * 0.5
-                if pygame.mouse.get_pressed()[2]:
-                    zoom += dy * 0.1
-                last_mouse_pos = event.pos
+    def _step_once(self) -> None:
+        if self.finished:
+            return
+        self._tick()
 
-        if auto_play and not finished:
-            play_timer += dt
-            if play_timer > 0.6:
-                step_engine()
-                play_timer = 0.0
+    def _reset(self) -> None:
+        self.timer.stop()
+        self._playing = False
+        self.finished = False
+        self.step = 0
+        self.world = make_world(maze=self.maze, start_pos=self.start)
+        self.memory = MemorySystem()
+        self.engine = ThoughtEngine(
+            PROFILE, self.memory,
+            EngineConfig(horizon=5, max_projections=10000),
+        )
+        self.path = [self.start]
+        self.current_trace = None
+        self.selected_candidate = None
+        self.btn_play.setText("Play / Pause")
+        self.lbl_status.setText("Reset — press Play or Step")
+        self._render()
+        self._update_hud(None)
 
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
-        glMatrixMode(GL_PROJECTION)
-        glLoadIdentity()
-        gluPerspective(45, (display[0] / display[1]), 0.1, 100.0)
-        glMatrixMode(GL_MODELVIEW)
-        glLoadIdentity()
-        glTranslatef(0, -3, zoom)
-        glRotatef(view_rot_x, 1, 0, 0)
-        glRotatef(view_rot_y, 0, 1, 0)
+    # ------------------------------------------------------------------
+    # Simulation tick
+    # ------------------------------------------------------------------
+    def _tick(self) -> None:
+        if self.finished:
+            self.timer.stop()
+            return
 
-        # Grid floor
-        glBegin(GL_LINES)
-        glColor3f(*COL_GRID)
-        half = max(rows, cols)
-        for i in range(-half, half + 1):
-            glVertex3f(-half, 0, i)
-            glVertex3f(half, 0, i)
-            glVertex3f(i, 0, -half)
-            glVertex3f(i, 0, half)
-        glEnd()
+        trace = self.engine.decide(self.world, PROFILE, trace_id=f"viz_{self.step}")
+        sel_id = trace.get("selected")
 
-        # Draw maze cells (centered)
-        ox = -cols / 2.0
-        oz = -rows / 2.0
-        for r in range(rows):
-            for c in range(cols):
-                x = ox + c
-                z = oz + r
-                sym = maze[r][c]
-                if sym == "#":
-                    glPushMatrix()
-                    glTranslatef(x, 0.5, z)
-                    draw_cube(*COL_WALL, size=0.85)
-                    glPopMatrix()
-                elif sym == "E":
-                    glPushMatrix()
-                    glTranslatef(x, 0.25, z)
-                    draw_cube(*COL_EXIT, size=0.7)
-                    glPopMatrix()
+        if sel_id is None:
+            self.finished = True
+            self.timer.stop()
+            self.lbl_status.setText(
+                f"FAIL-SAFE at {self.world.context['agent_pos']}: "
+                f"{trace['fail_safe'].get('message', 'no feasible action')}"
+            )
+            self._render()
+            self._update_hud(trace)
+            return
 
-        # Draw path trail
-        for pos in path[:-1]:
+        sel = next(c for c in trace["candidates"] if c.get("action_id") == sel_id)
+        self.current_trace = trace
+        self.selected_candidate = sel
+
+        # Apply to real world
+        apply_candidate(self.world, candidate_action(sel))
+        self.path.append(tuple(self.world.context["agent_pos"]))
+        self.step += 1
+
+        pos = self.world.context["agent_pos"]
+        if pos == self.exit_pos:
+            self.finished = True
+            self.timer.stop()
+            self.lbl_status.setText(
+                f"ANYA REACHED THE EXIT at {pos} in {self.step} steps!"
+            )
+            self._render()
+            self._update_hud(trace)
+            return
+
+        self._render()
+        self._update_hud(trace)
+
+    # ------------------------------------------------------------------
+    # Rendering (PyGame off-screen -> QImage -> QLabel)
+    # ------------------------------------------------------------------
+    def _render(self) -> None:
+        s = self.surface
+        s.fill((10, 10, 16))
+
+        # Draw floor with subtle shading
+        for r in range(self.rows):
+            for c in range(self.cols):
+                x = 20 + c * CELL_SIZE
+                y = 20 + r * CELL_SIZE
+                shade = COL_FLOOR if (r + c) % 2 == 0 else COL_FLOOR_SHADE
+                pygame.draw.rect(s, shade, (x, y, CELL_SIZE, CELL_SIZE))
+                # slight bevel for 3D effect
+                pygame.draw.line(s, (255, 255, 255, 40), (x, y), (x + CELL_SIZE - 1, y), 1)
+                pygame.draw.line(s, (255, 255, 255, 40), (x, y), (x, y + CELL_SIZE - 1), 1)
+
+        # Draw walls with 3D bevel (top light, side dark)
+        for r in range(self.rows):
+            for c in range(self.cols):
+                if self.maze[r][c] == "#":
+                    x = 20 + c * CELL_SIZE
+                    y = 20 + r * CELL_SIZE
+                    # top face
+                    pygame.draw.rect(s, COL_WALL_TOP, (x + 2, y + 2, CELL_SIZE - 4, CELL_SIZE - 4))
+                    # side bevel (right + bottom) for depth
+                    pygame.draw.line(s, COL_WALL_SIDE, (x + CELL_SIZE - 2, y + 2),
+                                     (x + CELL_SIZE - 2, y + CELL_SIZE - 2), 3)
+                    pygame.draw.line(s, COL_WALL_SIDE, (x + 2, y + CELL_SIZE - 2),
+                                     (x + CELL_SIZE - 2, y + CELL_SIZE - 2), 3)
+                    # highlight top-left edge
+                    pygame.draw.line(s, COL_WALL_HIGHL, (x + 2, y + 2),
+                                     (x + CELL_SIZE - 3, y + 2), 2)
+                    pygame.draw.line(s, COL_WALL_HIGHL, (x + 2, y + 2),
+                                     (x + 2, y + CELL_SIZE - 3), 2)
+
+        # Draw path taken (dimmed trail)
+        for pos in self.path[:-1]:
             r, c = pos
-            x = ox + c
-            z = oz + r
-            glPushMatrix()
-            glTranslatef(x, 0.05, z)
-            draw_cube(*COL_PATH, size=0.5)
-            glPopMatrix()
+            x = 20 + c * CELL_SIZE + CELL_SIZE // 4
+            y = 20 + r * CELL_SIZE + CELL_SIZE // 4
+            pygame.draw.rect(s, COL_PATH_DIM, (x, y, CELL_SIZE // 2, CELL_SIZE // 2))
 
-        # Draw agent
-        ar, ac = world.context["agent_pos"]
-        ax = ox + ac
-        az = oz + ar
-        glPushMatrix()
-        glTranslatef(ax, 0.45, az)
-        draw_cube(*COL_AGENT, size=0.6)
-        glPopMatrix()
+        # Draw exit with glow
+        er, ec = self.exit_pos
+        ex = 20 + ec * CELL_SIZE
+        ey = 20 + er * CELL_SIZE
+        glow = pygame.Surface((CELL_SIZE, CELL_SIZE), pygame.SRCALPHA)
+        pygame.draw.circle(glow, COL_EXIT_GLOW + (120,), (CELL_SIZE // 2, CELL_SIZE // 2), CELL_SIZE // 2 - 4)
+        s.blit(glow, (ex, ey))
+        pygame.draw.rect(s, COL_EXIT, (ex + 6, ey + 6, CELL_SIZE - 12, CELL_SIZE - 12), border_radius=6)
+        exit_txt = self.font_big.render("E", True, (40, 40, 40))
+        s.blit(exit_txt, (ex + CELL_SIZE // 2 - 6, ey + CELL_SIZE // 2 - 8))
 
-        # Direction indicator (line from prev to current)
-        if len(path) >= 2:
-            pr, pc = path[-2]
-            px = ox + pc
-            pz = oz + pr
-            glBegin(GL_LINES)
-            glColor3f(1, 1, 1)
-            glVertex3f(px, 0.5, pz)
-            glVertex3f(ax, 0.5, az)
-            glEnd()
+        # Draw ANYA (agent) as a shaded circle with direction indicator
+        ar, ac = self.world.context["agent_pos"]
+        ax = 20 + ac * CELL_SIZE
+        ay = 20 + ar * CELL_SIZE
+        cx = ax + CELL_SIZE // 2
+        cy = ay + CELL_SIZE // 2
+        radius = CELL_SIZE // 3
+        # shadow
+        pygame.draw.circle(s, COL_AGENT_SHAD, (cx + 4, cy + 4), radius)
+        # body
+        pygame.draw.circle(s, COL_AGENT, (cx, cy), radius)
+        # highlight for 3D sphere look
+        pygame.draw.circle(s, (255, 180, 180), (cx - radius // 3, cy - radius // 3), radius // 3)
 
-        draw_ui_overlay(display)
-        pygame.display.flip()
+        # Direction indicator (small triangle pointing last move)
+        if len(self.path) >= 2:
+            prev = self.path[-2]
+            dr = ar - prev[0]
+            dc = ac - prev[1]
+            if dr == -1: tip = (cx, cy - radius)
+            elif dr == 1: tip = (cx, cy + radius)
+            elif dc == -1: tip = (cx - radius, cy)
+            elif dc == 1: tip = (cx + radius, cy)
+            else: tip = (cx, cy)
+            pygame.draw.line(s, (255, 255, 255), (cx, cy), tip, 3)
+
+        # HUD overlay on the canvas surface
+        hud = pygame.Surface((self.maze_w + 40, 120), pygame.SRCALPHA)
+        hud.fill(COL_HUD_BG)
+        pygame.draw.rect(hud, (80, 80, 100), (0, 0, self.maze_w + 40, 120), 2)
+
+        title = self.font_big.render("ANYA — Spaciotemporal Maze Navigation", True, COL_HUD_TEXT)
+        hud.blit(title, (10, 6))
+
+        pos_txt = self.font.render(f"Position: {self.world.context['agent_pos']}   Exit: {self.exit_pos}", True, COL_HUD_TEXT)
+        hud.blit(pos_txt, (10, 34))
+
+        step_txt = self.font.render(f"Step: {self.step}", True, COL_HUD_TEXT)
+        hud.blit(step_txt, (300, 34))
+
+        if self.selected_candidate is not None:
+            sel = self.selected_candidate
+            act_txt = self.font.render(f"Selected: {sel['action_id']}", True, COL_HUD_GOOD)
+            hud.blit(act_txt, (10, 56))
+            cost_txt = self.font.render(f"Cost: {sel.get('cost', 0):.4f}   Violation: {sel.get('total_violation', 0):.4f}", True, COL_HUD_TEXT)
+            hud.blit(cost_txt, (250, 56))
+            proj_txt = self.font.render(f"Projection confidence: {sel.get('projection_confidence', 0):.2f}", True, COL_HUD_TEXT)
+            hud.blit(proj_txt, (500, 56))
+        else:
+            idle = self.font.render("Waiting to start…", True, (150, 150, 160))
+            hud.blit(idle, (10, 56))
+
+        s.blit(hud, (0, self.maze_h + 20))
+
+        # Convert to QImage and show
+        data = pygame.image.tostring(s, "RGBA")
+        img = QImage(data, s.get_width(), s.get_height(), QImage.Format_RGBA8888)
+        pix = QPixmap.fromImage(img)
+        self.canvas.setPixmap(pix)
+
+    # ------------------------------------------------------------------
+    # HUD text panel (PySide6 side panel)
+    # ------------------------------------------------------------------
+    def _update_hud(self, trace) -> None:
+        pos = self.world.context["agent_pos"]
+        self.lbl_pos.setText(f"Position: {pos}   Exit: {self.exit_pos}")
+        self.lbl_step.setText(f"Step: {self.step}")
+
+        if trace is None:
+            self.lbl_action.setText("Selected: —")
+            self.lbl_reason.setText("Reason: —")
+            self.lbl_cost.setText("Cost: —")
+            self.lbl_viol.setText("Violation: —")
+            self.txt_candidates.setPlainText("Press Play or Step to begin ANYA's navigation.")
+            return
+
+        sel = self.selected_candidate
+        if sel is not None:
+            self.lbl_action.setText(f"Selected: {sel['action_id']}")
+            self.lbl_cost.setText(f"Cost: {sel.get('cost', 0):.4f}")
+            self.lbl_viol.setText(f"Violation: {sel.get('total_violation', 0):.4f}")
+        else:
+            self.lbl_action.setText("Selected: FAIL-SAFE")
+            self.lbl_cost.setText("Cost: —")
+            self.lbl_viol.setText("Violation: —")
+
+        reason = trace.get("reason", "")
+        self.lbl_reason.setText(f"Reason: {reason}")
+
+        # Candidate list
+        lines = []
+        lines.append("Candidates evaluated this step:")
+        lines.append("-" * 44)
+        for c in trace.get("candidates", []):
+            status = "FEASIBLE" if c.get("feasible") else "REJECTED"
+            marker = ">>> " if c.get("action_id") == trace.get("selected") else "    "
+            rej = f"  [rejected: {c.get('rejection_reason')}]" if c.get("rejection_reason") else ""
+            lines.append(
+                f"{marker}{c.get('action_id'):<14} {status:<10} "
+                f"cost={c.get('cost', 0):.4f} viol={c.get('total_violation', 0):.4f}{rej}"
+            )
+        if trace.get("fail_safe"):
+            fs = trace["fail_safe"]
+            lines.append("")
+            lines.append(f"Fail-safe: {fs.get('message', '')}")
+        self.txt_candidates.setPlainText("\n".join(lines))
+
+
+def main() -> None:
+    app = QApplication(sys.argv)
+    win = MazeVisualizer()
+    win.show()
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":
