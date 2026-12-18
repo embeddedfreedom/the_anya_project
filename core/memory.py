@@ -43,12 +43,6 @@ class Episode:
     decision_trace_id: str = ""
     learning_weight: float = 1.0
     supersedes: str | None = None
-    # Hardening diagnostics (Section 19).
-    projection_depth: int = 0
-    decision_latency_ms: float = 0.0
-    transpo_hits: int = 0
-    projection_count: int = 0
-    budget_exhausted: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -809,11 +803,13 @@ class MemorySystem:
         )
         self._evicted_count = 0
 
-    def _evict_if_needed(self) -> None:
-        """Evict oldest episodes when the cap is exceeded (hardening)."""
+    def _evict_if_needed(self) -> bool:
+        """Evict expired/oldest episodes; return True if anything was removed."""
+        evicted = False
         while len(self.episodes) > self.max_episodes:
-            removed = self.episodes.pop(0)
+            self.episodes.pop(0)
             self._evicted_count += 1
+            evicted = True
         if self.max_episode_age_seconds is not None:
             now = time.time()
             cutoff = now - self.max_episode_age_seconds
@@ -823,7 +819,9 @@ class MemorySystem:
                     surviving.append(ep)
                 else:
                     self._evicted_count += 1
+                    evicted = True
             self.episodes = surviving
+        return evicted
 
     def _update_models_from_episode(self, episode: Episode) -> None:
         for observation in episode.agent_observations:
@@ -860,17 +858,20 @@ class MemorySystem:
     def add_episode(self, episode: Episode) -> None:
         self.episodes.append(episode)
         self._update_models_from_episode(episode)
-        # Incremental index update instead of full rebuild (hardening).
-        self.index.add_episode(episode)
-        self._evict_if_needed()
+        # Incremental index update while nothing is evicted; rebuild on
+        # eviction so postings/co-occurrence never retain evicted episodes.
+        if self._evict_if_needed():
+            self.index.rebuild(self.episodes)
+        else:
+            self.index.add_episode(episode)
 
     def add_episodes(self, episodes: list[Episode]) -> None:
         for episode in episodes:
             self.episodes.append(episode)
             self._update_models_from_episode(episode)
         # Single rebuild after batch load is cheaper than N incremental adds.
-        self.index.rebuild(self.episodes)
         self._evict_if_needed()
+        self.index.rebuild(self.episodes)
 
     def stats(self) -> dict[str, Any]:
         """Return memory diagnostics (hardening)."""

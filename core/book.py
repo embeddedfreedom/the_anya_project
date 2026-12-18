@@ -123,7 +123,11 @@ class ObjectBook:
         self.concepts[concept.name] = concept
 
     def active_concepts(self) -> list[Concept]:
-        return [c for c in self.concepts.values() if c.status in ("active", "provisional")]
+        return [
+            c
+            for c in self.concepts.values()
+            if c.status in ("active", "provisional") and not c.is_expired()
+        ]
 
     def classify(self, obj: Object) -> MatchResult:
         """Match an object against active/provisional concepts (Section 6.3)."""
@@ -131,6 +135,8 @@ class ObjectBook:
 
         for concept in self.concepts.values():
             if concept.status not in ("active", "provisional"):
+                continue
+            if concept.is_expired():
                 continue
             confidence = self._combined_confidence(obj, concept)
             if confidence >= concept.min_confidence:
@@ -148,6 +154,8 @@ class ObjectBook:
             top_conf = candidates[0][1]
             second_conf = candidates[1][1]
             if top_conf - second_conf < 0.05:
+                candidates[0][0].record_dispute()
+                candidates[1][0].record_dispute()
                 return MatchResult(
                     status="DISPUTED",
                     candidates=[(c.name, conf) for c, conf in candidates[:2]],
@@ -155,6 +163,7 @@ class ObjectBook:
                 )
 
         top_concept, top_conf = candidates[0]
+        top_concept.record_match()
         alternatives = [(c.name, conf) for c, conf in candidates[1:3]]
         return MatchResult(
             status="MATCH",
@@ -238,6 +247,12 @@ class ObjectBook:
         """
         if not concept.behavioral_signature and not concept.affordance_match:
             return 0.0
+        try:
+            weight = max(0.0, min(1.0, float(concept.behavioral_weight)))
+        except (TypeError, ValueError):
+            weight = 0.0
+        if weight <= 0.0:
+            return 0.0
 
         # Check affordance requirements: object must have all required affordances.
         if concept.affordance_match:
@@ -260,10 +275,10 @@ class ObjectBook:
 
         if not concept.behavioral_signature:
             # Only affordance match, no signature to compare.
-            return 0.5 if concept.behavioral_weight > 0.0 else 0.0
+            return 0.5 * weight
 
         # Compute simple overlap score between object behavior and concept template.
-        matches = 0
+        matches = 0.0
         total = 0
         for key, template_val in concept.behavioral_signature.items():
             total += 1
@@ -272,17 +287,17 @@ class ObjectBook:
                 # Numeric closeness.
                 try:
                     if float(obj_val) == float(template_val):
-                        matches += 1
+                        matches += 1.0
                     elif abs(float(obj_val) - float(template_val)) <= 0.1:
                         matches += 0.5
                 except (TypeError, ValueError):
                     if str(obj_val) == str(template_val):
-                        matches += 1
+                        matches += 1.0
 
         if total == 0:
             return 0.0
         overlap = matches / total
-        return overlap * concept.behavioral_weight
+        return max(0.0, min(1.0, overlap * weight))
 
     def record_version(
         self,

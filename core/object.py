@@ -21,6 +21,13 @@ MAX_METADATA_KEYS = 4096
 MAX_AFFORDANCES_PER_OBJECT = 64
 
 
+def _cap_mapping(mapping: dict[Any, Any], limit: int) -> dict[Any, Any]:
+    """Keep at most ``limit`` entries without assuming comparable keys."""
+    if len(mapping) <= limit:
+        return mapping
+    return dict(list(mapping.items())[:limit])
+
+
 @dataclass
 class Object:
     id: str
@@ -65,18 +72,14 @@ class Object:
         if not self.id:
             self.id = "unnamed_object"
         self.id = str(self.id)[:MAX_OBJECT_ID_LENGTH]
-        if len(self.domain_state) > MAX_DOMAIN_STATE_KEYS:
-            items = sorted(self.domain_state.items())[:MAX_DOMAIN_STATE_KEYS]
-            self.domain_state = dict(items)
-        if len(self.signature) > MAX_SIGNATURE_CHANNELS_PER_OBJECT:
-            items = sorted(self.signature.items())[:MAX_SIGNATURE_CHANNELS_PER_OBJECT]
-            self.signature = dict(items)
-        if len(self.signature_valid) > MAX_SIGNATURE_CHANNELS_PER_OBJECT:
-            items = sorted(self.signature_valid.items())[:MAX_SIGNATURE_CHANNELS_PER_OBJECT]
-            self.signature_valid = dict(items)
-        if len(self.relations) > MAX_RELATIONS_PER_OBJECT:
-            items = sorted(self.relations.items())[:MAX_RELATIONS_PER_OBJECT]
-            self.relations = dict(items)
+        self.domain_state = _cap_mapping(self.domain_state, MAX_DOMAIN_STATE_KEYS)
+        self.signature = _cap_mapping(
+            self.signature, MAX_SIGNATURE_CHANNELS_PER_OBJECT
+        )
+        self.signature_valid = _cap_mapping(
+            self.signature_valid, MAX_SIGNATURE_CHANNELS_PER_OBJECT
+        )
+        self.relations = _cap_mapping(self.relations, MAX_RELATIONS_PER_OBJECT)
         if len(self.actions_allowed) > MAX_ACTIONS_ALLOWED:
             self.actions_allowed = self.actions_allowed[:MAX_ACTIONS_ALLOWED]
         if len(self.intentions) > MAX_INTENTIONS_PER_OBJECT:
@@ -87,9 +90,7 @@ class Object:
             self.constraints = self.constraints[:MAX_CONSTRAINTS_PER_OBJECT]
         if len(self.attachments) > MAX_ATTACHMENTS_PER_OBJECT:
             self.attachments = self.attachments[:MAX_ATTACHMENTS_PER_OBJECT]
-        if len(self.metadata) > MAX_METADATA_KEYS:
-            items = sorted(self.metadata.items())[:MAX_METADATA_KEYS]
-            self.metadata = dict(items)
+        self.metadata = _cap_mapping(self.metadata, MAX_METADATA_KEYS)
         if len(self.affordances) > MAX_AFFORDANCES_PER_OBJECT:
             self.affordances = self.affordances[:MAX_AFFORDANCES_PER_OBJECT]
         # Clamp threat and predictability to [0, 1].

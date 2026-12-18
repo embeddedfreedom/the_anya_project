@@ -405,17 +405,37 @@ def _extract_envelope_records(
             raise PersistenceError(
                 message, critical=critical, path=path
             )
+        if len(records) > MAX_RECORDS_PER_FILE:
+            _quarantine(
+                path,
+                f"records exceed {MAX_RECORDS_PER_FILE}; truncated",
+            )
+            records = records[:MAX_RECORDS_PER_FILE]
         return records
     # Legacy v1 layout (pre-envelope) accepted for migration-free loading.
     if legacy_key is not None:
         legacy = payload.get(legacy_key)
         if isinstance(legacy, dict):
-            return [
+            records = [
                 {"name": name, **data} if isinstance(data, dict) else data
                 for name, data in legacy.items()
             ]
+            if len(records) > MAX_RECORDS_PER_FILE:
+                _quarantine(
+                    path,
+                    f"records exceed {MAX_RECORDS_PER_FILE}; truncated",
+                )
+                records = records[:MAX_RECORDS_PER_FILE]
+            return records
         if isinstance(legacy, list):
-            return list(legacy)
+            records = list(legacy)
+            if len(records) > MAX_RECORDS_PER_FILE:
+                _quarantine(
+                    path,
+                    f"records exceed {MAX_RECORDS_PER_FILE}; truncated",
+                )
+                records = records[:MAX_RECORDS_PER_FILE]
+            return records
     if legacy_key is None:
         return [payload]
     return []
@@ -674,10 +694,9 @@ def _load_jsonl_records(
         ) from exc
 
     with fh:
-        lines_processed = 0
         for line_number, raw_line in enumerate(fh, start=1):
-            # Hardening: cap lines processed per file.
-            if lines_processed >= MAX_JSONL_LINES:
+            # Hardening: stop scanning once caps are reached.
+            if line_number > MAX_JSONL_LINES:
                 corrupted += 1
                 _quarantine(
                     path,
@@ -685,9 +704,17 @@ def _load_jsonl_records(
                     line=line_number,
                     corruption_log=corruption_log,
                 )
+                break
+            if len(raw_line.encode("utf-8", errors="replace")) > MAX_RECORD_SIZE_BYTES:
+                corrupted += 1
+                _quarantine(
+                    path,
+                    f"line {line_number}: record exceeds {MAX_RECORD_SIZE_BYTES} bytes",
+                    line=line_number,
+                    corruption_log=corruption_log,
+                )
                 continue
             line = raw_line.strip()
-            lines_processed += 1
             if not line:
                 continue
             try:
@@ -748,6 +775,15 @@ def _load_jsonl_records(
                     corruption_log=corruption_log,
                 )
                 continue
+            if len(records) >= MAX_RECORDS_PER_FILE:
+                corrupted += 1
+                _quarantine(
+                    path,
+                    f"line {line_number}: file exceeds {MAX_RECORDS_PER_FILE} records",
+                    line=line_number,
+                    corruption_log=corruption_log,
+                )
+                break
             records.append(record)
 
     if stats is not None:
