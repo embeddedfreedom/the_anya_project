@@ -11,6 +11,11 @@ A walkthrough of ANYA's terrain bucket demonstration (`demos/terrain_bucket_demo
 on `master`): classical shape recognition, unknown-bucket clustering, and
 one-shot human teaching of the concept "mountain".
 
+**Domain maturity:** This is a **reference implementation** proving that ANYA's
+core is domain-neutral. It is **not a hardened production system** — it
+demonstrates the framework's ability to do classical shape recognition and
+one-shot teaching, not production-grade terrain perception.
+
 To run the demo:
 
 ```bash

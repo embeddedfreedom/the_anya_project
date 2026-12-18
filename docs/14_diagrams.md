@@ -10,6 +10,11 @@
 ASCII diagrams of ANYA's architecture, data flow, and decision cycle. All
 diagrams are text-based so they render in any terminal or Markdown viewer.
 
+**Domain maturity:** The example inputs shown in these diagrams (chess FEN,
+maze arrays, AV scenes, terrain contours) come from the **reference domain
+profiles** under `domains/<name>/`, which are **proof-of-concept
+implementations** — not hardened production systems.
+
 ---
 
 ## Diagram 1 — The five blocks at a glance
@@ -17,7 +22,7 @@ diagrams are text-based so they render in any terminal or Markdown viewer.
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
 │                         RAW WORLD INPUT                              │
-│  (FEN string, maze array, terrain contour, scheduling job list, ...) │
+│  (FEN string, maze array, terrain contour, ...) │
 └─────────────────────────────────────────────────────────────────────┘
                               │
                               ▼

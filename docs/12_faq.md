@@ -31,13 +31,13 @@ and explainable.
 
 It means ANYA is not tied to one sensory modality. It works equally well
 with text (FEN chess strings), grids (mazes), contours (terrain shapes),
-and structured data (scheduling jobs). There is no vision, audio, or camera
+and structured data. There is no vision, audio, or camera
 dependency.
 
 ### Q: Is ANYA a chess engine?
 
 No. Chess is one reference domain among several. ANYA's core is
-domain-neutral; chess, AV, Go, tic-tac-toe, and scheduling are all just
+domain-neutral; chess, AV, Go, tic-tac-toe are all just
 `DomainProfile` extensions of the same engine.
 
 ### Q: Why no neural networks / LLMs / embeddings?
@@ -185,12 +185,10 @@ See `04_building_a_domain.md` for the complete step-by-step guide.
 
 ### Q: Which domains exist?
 
-- **scheduling** — built-in entry point (`main.py`).
 - **chess** — implemented under `domains/chess/` (`05_chess_example.md`).
 - **maze** — implemented under `domains/maze/` (`06_maze_example.md`, plus optional GUI `visualize_maze.py`).
 - **terrain** — bucket demo under `demos/terrain_bucket_demo.py` (`07_terrain_example.md`).
-- **AV** — autonomous vehicle reference profile (`domains/av/`).
-- **Go** — reference profile (`domains/go/`).
+- **AV** — autonomous vehicle reference profile (`domains/av/`). Includes working collision avoidance, speed limit, traffic light, and comfort constraints.
 - **tic-tac-toe** — reference profile (`domains/tictactoe/`).
 
 ### Q: Can I run two domains at once?
@@ -198,13 +196,31 @@ See `04_building_a_domain.md` for the complete step-by-step guide.
 Not in a single `ThoughtEngine` instance — each engine is bound to one
 `DomainProfile`. Create two engines (one per domain) if you need both.
 
+### Q: Are the domains (chess, maze, AV, tic-tac-toe) hardened production systems?
+
+**No.** Every domain profile under `domains/<name>/` is a **reference
+implementation** created to prove ANYA's domain-neutrality — that the same
+five core blocks (Reader, Object Book, Thought Copy, Thought Engine, Memory
+& Teaching) can be applied to any problem area without editing `core/`.
+
+The **core engine** (`core/`) is the hardened, domain-neutral component. Each
+domain is a **proof-of-concept**: chess demonstrates turn-based board games,
+maze demonstrates grid navigation, AV demonstrates continuous-time physical
+control, and tic-tac-toe demonstrates a simple grid game. None of them are
+production-grade chess engines, navigation systems, autonomous vehicles, or
+game-playing AIs.
+
+If you want to use ANYA in production for a specific domain, you should
+harden that domain's `DomainProfile` implementation (constraints, fail-safe,
+edge cases, performance tuning) to your requirements.
+
 ---
 
 ## Performance and limits
 
 ### Q: How fast is ANYA?
 
-The scheduling sanity test runs in under a millisecond per decision.
+The chess sanity test runs in under a millisecond per decision.
 Projection cost scales with `horizon × candidates × steps`. See
 `13_performance.md` for details.
 

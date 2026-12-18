@@ -12,6 +12,11 @@ on `master` under `domains/chess/`. No AI is involved —
 just deterministic move generation, Thought Copy projection, and constraint
 evaluation.
 
+**Domain maturity:** This is a **reference implementation** proving that ANYA's
+core is domain-neutral. It is **not a hardened chess engine** — it demonstrates
+the framework's ability to model a turn-based board game, not production-grade
+chess play.
+
 Assumes you have read `01_introduction.md` and `02_architecture.md`.
 
 ## What chess looks like in ANYA

@@ -11,7 +11,11 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
-"""AV fail-safe: controlled stop in current lane (Section 19.5)."""
+"""AV fail-safe: controlled stop in current lane (Section 19.5).
+
+Applies a controlled stop to the ego vehicle: zero velocity, hazard lights,
+and a message indicating human handover after 10 seconds stopped.
+"""
 
 from typing import Any
 
@@ -19,11 +23,25 @@ from core.copy import WorldState
 
 
 def controlled_stop(world: WorldState) -> dict[str, Any]:
+    """Bring the ego vehicle to a controlled stop.
+
+    Mutates the provided (Thought Copy) world: sets ego velocity to zero
+    and status to "stopped".  Returns a fail-safe result dict.
+    """
+    ego_id = world.context.get("ego_id", "ego")
+    ego = world.objects.get(ego_id)
+    if ego is not None and ego.kinematics is not None:
+        ego.kinematics["velocity"] = (0.0, 0.0)
+        ego.domain_state["status"] = "stopped"
+
     return {
         "invoked": True,
         "hook": "controlled_stop",
         "result": "controlled_stop",
-        "message": "controlled stop in current lane, hazard lights, "
-                   "human handover after 10 s stopped",
+        "message": (
+            "controlled stop in current lane, hazard lights, "
+            "human handover after 10 s stopped"
+        ),
         "side_to_move": world.context.get("side_to_move", "unknown"),
+        "ego_id": ego_id,
     }

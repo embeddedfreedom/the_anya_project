@@ -17,15 +17,13 @@ Usage:
 
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py <domain>
 
-Supported domains: chess, maze, tictactoe, go, av, scheduling
+Supported domains: chess, maze, tictactoe, av
 
 Examples:
 
     python3 run_domain.py chess
     python3 run_domain.py maze
     python3 run_domain.py tictactoe
-    python3 run_domain.py go
-    python3 run_domain.py scheduling
     python3 run_domain.py av
 """
 
@@ -44,9 +42,7 @@ DOMAIN_MODULES = {
     "chess": "domains.chess",
     "maze": "domains.maze",
     "tictactoe": "domains.tictactoe",
-    "go": "domains.go",
     "av": "domains.av",
-    "scheduling": "domains.scheduling",
 }
 
 
@@ -57,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "domain",
         choices=sorted(DOMAIN_MODULES),
-        help="Domain to run (chess, maze, tictactoe, go, av, scheduling).",
+        help="Domain to run (chess, maze, tictactoe, av).",
     )
     parser.add_argument(
         "--horizon",

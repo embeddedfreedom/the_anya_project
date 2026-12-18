@@ -6,12 +6,12 @@
     <link rel="icon" type="image/png" href="../embeddedfreedom.png?v=1">
     <link rel="apple-touch-icon" href="../embeddedfreedom.png?v=1">
     <title>ANYA — Classical Spatiotemporal Reasoning — Embedded Freedom</title>
-    <meta name="description" content="ANYA is a dependency-free, classical thinking framework: five blocks (Reader, Object Book, Thought Copy, Thought Engine, Memory &amp; Teaching), no neural networks, no LLMs, no gradients. Runs chess, maze, AV, Go, scheduling, tic-tac-toe.">
+    <meta name="description" content="ANYA is a dependency-free, classical thinking framework: five blocks (Reader, Object Book, Thought Copy, Thought Engine, Memory &amp; Teaching), no neural networks, no LLMs, no gradients. Runs chess, maze, AV, tic-tac-toe.">
     <link rel="canonical" href="https://embeddedfreedom.dev/anya/">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://embeddedfreedom.dev/anya/">
     <meta property="og:title" content="ANYA — Classical Spatiotemporal Reasoning — Embedded Freedom">
-    <meta property="og:description" content="A domain-independent thinking framework. Five core blocks, explainable DecisionTraces, runnable domains: chess, maze, AV, Go, scheduling, tic-tac-toe.">
+    <meta property="og:description" content="A domain-independent thinking framework. Five core blocks, explainable DecisionTraces, runnable domains: chess, maze, AV, tic-tac-toe.">
     <meta property="og:site_name" content="Embedded Freedom">
     <meta name="twitter:card" content="summary">
     <meta name="twitter:title" content="ANYA — Classical Spatiotemporal Reasoning — Embedded Freedom">
@@ -53,7 +53,7 @@
             <div class="diagram">
 <pre>
 RAW WORLD INPUT
-   (FEN string, maze array, terrain contour, scheduling job list, AV scene)
+   (FEN string, maze array, terrain contour, AV scene)
           │
           ▼
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -181,13 +181,6 @@ Real world is NEVER modified. All changes happen on the Thought Copy.
                     <code>python3 domains/av/run.py</code>
                 </div>
                 <div class="domain-card">
-                    <span class="tag">scheduling</span>
-                    <h3>Scheduling</h3>
-                    <p>Job/resource scheduling with deadlines, reassignment candidates, and
-                       constraint-weighted cost.</p>
-                    <code>python3 domains/scheduling/run.py</code>
-                </div>
-                <div class="domain-card">
                     <span class="tag">tictactoe</span>
                     <h3>Tic-Tac-Toe</h3>
                     <p>Full runnable showcase with tests on a 3x3 grid.</p>
@@ -196,9 +189,14 @@ Real world is NEVER modified. All changes happen on the Thought Copy.
             </div>
             <p style="font-size:0.86rem;color:var(--ink-soft);margin-top:16px">
                 <strong>Reference profiles (lightweight, no dedicated test suite yet):</strong>
-                <code>av</code> runs through <code>ThoughtEngine</code> with an ego-vehicle scene;
-                <code>go</code> is a compact grid reference profile. Both are minimal compared to the
+                <code>av</code> runs through <code>ThoughtEngine</code> with an ego-vehicle scene; it is minimal compared to the
                 full showcases above.
+            </p>
+            <p style="font-size:0.82rem;color:var(--ink-soft);margin-top:8px">
+                <strong>Domain maturity:</strong> All domain profiles (chess, maze, AV, tic-tac-toe) are
+                reference implementations proving ANYA's domain-neutrality — they are
+                <strong>not hardened production systems</strong>. The core engine is the
+                hardened component; each domain is a proof-of-concept.
             </p>
         </section>
 
@@ -278,8 +276,7 @@ Real world is NEVER modified. All changes happen on the Thought Copy.
                 <li>Mode fallback graphs + fail-safe hooks + full <strong>DecisionTrace</strong> auditability
                     (<code>core/mode.py</code>, <code>trace/log.py</code>)</li>
                 <li>Pluggable <code>DomainProfile</code> contracts spanning continuous physics (<code>av</code>),
-                grid navigation (<code>maze</code>), turn-based games (<code>chess</code>, <code>tictactoe</code>, <code>go</code>),
-                and non-physical scheduling (<code>scheduling</code>).</li>
+                grid navigation (<code>maze</code>), turn-based games (<code>chess</code>, <code>tictactoe</code>).</li>
             </ul>
             <p style="font-size:0.86rem;color:var(--ink-soft)">
                 ANYA is classical, symbolic, and domain-bounded — not AGI, not neuro-symbolic, not a neural-vision-plus-reasoner hybrid.
@@ -334,11 +331,7 @@ maze:         normal ──► recovery ──► freeze_at_position (fail-safe)
 
 av:           normal ──► recovery ──► controlled_stop (fail-safe)
 
-scheduling:   normal ──► recovery ──► (domain hook)
-
 tictactoe:    normal ──► recovery ──► (domain hook)
-
-go:           normal ──► recovery ──► (domain hook)
 
 Rule: a mode can only transition to modes in its allowed_transitions list.
 If no mode has a feasible candidate, the domain's fail-safe hook runs.
@@ -356,7 +349,6 @@ anya/
 ├── README.md
 ├── anya.css             this website's stylesheet
 ├── index.html           this page (served at /anya/)
-├── main.py              sanity test (scheduling domain)
 ├── run_domain.py        single-command launcher for any domain
 ├── core/                BLOCKS 1-5 (domain-neutral)
 │   ├── reader.py        Block 1 — perception
@@ -379,9 +371,7 @@ anya/
 ├── domains/             one folder per domain model
 │   ├── av/              continuous-time AV (0.1 s steps)
 │   ├── chess/           board geometry + 2-ply projection
-│   ├── go/              compact reference profile
 │   ├── maze/            grid navigation + BFS topology
-│   ├── scheduling/      jobs + resources + deadlines
 │   └── tictactoe/       3x3 grid showcase
 ├── demos/               one-shot terrain bucket demo
 ├── tests/               168 unit tests, all passing
@@ -427,9 +417,13 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t 
             <h2>Honest assessment — why this is not bullshit</h2>
             <ul>
                 <li><strong>It actually runs and passes tests.</strong> ~168 passing unit tests, a clean 5-block core
-                    (<code>core/</code>), and 6+ working domains (<code>scheduling</code>, <code>chess</code>, <code>maze</code>,
-                    <code>tictactoe</code>, <code>av</code>, <code>go</code>) plus the one-shot
+                    (<code>core/</code>), and 5+ working domains (<code>chess</code>, <code>maze</code>,
+                    <code>tictactoe</code>, <code>av</code>) plus the one-shot
                     <code>terrain_bucket_demo.py</code> — all deterministic in pure Python. No manifesto, no buzzwords.</li>
+                <li><strong>Domain maturity:</strong> The domain profiles (chess, maze, AV, tic-tac-toe) are
+                    <strong>reference implementations</strong> created to prove ANYA's domain-neutrality — they are
+                    <strong>not hardened production systems</strong>. The core engine is the hardened component;
+                    each domain is a proof-of-concept showing how the same framework applies to a different problem area.</li>
                 <li><strong>It solves a real pain point in modern AI.</strong> LLMs / deep RL struggle with hard physical
                     and temporal constraints, hallucination, data hunger, and opaque decisions. ANYA takes the opposite,
                     principled stance: <strong>explicit world state + bounded working memory + isolated Thought Copy

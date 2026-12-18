@@ -95,31 +95,31 @@ class WorldPersistenceTests(unittest.TestCase):
 
     def test_save_and_load_world_roundtrip(self) -> None:
         obj = Object(
-            id="job_A",
-            class_name="job",
-            domain_state={"resource": "R1", "start": 7, "duration": 4, "deadline": 10},
+            id="wp_e2",
+            class_name="white_pawn",
+            domain_state={"symbol": "P", "color": "white", "square": "e2"},
         )
         world = WorldState(
             world_id="world_0",
             step=0,
             time_step=1.0,
             timestamp=0.0,
-            domain="scheduling",
-            time_model="event",
+            domain="chess",
+            time_model="discrete",
             mode="normal",
-            objects={"job_A": obj},
+            objects={"wp_e2": obj},
             goals=[
                 Goal(
                     id="goal_1",
-                    description="meet deadlines",
+                    description="checkmate the opponent",
                     mode="normal",
-                    success_condition="all jobs meet deadlines",
+                    success_condition="opponent has no legal move and is in check",
                 )
             ],
             constraints=[
                 Constraint(
-                    id="c_deadline",
-                    category="deadline",
+                    id="c_king_safety",
+                    category="king_safety",
                     weight=1.0,
                     hard=True,
                 )
@@ -128,17 +128,17 @@ class WorldPersistenceTests(unittest.TestCase):
         save_world(world, self.path)
         loaded = load_world(self.path)
         self.assertEqual(loaded.world_id, "world_0")
-        self.assertEqual(loaded.domain, "scheduling")
+        self.assertEqual(loaded.domain, "chess")
         self.assertEqual(loaded.mode, "normal")
-        self.assertIn("job_A", loaded.objects)
-        loaded_obj = loaded.objects["job_A"]
-        self.assertEqual(loaded_obj.class_name, "job")
-        self.assertEqual(loaded_obj.domain_state["resource"], "R1")
-        self.assertEqual(loaded_obj.domain_state["start"], 7)
+        self.assertIn("wp_e2", loaded.objects)
+        loaded_obj = loaded.objects["wp_e2"]
+        self.assertEqual(loaded_obj.class_name, "white_pawn")
+        self.assertEqual(loaded_obj.domain_state["symbol"], "P")
+        self.assertEqual(loaded_obj.domain_state["square"], "e2")
         self.assertEqual(len(loaded.goals), 1)
-        self.assertEqual(loaded.goals[0].description, "meet deadlines")
+        self.assertEqual(loaded.goals[0].description, "checkmate the opponent")
         self.assertEqual(len(loaded.constraints), 1)
-        self.assertEqual(loaded.constraints[0].category, "deadline")
+        self.assertEqual(loaded.constraints[0].category, "king_safety")
 
 
 class EpisodePersistenceTests(unittest.TestCase):
@@ -274,7 +274,7 @@ class ExtendedPersistenceTests(unittest.TestCase):
         traces_path = self._path("traces.jsonl")
         append_trace(
             traces_path,
-            {"trace_id": "t1", "domain": "scheduling", "selected": "x",
+            {"trace_id": "t1", "domain": "chess", "selected": "x",
              "candidates": []},
         )
         traces = load_traces(traces_path)

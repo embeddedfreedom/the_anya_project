@@ -7,7 +7,7 @@
 -->
 # 01 — Introduction
 
-Welcome to ANYA (Amodal Networked Yield Architecture). This document explains
+Welcome to ANYA. This document explains
 what ANYA is, why it exists, how it works, and how to read the rest of this
 documentation. It assumes **no prior knowledge of artificial intelligence,
 machine learning, neural networks, chess engines, or search algorithms**. If
@@ -18,8 +18,8 @@ you can read Python and follow a flowchart, you can understand ANYA.
 ## What ANYA is
 
 ANYA is a Python framework for making decisions in "domains" — concrete
-problem areas such as chess, mazes, self-driving cars, job scheduling,
-tic-tac-toe, Go, and terrain recognition. A domain is any setting in which an
+problem areas such as chess, mazes, self-driving cars, tic-tac-toe, Go,
+and terrain recognition. A domain is any setting in which an
 agent must choose among possible actions to achieve a goal.
 
 ANYA is deliberately **not** a machine-learning system. It is:
@@ -37,17 +37,19 @@ a constraint, a cost, or a piece of recognized geometry. The reasoning is
 **spatiotemporal**: it thinks about *where* things are (space) and *what would
 happen next* if it took an action (time), before deciding what to do.
 
-### The name: "Amodal Networked Yield Architecture"
+### The name: ANYA
 
-- **Amodal**: ANYA works across modalities — text (FEN strings), grids (mazes),
-  contours (terrain/AV), structured data (scheduling). It does not depend on
-  vision, audio, or any single sensory modality.
-- **Networked**: Objects relate to each other through derived relations
-  (same agent, attached to, attacks, etc.) and through shared memory episodes.
-- **Yield**: ANYA yields control — it produces a decision and a trace, then
-  waits. It does not run continuously or autonomously in a loop.
-- **Architecture**: ANYA is a complete system design with five blocks, not
-  just a library or algorithm.
+ANYA comes from the Sanskrit word **अन्या (anyā)**, meaning "other." It is
+unconventional in the way AI usually works — both in the old symbolic
+tradition and in modern machine learning:
+
+- **Not another chess engine.** It does not use minimax, alpha-beta, transposition tables, or opening books.
+- **Not another neural system.** It does not use learned embeddings, gradient training, LLMs, or self-play.
+- **Not another autonomous loop.** It yields a decision and a trace, then waits — it does not run continuously.
+
+The name is a statement: ANYA is *other* than the usual AI approaches. It is
+classical, symbolic, deterministic, and explainable — decisions trace back to
+explicit rules, constraints, and costs, never to opaque weights.
 
 ---
 
@@ -56,7 +58,7 @@ happen next* if it took an action (time), before deciding what to do.
 Here is what ANYA does, in order, every time it needs to make a decision:
 
 1. **Perceive.** Raw input arrives — a FEN string (chess), a maze grid,
-   camera contours (terrain/AV), a job table (scheduling). A reader plugin
+   camera contours (terrain/AV), a grid array. A reader plugin
    turns that raw input into `Object` records. Each object says what it is
    (`class_name`), what state it's in (`domain_state`), where it is (`space`),
    and how it moves (`kinematics`).
@@ -256,9 +258,13 @@ explicit rule, ANYA is for you.
 | Maze | Implemented | `domains/maze/` (plus `visualize_maze.py`) | `06_maze_example.md` |
 | Terrain bucket | Demo implemented | `demos/terrain_bucket_demo.py` | `07_terrain_example.md` |
 | AV (autonomous vehicle) | Reference profile | `domains/av/` | (see `02_architecture.md`) |
-| Tic-Tac-Toe | Reference profile | `domains/tictactoe/` | (see `02_architecture.md`) |
-| Go | Reference profile | `domains/go/` | (see `02_architecture.md`) |
-| Scheduling | Sanity slice | `domains/scheduling/` | `main.py` entry point |
+| Tic-Tac-Toe | Reference profile | `domains/tictactoe/` | `15_ttt_example.md` |
+
+**Important:** All domain profiles are **reference implementations** created to prove
+ANYA's domain-neutrality — that the same five core blocks (Reader, Object Book,
+Thought Copy, Thought Engine, Memory & Teaching) can be applied to any problem area
+without editing `core/`. They are **not hardened production systems**. The core engine
+is the hardened, domain-neutral component; each `domains/<name>/` is a proof-of-concept.
 
 Chess, maze, and terrain each get a dedicated example document, and all three
 implementations live directly on `master`.
@@ -302,5 +308,10 @@ All 168 tests pass on `master`.
 
 All domain implementations are on `master`:
 
-- `master` — contains core, docs, all reference domains (`scheduling`, `chess`, `maze`, `tictactoe`), `demos/terrain_bucket_demo.py`, and `visualize_maze.py`.
-- `av` and `go` are lightweight reference profiles (no dedicated `tests/domains/test_*.py` suites yet). They run through `ThoughtEngine` but are minimal compared to the full showcases (`scheduling`, `chess`, `maze`, `tictactoe`).
+- `master` — contains core, docs, reference domains (`chess`, `maze`, `tictactoe`, `av`), `demos/terrain_bucket_demo.py`, and `visualize_maze.py`.
+- `av` is a lightweight reference profile (no dedicated `tests/domains/test_*.py` suites yet). It runs through `ThoughtEngine` but is minimal compared to the full showcases (`chess`, `maze`, `tictactoe`).
+
+**Domain maturity note:** None of the domain profiles (chess, maze, AV, tic-tac-toe) are
+hardened production systems. They are reference implementations demonstrating that ANYA's
+core is domain-neutral. The `core/` blocks are the hardened component; each domain is a
+proof-of-concept showing how the same framework applies to a different problem area.

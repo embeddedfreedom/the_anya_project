@@ -64,7 +64,7 @@ class AssociativeIndexTests(unittest.TestCase):
             ),
             Episode(
                 id="ep3",
-                domain="scheduling",
+                domain="chess",
                 mode="recovery",
                 outcome="fail_safe",
                 context_tags=["center_control"],

@@ -23,7 +23,7 @@ from core.profile import (
     canonicalize_value,
     validate_action_schema,
 )
-from domains.scheduling import PROFILE
+from domains.chess import PROFILE
 
 
 class DomainProfileTests(unittest.TestCase):
@@ -69,22 +69,22 @@ class DomainProfileTests(unittest.TestCase):
         right = {"c": 0.0, "a": [1, 2], "b": {1, 2, 3}}
         self.assertEqual(canonicalize_value(left), canonicalize_value(right))
 
-    def test_scheduling_profile_implements_contract(self) -> None:
+    def test_chess_profile_implements_contract(self) -> None:
         self.assertIsInstance(PROFILE, DomainProfile)
-        self.assertEqual(PROFILE.name, "scheduling")
-        self.assertEqual(PROFILE.state_space, "schedule")
-        self.assertEqual(PROFILE.time_kind, "event")
-        self.assertEqual(PROFILE.fail_safe, "freeze_schedule")
-        self.assertEqual(set(PROFILE.modes), {"normal", "recovery"})
+        self.assertEqual(PROFILE.name, "chess")
+        self.assertEqual(PROFILE.state_space, "grid")
+        self.assertEqual(PROFILE.time_kind, "discrete")
+        self.assertEqual(PROFILE.fail_safe, "game_over")
+        self.assertEqual(set(PROFILE.modes), {"normal"})
         self.assertEqual(
             [schema.primitive for schema in PROFILE.action_schemas],
-            ["move", "stop"],
+            ["move"],
         )
         self.assertEqual(
-            PROFILE.configuration.get("unknown_policy"), "cautious"
+            PROFILE.configuration.get("unknown_policy"), "strict"
         )
         for schema in PROFILE.action_schemas:
-            validate_action_schema(schema, {"move", "stop"})
+            validate_action_schema(schema, {"move"})
 
 
 if __name__ == "__main__":

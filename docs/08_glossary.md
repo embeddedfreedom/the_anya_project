@@ -31,9 +31,8 @@ searching a game tree.
 **Amode** — (See "Mode"). A regime a domain operates in.
 
 **Amodal** — Working across modalities — text (FEN strings), grids (mazes),
-contours (terrain/AV), structured data (scheduling). ANYA does not depend on
+contours (terrain/AV). ANYA does not depend on
 vision, audio, or any single sensory modality.
-
 **Associative index** — A memory index that maps episodes to searchable keys
 (mode, outcome, action, concept, signature) and supports spread activation.
 Defined in `core/memory.py` (`AssociativeIndex`).
@@ -77,8 +76,8 @@ Thought Copy only; never mutate the real world.
 considered, what was rejected, what was selected, and why. Every decision
 emits one. Defined in `core/engine.py` (`DecisionTrace`).
 
-**Domain** — A problem area ANYA can operate in: chess, maze, AV, scheduling,
-tic-tac-toe, Go, terrain.
+**Domain** — A problem area ANYA can operate in: chess, maze, AV, tic-tac-toe,
+Go, terrain.
 
 **Domain profile** (`DomainProfile`) — The single extension point for a domain.
 It tells the core the domain's name, state space, time kind, actions,
@@ -264,6 +263,6 @@ actively reasoning about in a decision cycle. Defined in `core/engine.py`
 ## Branch terms
 
 **`master`** — The main branch. Contains core, docs, all domains
-(scheduling, chess, maze, tic-tac-toe), `demos/terrain_bucket_demo.py`,
+(chess, maze, tic-tac-toe), `demos/terrain_bucket_demo.py`,
 and `visualize_maze.py`. The `av` and `go` reference profiles are also on
 `master` as lightweight profiles without dedicated test suites.

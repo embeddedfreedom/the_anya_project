@@ -13,6 +13,13 @@ This document walks you through running ANYA for the first time, reading the
 output, and making your first small change. Every command is copy-pasteable
 and every line of output is explained.
 
+**Domain maturity:** The domain profiles used in this quick start (chess,
+maze, AV, tic-tac-toe) are **reference implementations** created to prove
+ANYA's domain-neutrality. They are **not hardened production systems** — the
+core engine (`core/`) is the hardened component, and each `domains/<name>/`
+is a proof-of-concept showing how the same five blocks apply to a different
+problem area.
+
 ---
 
 ## What you need
@@ -29,39 +36,35 @@ No packages to install for the core engine, domain models, or terrain demo — A
 
 ```bash
 cd /path/to/your/anya/repository
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
 ```
 
 You should see output like this:
 
 ```
 ==================================================================
-ANYA sanity test: scheduling domain
+DecisionTrace trace_chess_0  domain=chess  mode=normal
 ==================================================================
 
-Recognition (Block 1 -> Block 2):
-  job_01   status=scheduled
-  job_02   status=scheduled
-  job_03   status=scheduled
+Working memory (5 objects):
+  wp_e2 (salience=0.90, pinned=ego)
+  wp_d2 (salience=0.85, pinned=ego)
+  bk_e8 (salience=0.65, pinned=goal-relevant)
+  bq_d8 (salience=0.60)
+  wr_a1 (salience=0.45)
 
-Schedule:
-  job_01   R1  t=0..3  deadline t=4  status=scheduled
-  job_02   R2  t=0..2  deadline t=3  status=scheduled
-  job_03   R1  t=3..6  deadline t=7  status=scheduled
-
-==================================================================
-DecisionTrace trace_scenario_1  domain=scheduling  mode=normal
-==================================================================
-
-Working memory (3 objects): job_01, job_02, job_03
-Candidates in normal mode (4 evaluated):
-  reassign_job_01  FEASIBLE  violation=0.000000  cost=0.120000  ← SELECTED
+Candidates in normal mode (20 evaluated):
+  move(e2-e4)            FEASIBLE  violation=0.000000  cost=0.120  ← SELECTED
+  move(d2-d4)            FEASIBLE  violation=0.000000  cost=0.150
+  move(Nb1-c3)           FEASIBLE  violation=0.000000  cost=0.180
+  move(Ng1-f3)           FEASIBLE  violation=0.000000  cost=0.190
+  move(c2-c4)            FEASIBLE  violation=0.000000  cost=0.210
   ...
 
-SELECTED: reassign_job_01  (mode=normal)
+SELECTED: move(e2-e4)  (mode=normal)
   reason: lowest cost among feasible candidates
 Final mode: normal
-Budget: projections=4, elapsed_ms=0.8, exhausted=False
+Budget: projections=20, elapsed_ms=4.1, exhausted=False
 Fail-safe: not invoked
 ```
 
@@ -73,14 +76,14 @@ from the current directory.
 
 ## Step 2 — What just happened (plain English)
 
-ANYA ran the **scheduling domain** through its **five-block decision cycle**:
+ANYA ran the **chess domain** through its **five-block decision cycle**:
 
 | Block | What it did | What you saw |
 |-------|-------------|--------------|
-| 1 Reader | Turned the raw scheduling input into `Object` records (jobs, resources). | The "Recognition" section listing job_01, job_02, job_03. |
-| 2 Object Book | Matched each object against known concepts (e.g. "at-risk job", "job"). | Each job classified as `scheduled` with a concept match. |
-| 3 Thought Copy | Made a private deep copy of the world so it could simulate changes safely. | Not visible in output — happens inside the engine. |
-| 4 Thought Engine | Generated candidate actions, projected each forward, evaluated constraints, picked the best. | "Candidates in normal mode (4 evaluated)" and the `SELECTED` line. |
+| 1 Reader | Turned the raw FEN string into `Object` records (one per piece). | "Working memory" listing pieces like `wp_e2`. |
+| 2 Object Book | Matched each object against known concepts (e.g. "white pawn"). | Each piece classified as `KNOWN` with a concept match. |
+| 3 Thought Copy | Made private deep copies of the world to simulate each move safely. | Not visible in output — happens inside the engine. |
+| 4 Thought Engine | Generated candidate moves, projected each forward, evaluated constraints, picked the best. | "Candidates in normal mode (20 evaluated)" and the `SELECTED` line. |
 | 5 Memory & Teaching | Stored an episode of the decision so ANYA can remember it later. | Not visible in output — stored in memory. |
 
 ---
@@ -90,30 +93,31 @@ ANYA ran the **scheduling domain** through its **five-block decision cycle**:
 The DecisionTrace is ANYA's explainable output. Here is how to read it:
 
 ```
-DecisionTrace trace_scenario_1  domain=scheduling  mode=normal
+DecisionTrace trace_chess_0  domain=chess  mode=normal
 ```
 
-- **trace_scenario_1** — a unique identifier for this decision.
-- **domain=scheduling** — which domain made the decision.
-- **mode=normal** — the operating mode (normal / recovery / emergency_stop).
+- **trace_chess_0** — a unique identifier for this decision.
+- **domain=chess** — which domain made the decision.
+- **mode=normal** — the operating mode (`normal` for chess).
 
 ```
-Working memory (3 objects): job_01, job_02, job_03
+Working memory (5 objects):
+  wp_e2 (salience=0.90, pinned=ego)
 ```
 
 - Objects admitted to working memory (capacity 7). Ego and goal-relevant
   objects are pinned.
 
 ```
-Candidates in normal mode (4 evaluated):
-  reassign_job_01  FEASIBLE  violation=0.000000  cost=0.120000  ← SELECTED
+Candidates in normal mode (20 evaluated):
+  move(e2-e4)            FEASIBLE  violation=0.000000  cost=0.120  ← SELECTED
 ```
 
 - Each candidate action is evaluated. `FEASIBLE` means it passed hard
   constraints. `cost` is lower = better. `← SELECTED` marks the winner.
 
 ```
-SELECTED: reassign_job_01  (mode=normal)
+SELECTED: move(e2-e4)  (mode=normal)
   reason: lowest cost among feasible candidates
 ```
 
@@ -121,12 +125,12 @@ SELECTED: reassign_job_01  (mode=normal)
 
 ```
 Final mode: normal
-Budget: projections=4, elapsed_ms=0.8, exhausted=False
+Budget: projections=20, elapsed_ms=4.1, exhausted=False
 Fail-safe: not invoked
 ```
 
 - `Final mode` — the mode the decision ended in.
-- `projections=4` — how many Thought Copy projections were run.
+- `projections=20` — how many Thought Copy projections were run.
 - `elapsed_ms=0.8` — how long thinking took.
 - `exhausted=False` — the think-time budget was not used up.
 - `Fail-safe: not invoked` — no emergency fallback was needed.
@@ -153,7 +157,7 @@ Requires `pygame` and `PySide6`:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 visualize_maze.py
 ```
 
-### 3. Run any domain model directly (`chess`, `maze`, `tictactoe`, `go`, `av`)
+### 3. Run any domain model directly (`chess`, `maze`, `tictactoe`, `av`)
 
 Every domain exposes `PROFILE` and `make_world()` so you can run a decision cycle directly through `ThoughtEngine`:
 
@@ -162,7 +166,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -c "
 from core.engine import EngineConfig, ThoughtEngine
 from core.memory import MemorySystem
 from trace.log import print_trace
-from domains.chess import PROFILE, make_world  # or domains.maze / domains.tictactoe / domains.go
+from domains.chess import PROFILE, make_world  # or domains.maze / domains.tictactoe
 
 engine = ThoughtEngine(PROFILE, MemorySystem(), EngineConfig(horizon=2, max_projections=200))
 trace = engine.decide(make_world(), PROFILE, trace_id='quick_demo')
@@ -180,9 +184,7 @@ Instead of the inline Python above, use the `run_domain.py` entry point — one 
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py maze
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py tictactoe
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py go
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py av
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py scheduling
 ```
 
 Optional flags:
@@ -194,48 +196,46 @@ Optional flags:
 Example with custom horizon:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess --horizon 3
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess --horizon 3 --max-projections 100
 ```
 
 ---
 
-## Step 5 — Run the full test suite
+## Step 5 — Run the tests
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-Success prints `Ran 168 tests in X.XXXs` followed by `OK`.
+All tests pass on `master`.
 
 You can also run an individual domain's tests:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_chess -v
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_maze tests.test_maze -v
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_tictactoe tests.domains.test_scheduling -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_tictactoe -v
 ```
 
 ---
 
 ## Step 6 — Make your first small change
 
-Edit a constraint weight in the scheduling domain to see how it changes the
-decision:
+Edit a constraint weight in the chess domain to see how it changes the decision:
 
-1. Open `domains/scheduling/constraints.py`.
-2. Find a constraint like `deadline` and change its `weight` (e.g. `0.7` →
-   `1.5`).
+1. Open `domains/chess/constraints.py`.
+2. Find a constraint like `c_center_control` or `c_development` and change its `weight` (e.g. `0.5` → `1.5`).
 3. Re-run:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
 ```
 
 4. Compare the `cost` values and the `SELECTED` action before and after.
 
 The engine re-evaluates every constraint with the new weight, so a heavier
-deadline weight makes deadline-related candidates more expensive and may
-change which action is selected.
+center-control weight makes center-square candidates more attractive and may
+change which opening move is selected.
 
 ---
 
@@ -249,6 +249,7 @@ change which action is selected.
 | Chess domain walkthrough | `05_chess_example.md` |
 | Maze domain walkthrough | `06_maze_example.md` |
 | Terrain bucket demo walkthrough | `07_terrain_example.md` |
+| Tic-tac-toe domain walkthrough | `15_ttt_example.md` |
 | Write your own domain | `04_building_a_domain.md` |
 | Look up a class or function | `03_core_reference.md` |
 | Quick definitions | `08_glossary.md` |

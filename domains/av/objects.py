@@ -49,6 +49,7 @@ def make_vehicle_object(
     position: list[float],
     velocity: list[float],
     color: str = "unknown",
+    speed_limit: float = 30.0,
 ) -> Object:
     return Object(
         id=vehicle_id,
@@ -57,7 +58,8 @@ def make_vehicle_object(
         agent_id="agent_" + vehicle_id,
         domain_state={
             "color": color,
-            "speed_limit": 30.0,
+            "speed_limit": speed_limit,
+            "status": "moving",
         },
         space={"position": tuple(position)},
         kinematics={"velocity": tuple(velocity)},
@@ -89,6 +91,7 @@ def make_traffic_light_object(
         class_name="traffic_light",
         class_type="context_fact",
         domain_state={"state": state},
+        space={"position": tuple(position)},
         actions_allowed=[],
     )
 
@@ -100,27 +103,25 @@ def build_objects(
 ) -> dict[str, Object]:
     objects: dict[str, Object] = {}
     for v in vehicles:
-        objects[make_vehicle_object(
-            v["id"], v.get("position", [0.0, 0.0]),
+        obj = make_vehicle_object(
+            v["id"],
+            v.get("position", [0.0, 0.0]),
             v.get("velocity", [0.0, 0.0]),
             v.get("color", "unknown"),
-        ).id] = make_vehicle_object(
-            v["id"], v.get("position", [0.0, 0.0]),
-            v.get("velocity", [0.0, 0.0]),
-            v.get("color", "unknown"),
+            v.get("speed_limit", 30.0),
         )
+        objects[obj.id] = obj
     for p in pedestrians:
-        objects[make_pedestrian_object(
-            p["id"], p.get("position", [0.0, 0.0]),
-        ).id] = make_pedestrian_object(
-            p["id"], p.get("position", [0.0, 0.0]),
+        obj = make_pedestrian_object(
+            p["id"],
+            p.get("position", [0.0, 0.0]),
         )
+        objects[obj.id] = obj
     for t in traffic_lights:
-        objects[make_traffic_light_object(
-            t["id"], t.get("position", [0.0, 0.0]),
-            t.get("state", "red"),
-        ).id] = make_traffic_light_object(
-            t["id"], t.get("position", [0.0, 0.0]),
+        obj = make_traffic_light_object(
+            t["id"],
+            t.get("position", [0.0, 0.0]),
             t.get("state", "red"),
         )
+        objects[obj.id] = obj
     return objects

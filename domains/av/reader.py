@@ -30,7 +30,7 @@ DEFAULT_TRAFFIC_LIGHTS: list[dict[str, Any]] = []
 
 class AVReader(PerceptionPlugin):
     name = "av_perception_reader"
-    version = "0.1"
+    version = "1.0"
     modalities = ["structured", "visual"]
     supported_domains = ["av"]
 

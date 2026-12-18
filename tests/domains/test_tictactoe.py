@@ -21,9 +21,9 @@ Test strategy:
 - ThoughtEngine.decide()  (Blocks 1-4: reader, copy, engine, trace structure)
 - Direct calls to profile.apply_candidate / evaluate_candidate / generate_candidates
   (Blocks 2-4: domain constraint enforcement, projection effects, fail-safe)
-- The legacy decide() wrapper is the scheduling sanity path (single at-risk
-  object); it is not the right fit for a full board game, so domain constraint
-  logic is verified via direct calls instead.
+- The legacy decide() wrapper is the generic engine path; it is not the right
+  fit for a full board game, so domain constraint logic is verified via direct
+  calls instead.
 """
 
 import unittest

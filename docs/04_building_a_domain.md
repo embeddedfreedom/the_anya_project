@@ -592,8 +592,8 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t 
 
 ## Advanced: Multi-agent prediction and intentions
 
-For domains with multiple independent actors (chess opponent, AV pedestrians,
-scheduling competing jobs), implement these profile hooks:
+For domains with multiple independent actors (chess opponent, AV pedestrians),
+implement these profile hooks:
 
 ### `predict_agent_action`
 

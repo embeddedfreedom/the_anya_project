@@ -36,7 +36,7 @@ from core.signature import (
     normalize_channel,
     state_hash,
 )
-from domains.scheduling import PROFILE, make_world
+from domains.chess import PROFILE, make_world
 
 
 def transform_polygon(points, angle, scale, dx, dy):
@@ -234,11 +234,11 @@ class HashTests(unittest.TestCase):
         world = make_world()
         before = state_hash(world, PROFILE)
         changed = copy_world(world)
-        changed.objects["job_A"].salience = 0.9
-        changed.objects["job_A"].recognition_confidence = 0.2
-        changed.objects["job_A"].memory_links.append("episode_1")
-        changed.objects["job_A"].relations["same_agent"] = ["job_B"]
-        changed.objects["job_A"].intentions.append({"goal_hint": "x"})
+        changed.objects["white_P_e2"].salience = 0.9
+        changed.objects["white_P_e2"].recognition_confidence = 0.2
+        changed.objects["white_P_e2"].memory_links.append("episode_1")
+        changed.objects["white_P_e2"].relations["same_agent"] = ["white_P_d2"]
+        changed.objects["white_P_e2"].intentions.append({"goal_hint": "x"})
         changed.last_accessed = 99.0
         self.assertEqual(before, state_hash(changed, PROFILE))
 
@@ -246,11 +246,11 @@ class HashTests(unittest.TestCase):
         world = make_world()
         before = state_hash(world, PROFILE)
         changed = copy_world(world)
-        changed.objects["job_A"].domain_state["start"] = 8
+        changed.objects["white_P_e2"].domain_state["square"] = "e4"
         self.assertNotEqual(before, state_hash(changed, PROFILE))
 
         changed_mode = copy_world(world)
-        changed_mode.mode = "recovery"
+        changed_mode.mode = "test_mode"
         self.assertNotEqual(before, state_hash(changed_mode, PROFILE))
 
     def test_profile_canonicalizer_filters_state(self) -> None:

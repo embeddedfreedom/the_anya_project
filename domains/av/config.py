@@ -44,13 +44,35 @@ def make_world(
     ego_id: str = "ego",
 ) -> WorldState:
     reader = AVReader()
-    raw_input = None
-    if vehicles is not None or pedestrians is not None or traffic_lights is not None:
+    # Provide a sensible default scene when no arguments are given:
+    # ego vehicle approaching an intersection with a red light,
+    # a lead vehicle ahead, and a pedestrian near the curb.
+    if vehicles is None and pedestrians is None and traffic_lights is None:
+        vehicles = [
+            {"id": "ego", "role": "ego", "position": [0.0, 0.0],
+             "velocity": [12.0, 0.0], "speed_limit": 30.0},
+            {"id": "lead", "role": "vehicle", "position": [8.0, 0.0],
+             "velocity": [10.0, 0.0], "speed_limit": 30.0},
+        ]
+        pedestrians = [
+            {"id": "ped_1", "position": [6.0, 3.0]},
+        ]
+        traffic_lights = [
+            {"id": "tl_1", "position": [10.0, 0.0], "state": "red"},
+        ]
         raw_input = {
-            "vehicles": vehicles or [],
-            "pedestrians": pedestrians or [],
-            "traffic_lights": traffic_lights or [],
+            "vehicles": vehicles,
+            "pedestrians": pedestrians,
+            "traffic_lights": traffic_lights,
         }
+    else:
+        raw_input = None
+        if vehicles is not None or pedestrians is not None or traffic_lights is not None:
+            raw_input = {
+                "vehicles": vehicles or [],
+                "pedestrians": pedestrians or [],
+                "traffic_lights": traffic_lights or [],
+            }
     result = reader.read(raw_input, {})
     objects = {obj.id: obj for obj in result.objects}
     return WorldState(
@@ -157,8 +179,31 @@ class AVProfile(DomainProfile):
         return make_book()
 
     def find_at_risk(self, world: WorldState) -> str | None:
-        """Find the ego vehicle if a collision is imminent."""
-        return world.context.get("ego_id")
+        """Find the ego vehicle if a collision is imminent.
+
+        Checks all nearby objects within the collision margin and returns
+        the ego id if any are too close.
+        """
+        from domains.av.actions import distance_between
+
+        ego_id = world.context.get("ego_id", "ego")
+        ego = world.objects.get(ego_id)
+        if ego is None or ego.space is None:
+            return None
+
+        ego_pos = ego.space.get("position")
+        if ego_pos is None:
+            return None
+
+        for oid, obj in world.objects.items():
+            if oid == ego_id:
+                continue
+            pos = obj.space.get("position") if obj.space else None
+            if pos is None:
+                continue
+            if distance_between(ego_pos, pos) < 3.0:  # imminent collision
+                return ego_id
+        return None
 
     def generate_candidates(
         self, world: WorldState, agent_id: str

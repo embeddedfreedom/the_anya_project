@@ -5,7 +5,7 @@
   the Free Software Foundation, either version 3 of the License, or
   (at your option) any later version.
 -->
-# ANYA — Amodal Networked Yield Architecture
+# ANYA
 
 Python 3.11+ implementation of the domain-neutral classical-recognition
 framework specified in [ANYA_FOUNDATION.md](ANYA_FOUNDATION.md).
@@ -32,7 +32,11 @@ Documentation lives under [`docs/`](docs/README.md):
 - No neural networks, LLMs, learned embeddings, or gradient training.
 - Objects carry explicit `domain_state` and travel with thought.
 - Every decision emits an explainable `DecisionTrace`.
-- The core is domain-neutral; chess, maze, AV, Go, tic-tac-toe, and scheduling are reference profiles.
+- The core is domain-neutral; chess and maze are full showcases. AV, Go, and tic-tac-toe are lightweight reference profiles (no dedicated docs or test suites yet).
+  **Important:** All domain profiles (chess, maze, AV, tic-tac-toe) are reference implementations
+  created to prove ANYA's domain-neutrality — they are **not hardened production domains**.
+  The core engine (`core/`) is the hardened, domain-neutral component; each `domains/<name>/`
+  is a proof-of-concept showing how the same five blocks can be applied to a different problem area.
 - Python standard library first.
 
 ## Project layout
@@ -57,13 +61,11 @@ Documentation lives under [`docs/`](docs/README.md):
 │   ├── learner.py        # §9.7 autonomous classical learning
 │   ├── teacher.py        # §9.5-9.6 one-shot rule teaching
 │   └── persistence.py    # §9.8 atomic save/load with corruption detection
-├── domains/              # domain profiles
-│   ├── scheduling/       # non-physical reference profile (§18.6)
-│   ├── chess/            # chess domain profile
-│   ├── maze/             # maze navigation profile (spaciotemporal physics first)
-│   ├── go/               # reference profile
-│   ├── av/               # reference profile (autonomous vehicle)
-│   └── tictactoe/        # reference profile
+├── domains/              # domain profiles (reference implementations — proof-of-concept, not hardened)
+│   ├── chess/            # chess domain profile (full showcase)
+│   ├── maze/             # maze navigation profile (full showcase, spaciotemporal physics first)
+│   ├── av/               # reference profile (autonomous vehicle, now with working collision, speed, traffic-light, comfort constraints)
+│   └── tictactoe/        # lightweight stub / reference profile
 ├── demos/
 │   └── terrain_bucket_demo.py  # Unknown Bucket + one-shot teaching demo
 ├── docs/                 # documentation (see list above)
@@ -72,7 +74,6 @@ Documentation lives under [`docs/`](docs/README.md):
 ├── config/
 │   └── settings.py       # framework defaults
 ├── tests/                # unit tests (168 tests)
-├── main.py               # scheduling sanity entry point
 ├── domains/maze/visualiser/visualize_maze.py  # optional pygame + OpenGL maze visualizer
 └── ANYA_FOUNDATION.md    # authoritative specification
 ```
@@ -86,23 +87,22 @@ Documentation lives under [`docs/`](docs/README.md):
   Engine (`engine.py`, `goal.py`, `constraint.py`, `mode.py`, `policy.py`),
   Memory & Teaching (`memory.py`, `teacher.py`, `learner.py`, `persistence.py`,
   `errors.py`).
-- **Scheduling sanity slice** — reader → Object Book symbolic path → Thought
-  Copy → engine → trace → commit. Entry point: `python3 main.py`.
 - **Chess domain** — implemented under `domains/chess/`:
   FEN reader, piece objects, legal move generation (castling, en passant,
   promotion), king-safety legality, hard/soft constraints (including material,
   check, piece safety, center control, and development), single mode
   (`normal`), `game_over` fail-safe, `DecisionTrace` output.
+  **Reference implementation — proves domain-neutrality, not a hardened chess engine.**
 - **Maze domain** — implemented under `domains/maze/`:
   grid reader, wall/exit/agent objects, BFS-based shortest-path distance,
   `explore` mode, `freeze_at_position` fail-safe, plus an optional GUI
   visualizer (`domains/maze/visualiser/visualize_maze.py`, requires `pygame` and `PyOpenGL`).
+  **Reference implementation — proves domain-neutrality, not a hardened navigation system.**
 - **Terrain bucket demo** — `demos/terrain_bucket_demo.py`:
   classical shape signatures (Fourier + Hu + curvature) + Unknown Bucket
   clustering + one-shot teacher rule for terrain shapes.
-- **Reference profiles** — AV (`domains/av/`), Go (`domains/go/`),
-  tic-tac-toe (`domains/tictactoe/`), each with reader, objects, actions,
-  constraints, modes, fail-safe, and `DomainProfile`.
+- **Reference profiles** — AV (`domains/av/`), tic-tac-toe (`domains/tictactoe/`): lightweight stubs with reader, objects, actions, constraints, modes, fail-safe, and `DomainProfile`. AV includes working collision avoidance, speed limit, traffic light, and comfort constraints. Minimal compared to the full showcases (`chess`, `maze`). Tic-tac-toe has a walkthrough in `docs/15_ttt_example.md`.
+  **Reference implementations — proves domain-neutrality, not hardened production systems.**
 
 **Forbidden approaches (never used):** neural networks, LLMs, embeddings,
 gradient training, minimax/alpha-beta, transposition tables, iterative
@@ -111,10 +111,10 @@ learned/neural policies.
 
 ## Run
 
-Scheduling sanity entry point:
+Run any domain directly (chess, maze, tictactoe, av):
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
 ```
 
 Terrain bucket one-shot teaching demo:
@@ -129,7 +129,7 @@ Maze visualizer (optional; requires `pygame` and `PySide6`):
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 domains/maze/visualiser/visualize_maze.py
 ```
 
-See [`docs/09_quick_start.md`](docs/09_quick_start.md) for running `ThoughtEngine` across all domain profiles (`chess`, `maze`, `tictactoe`, `av`, `go`).
+See [`docs/09_quick_start.md`](docs/09_quick_start.md) for running `ThoughtEngine` across all domain profiles (`chess`, `maze`, `tictactoe`, `av`).
 
 ## Test
 

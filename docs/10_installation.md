@@ -10,6 +10,11 @@
 How to get ANYA running on your machine, verify it works, and keep it
 running. No external packages are required.
 
+**Domain maturity:** The domain profiles (chess, maze, AV, tic-tac-toe) are
+**reference implementations** created to prove ANYA's domain-neutrality. They
+are **not hardened production systems** — the core engine (`core/`) is the
+hardened component, and each `domains/<name>/` is a proof-of-concept.
+
 ---
 
 ## Prerequisites
@@ -41,7 +46,7 @@ git checkout master
 git pull
 ```
 
-Work on `master` — it contains the core, all domains (scheduling, chess, maze, AV, Go, and tic-tac-toe), the terrain bucket demo (`demos/terrain_bucket_demo.py`), `visualize_maze.py`, and all documentation.
+Work on `master` — it contains the core, all domains (chess, maze, AV, Go, and tic-tac-toe), the terrain bucket demo (`demos/terrain_bucket_demo.py`), `visualize_maze.py`, and all documentation.
 
 ---
 
@@ -68,9 +73,9 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
 Success looks like:
 
 ```
-ANYA sanity test: scheduling domain
+DecisionTrace trace_chess_0  domain=chess  mode=normal
 ...
-SELECTED: reassign_job_01  (mode=normal)
+SELECTED: move(e2-e4)  (mode=normal)
 ...
 ```
 
@@ -97,7 +102,7 @@ All 168 tests pass on `master`. If any test fails, see
 ## Step 5 — Verify a domain directly
 
 Any domain that exposes a `make_world()` and a `PROFILE` can be exercised
-through `ThoughtEngine`. The scheduling domain is the built-in entry point:
+through `ThoughtEngine`. The chess domain is the built-in entry point:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -c "
@@ -105,7 +110,7 @@ from core.book import ObjectBook
 from core.copy import WorldState
 from core.engine import EngineConfig, ThoughtEngine
 from core.memory import MemorySystem
-from domains.scheduling import PROFILE, make_book, make_world
+from domains.chess import PROFILE, make_world
 from trace.log import print_trace
 
 world = make_world()

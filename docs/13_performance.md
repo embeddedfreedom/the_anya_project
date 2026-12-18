@@ -10,6 +10,11 @@
 How ANYA's decision cycle scales, what controls cost, and how to tune it
 for your domain.
 
+**Domain maturity:** Performance figures here are measured on the reference
+domain profiles (chess, maze, AV, tic-tac-toe), which are **proof-of-concept
+implementations** — not hardened production systems. Performance will vary
+depending on how you implement and tune your own `DomainProfile`.
+
 ---
 
 ## Cost model
@@ -127,7 +132,7 @@ in `MemorySystem`.
 |----------|----------------|
 | Real-time robotics (10 Hz control) | `horizon=1`, `budget_ms=50`, `candidate_cap=32` |
 | Turn-based games (chess, Go) | `horizon=2`, `candidate_cap=64`, no budget |
-| Batch scheduling | No budget, `max_projections=1000`, `horizon=2` |
+| Continuous control (AV) | `horizon=1`, `budget_ms=50`, `candidate_cap=32` |
 | Many objects (>1000) | Reduce `working_memory_capacity`, rely on salience to admit only relevant objects |
 | Many candidates (>200) | Rely on static precondition pruning in `generate_candidates` to cut candidates before projection |
 

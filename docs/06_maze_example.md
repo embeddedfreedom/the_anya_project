@@ -10,6 +10,11 @@
 A walkthrough of ANYA's maze domain (`domains/maze/` on `master`). This
 document explains the domain with plain language, diagrams, and code snippets.
 
+**Domain maturity:** This is a **reference implementation** proving that ANYA's
+core is domain-neutral. It is **not a hardened navigation system** — it
+demonstrates the framework's ability to model a grid-based pathfinding domain,
+not production-grade autonomous navigation.
+
 To run the maze tests or optional GUI visualizer:
 
 ```bash

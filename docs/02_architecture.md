@@ -11,6 +11,12 @@ This document tours ANYA's architecture block by block, with diagrams,
 plain-language explanations, and references to the actual code. It assumes you
 have read `01_introduction.md`.
 
+**Domain maturity:** The example domains referenced throughout (chess, maze,
+AV, tic-tac-toe) are **reference implementations** created to prove ANYA's
+domain-neutrality. They are **not hardened production systems** — the core
+engine blocks described here are the hardened component; each domain under
+`domains/<name>/` is a proof-of-concept.
+
 ## The big picture: end-to-end decision cycle
 
 ANYA's decision cycle works like this:

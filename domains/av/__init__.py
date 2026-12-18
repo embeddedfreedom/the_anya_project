@@ -18,7 +18,7 @@ Classical AV on top of ANYA's five blocks:
   state) → vehicle/pedestrian/traffic_light objects with shape/movement/
   acceleration signatures.
 - Actions: move, rotate, stop, mode_switch.
-- Constraints: collision avoidance, speed limit, traffic light, lane.
+- Constraints: collision avoidance, speed limit, traffic light, comfort.
 - Modes: normal, cautious, emergency_stop.
 - Fail-safe: controlled stop in current lane, hazard lights.
 - No neural networks, no learned embeddings, no gradient training.
