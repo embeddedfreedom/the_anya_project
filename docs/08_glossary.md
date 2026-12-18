@@ -257,18 +257,6 @@ actively reasoning about in a decision cycle. Defined in `core/engine.py`
 ## Branch terms
 
 **`master`** — The main branch. Contains core, docs, all domains
-(scheduling, chess, maze, AV, Go, tic-tac-toe), `demos/terrain_bucket_demo.py`,
-and `visualize_maze.py`.
-
-**`hardening`** — Origin branch for universal core bounds and the
-documentation suite (merged into `master`).
-
-**`maze`** — Feature branch for the maze domain (`domains/maze/`,
-`visualize_maze.py`, `tests/domains/test_maze.py`, `tests/test_maze.py`),
-now pulled into `master`.
-
-**`terrain`** — Feature branch for the terrain bucket demo
-(`demos/terrain_bucket_demo.py`), now pulled into `master`.
-
-**`chess`** — Feature branch for chess evaluation and regression tests
-(`tests/domains/test_chess.py`), now pulled into `master`.
+(scheduling, chess, maze, tic-tac-toe), `demos/terrain_bucket_demo.py`,
+and `visualize_maze.py`. The `av` and `go` reference profiles are also on
+`master` as lightweight profiles without dedicated test suites.

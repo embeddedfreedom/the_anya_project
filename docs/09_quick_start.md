@@ -165,6 +165,31 @@ print_trace(trace)
 
 For the continuous autonomous-vehicle profile (`domains.av`), pass a scene to `make_world(vehicles=[...])` with an `"ego"` vehicle dictionary (see `domains/av/config.py`).
 
+### 4. Run any domain with `run_domain.py` (simpler alternative)
+
+Instead of the inline Python above, use the `run_domain.py` entry point — one command per domain:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py maze
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py tictactoe
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py go
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py av
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py scheduling
+```
+
+Optional flags:
+
+- `--horizon N` — look-ahead horizon in plies (default `2`).
+- `--max-projections N` — cap on Thought Copy projections (default `200`).
+- `--trace-id ID` — identifier stamped on the `DecisionTrace` (default `run_domain`).
+
+Example with custom horizon:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess --horizon 3
+```
+
 ---
 
 ## Step 5 — Run the full test suite

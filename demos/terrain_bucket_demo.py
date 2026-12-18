@@ -19,10 +19,10 @@ Run:
 
 from __future__ import annotations
 
-import sys
 import time
+from pathlib import Path
 
-sys.path.insert(0, "/home/dipto/3.Technology/AI/the_anya_project")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.book import ObjectBook
 from core.memory import MemorySystem

@@ -1,13 +1,13 @@
 # ANYA Foundation Specification
 
 **Version:** 2.0 — gap-closure revision  
-**Status:** Draft for approval. No code has been written.  
+**Status:** Implemented on `master`. All five core blocks and reference domains are complete and tested.  
 **Language:** Python 3.11+ (standard library first; optional NumPy/OpenCV only for classical array and image math in the AV perception layer).  
 **Hard rule:** No neural networks. No LLMs. No learned embeddings. No gradient-based training. Ever.
 
 **Purpose:** A domain-independent thinking framework. Chess, Go, and autonomous vehicles are reference profiles; the same five core blocks support any domain that supplies a reader and a DomainProfile.
 
-**Revision note:** This revision closes the 45 specification gaps and 5 consistency defects identified in v1. The full ledger is in Section 26. Nothing here is implemented yet.
+**Revision note:** This revision closes the 45 specification gaps and 5 consistency defects identified in v1. The full ledger is in Section 26. All changes are implemented on `master`.
 
 ---
 

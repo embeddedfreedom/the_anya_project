@@ -293,8 +293,7 @@ All 168 tests pass on `master`.
 
 ## Branch notes
 
-The domain implementations from the feature branches have been pulled onto `master`:
+All domain implementations are on `master`:
 
-- `master` — contains core, docs, all reference domains (`scheduling`, `chess`, `maze`, `av`, `go`, `tictactoe`), `demos/terrain_bucket_demo.py`, and `visualize_maze.py`
-- `hardening` — documentation and core-hardening origin branch
-- `chess`, `maze`, `terrain` — original domain feature branches whose domain code/tests/demos are now on `master`
+- `master` — contains core, docs, all reference domains (`scheduling`, `chess`, `maze`, `tictactoe`), `demos/terrain_bucket_demo.py`, and `visualize_maze.py`.
+- `av` and `go` are lightweight reference profiles (no dedicated `tests/domains/test_*.py` suites yet). They run through `ThoughtEngine` but are minimal compared to the full showcases (`scheduling`, `chess`, `maze`, `tictactoe`).
