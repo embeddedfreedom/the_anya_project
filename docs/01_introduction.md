@@ -241,22 +241,20 @@ explicit rule, ANYA is for you.
 
 ---
 
-## Domains on this branch (`hardening`)
+## Domains on `master`
 
-| Domain | Status on `hardening` | Code location | Example doc |
-|--------|----------------------|---------------|-------------|
-| Chess | Fully implemented | `domains/chess/` | `05_chess_example.md` |
+| Domain | Status on `master` | Code location | Example doc |
+|--------|--------------------|---------------|-------------|
+| Chess | Implemented | `domains/chess/` | `05_chess_example.md` |
+| Maze | Implemented | `domains/maze/` (plus `visualize_maze.py`) | `06_maze_example.md` |
+| Terrain bucket | Demo implemented | `demos/terrain_bucket_demo.py` | `07_terrain_example.md` |
 | AV (autonomous vehicle) | Reference profile | `domains/av/` | (see `02_architecture.md`) |
 | Tic-Tac-Toe | Reference profile | `domains/tictactoe/` | (see `02_architecture.md`) |
 | Go | Reference profile | `domains/go/` | (see `02_architecture.md`) |
 | Scheduling | Sanity slice | `domains/scheduling/` | `main.py` entry point |
-| Maze | Not on this branch | `domains/maze/` on `maze` branch | `06_maze_example.md` |
-| Terrain bucket | Not on this branch | `demos/terrain_bucket_demo.py` on `terrain` branch | `07_terrain_example.md` |
 
-Chess, maze, and terrain each get a dedicated example document.
-Maze and terrain docs are self-contained explanations with code snippets.
-Their runnable implementations live on their own branches and are **not**
-imported onto `hardening` — this is a documentation-only change.
+Chess, maze, and terrain each get a dedicated example document, and all three
+implementations live directly on `master`.
 
 ---
 
@@ -268,9 +266,9 @@ imported onto `hardening` — this is a documentation-only change.
 | `02_architecture.md` | Block-by-block tour, diagrams, decision cycle, DomainProfile | Understanding the system internals |
 | `03_core_reference.md` | Exact class/function signatures for every `core/` module | Looking up APIs while coding |
 | `04_building_a_domain.md` | Step-by-step guide to writing a new domain | Implementing a new domain |
-| `05_chess_example.md` | Chess walkthrough (code on `hardening`) | Concrete example 1 — fully runnable |
-| `06_maze_example.md` | Maze walkthrough (code on `maze` branch) | Concrete example 2 — self-contained |
-| `07_terrain_example.md` | Terrain bucket demo walkthrough (code on `terrain` branch) | Concrete example 3 — self-contained |
+| `05_chess_example.md` | Chess walkthrough (`domains/chess/`) | Concrete example 1 — runnable |
+| `06_maze_example.md` | Maze walkthrough (`domains/maze/`) | Concrete example 2 — runnable |
+| `07_terrain_example.md` | Terrain bucket demo walkthrough (`demos/terrain_bucket_demo.py`) | Concrete example 3 — runnable |
 | `08_glossary.md` | Plain-English definitions | Quick reference for any term |
 | `09_quick_start.md` | Your first thirty minutes: run, read output, make a change | First run |
 | `10_installation.md` | Install, verify, run tests, virtual environments | Setup |
@@ -289,17 +287,14 @@ Run the full test suite from the repository root:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 136 tests pass on `hardening` before this documentation change. The docs
-introduce no code, so no tests are added or modified.
+All 163 tests pass on `master`.
 
 ---
 
 ## Branch notes
 
-The documentation references local Git branches:
+The domain implementations from the feature branches have been pulled onto `master`:
 
-- `hardening` — current branch; chess code lives here under `domains/chess/`
-- `maze` — maze domain under `domains/maze/` (not on `hardening`)
-- `terrain` — terrain bucket demo under `demos/terrain_bucket_demo.py` (not on `hardening`)
-
-Inspect them with `git log <branch>` or `git show <branch>:<path>`.
+- `master` — contains core, docs, all reference domains (`scheduling`, `chess`, `maze`, `av`, `go`, `tictactoe`), `demos/terrain_bucket_demo.py`, and `visualize_maze.py`
+- `hardening` — documentation and core-hardening origin branch
+- `chess`, `maze`, `terrain` — original domain feature branches whose domain code/tests/demos are now on `master`

@@ -31,7 +31,7 @@ vision, audio, or any single sensory modality.
 (mode, outcome, action, concept, signature) and supports spread activation.
 Defined in `core/memory.py` (`AssociativeIndex`).
 
-**AV** — Autonomous vehicle. A reference domain on `hardening` under
+**AV** — Autonomous vehicle. A reference domain on `master` under
 `domains/av/`.
 
 **Candidate** — One possible action the engine is considering. Carries
@@ -256,15 +256,19 @@ actively reasoning about in a decision cycle. Defined in `core/engine.py`
 
 ## Branch terms
 
-**`hardening`** — The current branch. Contains core, AV, chess, Go, tic-tac-toe,
-and scheduling domains. Chess is fully implemented here.
+**`master`** — The main branch. Contains core, docs, all domains
+(scheduling, chess, maze, AV, Go, tic-tac-toe), `demos/terrain_bucket_demo.py`,
+and `visualize_maze.py`.
 
-**`maze`** — A separate branch containing the maze domain (`domains/maze/`).
-Not imported onto `hardening`. Commit `865ff4e`.
+**`hardening`** — Origin branch for universal core bounds and the
+documentation suite (merged into `master`).
 
-**`terrain`** — A separate branch containing the terrain bucket demo
-(`demos/terrain_bucket_demo.py`). Not imported onto `hardening`. Commit
-`4800f7a`.
+**`maze`** — Feature branch for the maze domain (`domains/maze/`,
+`visualize_maze.py`, `tests/domains/test_maze.py`, `tests/test_maze.py`),
+now pulled into `master`.
 
-**`chess`** — A separate branch containing chess fixes (`tests/domains/test_chess.py`).
-Commit `fca42de`.
+**`terrain`** — Feature branch for the terrain bucket demo
+(`demos/terrain_bucket_demo.py`), now pulled into `master`.
+
+**`chess`** — Feature branch for chess evaluation and regression tests
+(`tests/domains/test_chess.py`), now pulled into `master`.

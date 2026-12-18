@@ -1,17 +1,14 @@
 # 06 — Maze Example
 
-A self-contained walkthrough of ANYA's maze domain. This document explains the
-domain with plain language, diagrams, and code snippets. **The runnable
-implementation lives on the `maze` branch** under `domains/maze/` — it is **not**
-present on `hardening` and is **not imported** here (this is a docs-only
-change).
+A walkthrough of ANYA's maze domain (`domains/maze/` on `master`). This
+document explains the domain with plain language, diagrams, and code snippets.
 
-To run the real code, switch to the `maze` branch:
+To run the maze tests or optional GUI visualizer:
 
 ```bash
-git log maze
-git checkout maze
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_maze -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_maze tests.test_maze -v
+# Optional GUI visualizer (requires pygame and PySide6):
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 visualize_maze.py
 ```
 
 Assumes you have read `01_introduction.md` and `02_architecture.md`.
@@ -653,10 +650,8 @@ by walls (fail-safe freezes it).
 
 ---
 
-## Branch note
+## Implementation & tests
 
-- Code: `domains/maze/` on the `maze` branch (commit `865ff4e`, which
-  includes the chess fix in its ancestry).
-- Tests: `tests/domains/test_maze.py` — 163 tests pass on `maze`.
-- `hardening` does **not** contain `domains/maze`. This document is
-  self-contained; the snippets above match the `maze` branch implementation.
+- Code: `domains/maze/` on `master` (pulled from the `maze` branch).
+- Optional visualizer: `visualize_maze.py` (PySide6 + PyGame GUI).
+- Tests: `tests/domains/test_maze.py` and `tests/test_maze.py` (163 total tests pass on `master`).

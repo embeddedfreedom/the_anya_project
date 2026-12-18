@@ -14,7 +14,7 @@ and every line of output is explained.
 - A terminal
 - About five minutes
 
-No packages to install. ANYA uses only the Python standard library.
+No packages to install for the core engine, domain models, or terrain demo — ANYA uses only the Python standard library. (Only the optional GUI visualizer `visualize_maze.py` requires `pygame` and `PySide6`.)
 
 ---
 
@@ -126,18 +126,66 @@ Fail-safe: not invoked
 
 ---
 
-## Step 4 — Run the full test suite
+## Step 4 — Start the other domain models and demos
+
+ANYA ships with multiple runnable domain models and demos on `master`:
+
+### 1. Terrain bucket demo (one-shot shape learning)
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/terrain_bucket_demo.py
+```
+
+Demonstrates classical shape signatures (Fourier + Hu + curvature), Unknown Bucket clustering, and one-shot rule teaching for `mountain`.
+
+### 2. Maze GUI visualizer (optional)
+
+Requires `pygame` and `PySide6`:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 visualize_maze.py
+```
+
+### 3. Run any domain model directly (`chess`, `maze`, `tictactoe`, `go`, `av`)
+
+Every domain exposes `PROFILE` and `make_world()` so you can run a decision cycle directly through `ThoughtEngine`:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -c "
+from core.engine import EngineConfig, ThoughtEngine
+from core.memory import MemorySystem
+from trace.log import print_trace
+from domains.chess import PROFILE, make_world  # or domains.maze / domains.tictactoe / domains.go
+
+engine = ThoughtEngine(PROFILE, MemorySystem(), EngineConfig(horizon=2, max_projections=200))
+trace = engine.decide(make_world(), PROFILE, trace_id='quick_demo')
+print_trace(trace)
+"
+```
+
+For the continuous autonomous-vehicle profile (`domains.av`), pass a scene to `make_world(vehicles=[...])` with an `"ego"` vehicle dictionary (see `domains/av/config.py`).
+
+---
+
+## Step 5 — Run the full test suite
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-Success prints `Ran N tests in X.XXXs` followed by `OK`.
-All 136 tests pass on `hardening`.
+Success prints `Ran 163 tests in X.XXXs` followed by `OK`.
+
+You can also run an individual domain's tests:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_chess -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_maze tests.test_maze -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_tictactoe tests.domains.test_scheduling -v
+```
 
 ---
 
-## Step 5 — Make your first small change
+## Step 6 — Make your first small change
 
 Edit a constraint weight in the scheduling domain to see how it changes the
 decision:
@@ -159,13 +207,16 @@ change which action is selected.
 
 ---
 
-## Step 6 — Where to go next
+## Step 7 — Where to go next
 
 | Goal | Document |
 |------|----------|
 | Install on a new machine | `10_installation.md` |
 | Fix an error or unexpected behavior | `11_troubleshooting.md` |
 | Understand the architecture | `02_architecture.md` |
+| Chess domain walkthrough | `05_chess_example.md` |
+| Maze domain walkthrough | `06_maze_example.md` |
+| Terrain bucket demo walkthrough | `07_terrain_example.md` |
 | Write your own domain | `04_building_a_domain.md` |
 | Look up a class or function | `03_core_reference.md` |
 | Quick definitions | `08_glossary.md` |

@@ -179,13 +179,12 @@ See `04_building_a_domain.md` for the complete step-by-step guide.
 ### Q: Which domains exist?
 
 - **scheduling** — built-in entry point (`main.py`).
-- **chess** — fully implemented on `hardening` (`domains/chess/`).
+- **chess** — implemented under `domains/chess/` (`05_chess_example.md`).
+- **maze** — implemented under `domains/maze/` (`06_maze_example.md`, plus optional GUI `visualize_maze.py`).
+- **terrain** — bucket demo under `demos/terrain_bucket_demo.py` (`07_terrain_example.md`).
 - **AV** — autonomous vehicle reference profile (`domains/av/`).
 - **Go** — reference profile (`domains/go/`).
 - **tic-tac-toe** — reference profile (`domains/tictactoe/`).
-- **maze** — on the `maze` branch (documented in `06_maze_example.md`).
-- **terrain** — bucket demo on the `terrain` branch
-  (`07_terrain_example.md`).
 
 ### Q: Can I run two domains at once?
 

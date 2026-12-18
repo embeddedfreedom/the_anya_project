@@ -1,7 +1,7 @@
 # 05 — Chess Example
 
 A complete walkthrough of ANYA's chess domain. All code referenced here ships
-on this branch (`hardening`, under `domains/chess/`). No AI is involved —
+on `master` under `domains/chess/`. No AI is involved —
 just deterministic move generation, Thought Copy projection, and constraint
 evaluation.
 
@@ -34,7 +34,7 @@ No alpha-beta, no transposition tables, no opening book, no neural eval.
 | `time_kind` | `"discrete"` |
 | `action_schemas` | `move` (primitive `"move"`; params: `from_square`, `to_square`, `promotion`) |
 | `modes` | `{"normal": ...}` (single mode) |
-| `constraints` | `c_king_safety`, `c_no_king_capture` (hard); `c_check_given`, `c_material`, `c_piece_safety` (soft) |
+| `constraints` | `c_king_safety`, `c_no_king_capture` (hard); `c_check_given`, `c_material`, `c_piece_safety`, `c_center_control`, `c_development` (soft) |
 | `fail_safe` | `"game_over"` |
 | `configuration` | `unknown_policy: strict`, `budget_ms: 1000`, `abandonment_threshold: 0.8` |
 
@@ -62,17 +62,18 @@ Piece definitions with symbols, colors, and material values:
 `DEFAULT_BOARD` is the 8×8 array (rank 8 first, file a first), `None` = empty.
 
 Square naming: `SQUARE_NAMES` (a1..h8), `SQUARE_TO_INDEX` / `INDEX_TO_SQUARE`
-maps. Direction vectors: `ORTHOGONAL`, `DIAGONAL`, `KNIGHT_MOVES`, `KING_MOVES`,
-`PAWN_FORWARD`, `PAWN_CAPTURE`.
+maps, and helpers `square_to_index`, `index_to_square`, `square_color`,
+`piece_value`. Direction vectors: `ORTHOGONAL`, `DIAGONAL`, `KNIGHT_MOVES`,
+`KING_MOVES`, `PAWN_FORWARD`, `PAWN_CAPTURE`.
 
 `CHESS_PIECES` maps each piece name to `{"symbol", "color", "value"}`.
 
 ## Reader (`domains/chess/reader.py`)
 
 `ChessReader` parses a FEN string into one `Object` per piece. Each piece
-object has `class_name` like `"white_pawn"` or `"black_king"`,
-`domain_state = {"symbol": ..., "color": ..., "square": ..., ...}`, and
-`recognition_confidence = 1.0`.
+object has `class_name` like `"white_P"` or `"black_K"`,
+`domain_state = {"symbol": ..., "color": ..., "square": ..., "piece_type": ..., "position": [file, rank]}`,
+`space = {"position": [file, rank]}`, and `recognition_confidence = 1.0`.
 
 The Object Book recognizes them by exact `class_name` match (symbolic path,
 confidence 1.0). No signatures needed for chess.
@@ -103,9 +104,11 @@ Each candidate: `action_id`, `action = "move"`, `agent_id`,
 context (`side_to_move`, `en_passant_square`, `castling_rights`), halfmove /
 fullmove clocks.
 
-Helpers: `is_square_attacked`, `is_king_in_check`, `is_checkmate`,
-`is_stalemate`, `is_terminal`, `legal_moves_for_piece`, `empty_squares`,
-`reader_objects`, `winner`, `piece_at`, `board_from_fen`.
+Helpers: `parse_fen`, `board_from_fen`, `fen_from_state`, `fen_from_board`,
+`is_square_attacked`, `is_king_in_check`, `is_checkmate`, `is_stalemate`,
+`is_insufficient_material`, `is_fifty_move_draw`, `is_terminal`,
+`legal_moves_for_piece`, `captured_piece_for_move`, `empty_squares`,
+`reader_objects`, `winner`, `piece_at`.
 
 ## Constraints (`domains/chess/constraints.py`)
 
@@ -113,11 +116,13 @@ Helpers: `is_square_attacked`, `is_king_in_check`, `is_checkmate`,
 
 | ID | Category | Hard? | Weight | Meaning |
 |----|----------|-------|--------|---------|
-| `c_king_safety` | king_safety | yes | 1.0 | own king must not be capturable after the move |
+| `c_king_safety` | king_safety | yes | 1.0 | own king must not be left in check after the move |
 | `c_no_king_capture` | legality | yes | 1.0 | may not capture the opposing king |
-| `c_check_given` | tempo | no | 0.4 | giving check reduces cost |
-| `c_material` | material | no | 0.3 | capturing material reduces cost; losing material increases it |
-| `c_piece_safety` | safety | no | 0.3 | moving to a capturable square increases cost |
+| `c_check_given` | tempo | no | 1.0 | putting the opponent in check reduces cost |
+| `c_material` | material | no | 1.0 | capturing material reduces cost; losing material increases it |
+| `c_piece_safety` | safety | no | 1.0 | moving to a square the opponent can capture next reply is risky |
+| `c_center_control` | positional | no | 0.5 | occupying or attacking central squares is good |
+| `c_development` | positional | no | 0.5 | moving pieces from the back rank is good |
 
 Legality (piece movement, no own-piece capture) is enforced by
 `generate_candidates` before projection, so it is not re-checked here.
@@ -155,8 +160,8 @@ FEN: `rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1`
    `e2-e4`, `d2-d4`, `Nb1-c3`, `Ng1-f3`, `c2-c4`, etc. (20 legal first moves).
 4. For each candidate, project on a Thought Copy:
    - apply white's move
-   - predict black's reply via `predict_agent_action` (most frequent response
-     in memory, or a domain fallback)
+   - predict black's reply via `predict_agent_action` (deterministically picks
+     highest-value captures first, then checks, then first legal move)
    - project black's reply
 5. Evaluate constraints: king safety (hard) filters out any move leaving the
    white king in check; material and piece safety add soft cost.
@@ -179,22 +184,17 @@ SELECTED: move(e2-e4)  (mode=normal)
 Final mode: normal
 ```
 
-## Branch note
+## Tests & domain notes
 
-The chess implementation is fully present on `hardening` under
-`domains/chess/`. Its tests live on the `chess` branch
-(`tests/domains/test_chess.py`, committed as part of `fca42de`). To run them,
-checkout the `chess` branch:
+The chess implementation (`domains/chess/`) and its regression test suite
+(`tests/domains/test_chess.py`) both live on `master`. To run the chess tests:
 
 ```bash
-git checkout chess
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_chess -v
-git checkout hardening
 ```
 
-No maze or terrain code is imported onto `hardening`; those examples live on
-their own branches (`maze`, `terrain`) and are documented separately
-(`06_maze_example.md`, `07_terrain_example.md`).
+Maze and terrain examples are also on `master` and documented in
+`06_maze_example.md` and `07_terrain_example.md`.
 
 ---
 
@@ -533,10 +533,10 @@ super().__init__(
 | `fallback_modes(current_mode)` | Returns `[current_mode]` (single mode) |
 | `invoke_fail_safe(world)` | Returns `game_over(world)` |
 | `active_agent_ids(world)` | Returns `["agent_white"]` or `["agent_black"]` |
-| `predict_agent_action(world, agent_id)` | Returns domain fallback (most frequent reply) |
-| `is_terminal(world)` | Returns `is_checkmate(board) or is_stalemate(board)` |
+| `predict_agent_action(world, agent_id)` | Picks highest-value capture, then check, then first legal move |
+| `is_terminal(world)` | Checks checkmate, stalemate, insufficient material, and fifty-move rule |
 | `constraint_is_hard(constraint, mode)` | Returns `constraint.hard` |
-| `conflict_is_hard(event, mode)` | Returns `True` (all chess conflicts are hard) |
+| `conflict_is_hard(event, mode)` | Returns `severity == "hard"` |
 | `goal_deadline_exceeded(goal, candidate)` | Returns `False` (chess has no deadlines) |
 
 ### `PROFILE = ChessProfile()`
@@ -547,11 +547,10 @@ Module-level singleton instance used by the engine and tests.
 
 ## Deep dive: `domains/chess/constraints.py`
 
-### `CONSTRAINTS` list (5 constraints)
+### `CONSTRAINTS` list (7 constraints)
 
 ```python
 CONSTRAINTS = [
-    # --- Hard constraints (violation → infeasible) ---
     Constraint(
         id="c_king_safety",
         category="king_safety",
@@ -568,11 +567,10 @@ CONSTRAINTS = [
         source="domain",
         description="may not capture the opposing king (game ends by checkmate)",
     ),
-    # --- Soft constraints (violation → weighted cost) ---
     Constraint(
         id="c_check_given",
         category="tempo",
-        weight=0.4,
+        weight=1.0,
         hard=False,
         source="domain",
         description="putting the opponent in check reduces cost",
@@ -580,7 +578,7 @@ CONSTRAINTS = [
     Constraint(
         id="c_material",
         category="material",
-        weight=0.3,
+        weight=1.0,
         hard=False,
         source="domain",
         description="capturing material reduces cost; losing material increases it",
@@ -588,10 +586,26 @@ CONSTRAINTS = [
     Constraint(
         id="c_piece_safety",
         category="safety",
-        weight=0.3,
+        weight=1.0,
         hard=False,
         source="domain",
-        description="moving to a square the opponent can capture next reply increases cost",
+        description="moving to a square the opponent can capture next reply is risky",
+    ),
+    Constraint(
+        id="c_center_control",
+        category="positional",
+        weight=0.5,
+        hard=False,
+        source="domain",
+        description="occupying or attacking central squares is good",
+    ),
+    Constraint(
+        id="c_development",
+        category="positional",
+        weight=0.5,
+        hard=False,
+        source="domain",
+        description="moving pieces from the back rank is good",
     ),
 ]
 ```
@@ -607,49 +621,14 @@ basic move legality.
 
 ### `evaluate_candidate` algorithm
 
-```python
-def evaluate_candidate(projected, candidate, mode) -> dict:
-    # projected.context has: board, side_to_move (after move + opponent reply)
-    board = projected.context["board"]
-    side = projected.context["side_to_move"]
-    opponent = "black" if side == "white" else "white"
-    
-    hard = []
-    soft = []
-    
-    # Hard: c_king_safety — is own king capturable after opponent reply?
-    if is_square_attacked(board, king_square(side), opponent):
-        hard.append("king_safety: own king is capturable")
-    
-    # Hard: c_no_king_capture — did we capture the opposing king?
-    if candidate_captured_king:
-        hard.append("legality: cannot capture opposing king")
-    
-    # Soft: c_check_given — did we give check?
-    if is_king_in_check(board, opponent):
-        soft.append("tempo: check given")
-        cost -= 0.4  # negative cost = good
-    
-    # Soft: c_material — material balance change
-    material_delta = captured_value - lost_value
-    soft.append(f"material: {material_delta}")
-    cost -= material_delta * 0.3 / 900  # normalized by queen value
-    
-    # Soft: c_piece_safety — is our moved piece capturable next reply?
-    if is_square_attacked(board, to_square, opponent):
-        soft.append("safety: moved piece is capturable")
-        cost += 0.3
-    
-    total_violation = 1.0 if hard else 0.0
-    return {
-        "feasible": len(hard) == 0,
-        "hard_violations": hard,
-        "soft_violations": soft,
-        "total_violation": round(total_violation, 6),
-        "cost": round(max(0.0, min(1.0, cost)), 6),
-        "cost_breakdown": {...},
-    }
-```
+`evaluate_candidate(projected, candidate, mode)` starts from a neutral baseline `cost = 0.5` and evaluates the projected board (`board`, `side_to_move`, `en_passant_square`, `castling_rights`, and `captured_piece_by_color`):
+
+- **Hard (`c_king_safety`, `c_no_king_capture`):** Marks the candidate infeasible if our king is left in check (`is_king_in_check(board, color)`) or if the move captured the opposing king; also rejects non-winning terminal states (opponent checkmate against us or stalemate).
+- **Soft (`c_check_given`):** Gives `-0.25` when delivering check, `+0.05` otherwise.
+- **Soft (`c_material`):** Evaluates absolute material balance (`(my_material - opp_material) / 3900.0 * -0.4`) plus an explicit capture bonus (`min(0.8, captured_val / 100.0 * 0.3)`).
+- **Soft (`c_piece_safety`):** Adds `+0.25` if the moved piece can be captured on `to_square`, or `-0.05` if safe.
+- **Soft (`c_center_control`, `c_development`, activity, castling):** Rewards attacking enemy pieces (`-0.08` per target), occupying/attacking central squares (`d4`, `d5`, `e4`, `e5` and neighbors), developing pieces off the back rank (`-0.10`), and castling (`-0.20`).
+- **Normalization:** Clamps `cost` to `[0.0, 1.0]`, computes `total_violation`, and returns `{feasible, hard_violations, soft_violations, total_violation, cost, cost_breakdown}` with breakdown keys `check`, `material`, `safety`, `positional`.
 
 ---
 
@@ -667,8 +646,15 @@ MODES = {
             "black_queen", "black_king",
         ],
         action_schemas=["move"],
-        constraints=["c_legality", "c_no_own_capture", "c_king_safety",
-                     "c_no_king_capture"],
+        constraints=[
+            "c_king_safety",
+            "c_no_king_capture",
+            "c_check_given",
+            "c_material",
+            "c_piece_safety",
+            "c_center_control",
+            "c_development",
+        ],
         fail_safe="game_over",
         allowed_transitions=[],  # Chess has no mode transitions
     ),
@@ -709,7 +695,20 @@ def game_over(world: WorldState) -> dict[str, Any]:
     
     if is_stalemate(board, side_to_move):
         result["result"] = "stalemate"
+        result["draw"] = True
         result["message"] = "stalemate: draw"
+        return result
+
+    if is_insufficient_material(board):
+        result["result"] = "insufficient_material"
+        result["draw"] = True
+        result["message"] = "insufficient material: draw"
+        return result
+
+    if is_fifty_move_draw(halfmove_clock):
+        result["result"] = "fifty_move_rule"
+        result["draw"] = True
+        result["message"] = "fifty-move rule: draw"
         return result
     
     result["result"] = "no_legal_move"
@@ -717,10 +716,12 @@ def game_over(world: WorldState) -> dict[str, Any]:
     return result
 ```
 
-**Three possible outcomes:**
+**Five possible outcomes:**
 1. `checkmate` — the side to move is checkmated; opponent wins
 2. `stalemate` — the side to move has no legal move but is not in check; draw
-3. `no_legal_move` — neither checkmate nor stalemate, but no legal move (shouldn't happen in standard chess)
+3. `insufficient_material` — neither side has mating material; draw
+4. `fifty_move_rule` — `halfmove_clock >= 100`; draw
+5. `no_legal_move` — fallback if no legal move is available
 
 ---
 

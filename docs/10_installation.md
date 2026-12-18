@@ -15,7 +15,7 @@ running. No external packages are required.
 | Disk | ~20 MB | Repository checkout only |
 | Network | None | No downloads or pip installs required |
 
-ANYA is dependency-free: it imports only the Python standard library.
+ANYA's core engine, domain profiles, and terrain demo are dependency-free: they import only the Python standard library. (Only the optional GUI maze visualizer `visualize_maze.py` requires `pygame` and `PySide6`.)
 
 ---
 
@@ -24,18 +24,17 @@ ANYA is dependency-free: it imports only the Python standard library.
 ```bash
 git clone <repository-url> anya
 cd anya
-git checkout hardening
+git checkout master
 ```
 
 If you already have the repository:
 
 ```bash
-git checkout hardening
+git checkout master
 git pull
 ```
 
-Work on the `hardening` branch — it contains the core, the scheduling,
-chess, AV, Go, and tic-tac-toe domains, plus all documentation.
+Work on `master` — it contains the core, all domains (scheduling, chess, maze, AV, Go, and tic-tac-toe), the terrain bucket demo (`demos/terrain_bucket_demo.py`), `visualize_maze.py`, and all documentation.
 
 ---
 
@@ -82,8 +81,8 @@ If you see a traceback or an error, see `11_troubleshooting.md`.
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-Success prints `Ran N tests in X.XXXs` followed by `OK`.
-All 136 tests pass on `hardening`. If any test fails, see
+Success prints `Ran 163 tests in X.XXXs` followed by `OK`.
+All 163 tests pass on `master`. If any test fails, see
 `11_troubleshooting.md`.
 
 ---
@@ -136,7 +135,7 @@ No `pip install` is needed inside the virtual environment either.
 ## Keeping ANYA updated
 
 ```bash
-git checkout hardening
+git checkout master
 git pull
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```

@@ -9,9 +9,9 @@ Documentation lives under [`docs/`](docs/README.md):
 - [`docs/02_architecture.md`](docs/02_architecture.md) — block-by-block architecture tour with diagrams
 - [`docs/03_core_reference.md`](docs/03_core_reference.md) — module-by-module API reference for `core/`
 - [`docs/04_building_a_domain.md`](docs/04_building_a_domain.md) — step-by-step guide to writing a new domain
-- [`docs/05_chess_example.md`](docs/05_chess_example.md) — chess domain walkthrough (code on this branch)
-- [`docs/06_maze_example.md`](docs/06_maze_example.md) — maze domain walkthrough (code on the `maze` branch)
-- [`docs/07_terrain_example.md`](docs/07_terrain_example.md) — terrain bucket demo walkthrough (code on the `terrain` branch)
+- [`docs/05_chess_example.md`](docs/05_chess_example.md) — chess domain walkthrough (`domains/chess/`)
+- [`docs/06_maze_example.md`](docs/06_maze_example.md) — maze domain walkthrough (`domains/maze/`)
+- [`docs/07_terrain_example.md`](docs/07_terrain_example.md) — terrain bucket demo walkthrough (`demos/terrain_bucket_demo.py`)
 - [`docs/08_glossary.md`](docs/08_glossary.md) — plain-English definitions
 - [`docs/09_quick_start.md`](docs/09_quick_start.md) — your first thirty minutes
 - [`docs/10_installation.md`](docs/10_installation.md) — install, verify, run tests
@@ -25,7 +25,7 @@ Documentation lives under [`docs/`](docs/README.md):
 - No neural networks, LLMs, learned embeddings, or gradient training.
 - Objects carry explicit `domain_state` and travel with thought.
 - Every decision emits an explainable `DecisionTrace`.
-- The core is domain-neutral; chess, AV, Go, tic-tac-toe, and scheduling are reference profiles.
+- The core is domain-neutral; chess, maze, AV, Go, tic-tac-toe, and scheduling are reference profiles.
 - Python standard library first.
 
 ## Project layout
@@ -52,21 +52,25 @@ Documentation lives under [`docs/`](docs/README.md):
 │   └── persistence.py    # §9.8 atomic save/load with corruption detection
 ├── domains/              # domain profiles
 │   ├── scheduling/       # non-physical reference profile (§18.6)
-│   ├── chess/            # implemented (on this branch)
+│   ├── chess/            # chess domain profile
+│   ├── maze/             # maze navigation profile (spaciotemporal physics first)
 │   ├── go/               # reference profile
 │   ├── av/               # reference profile (autonomous vehicle)
 │   └── tictactoe/        # reference profile
+├── demos/
+│   └── terrain_bucket_demo.py  # Unknown Bucket + one-shot teaching demo
 ├── docs/                 # documentation (see list above)
 ├── trace/
 │   └── log.py            # DecisionTrace renderer
 ├── config/
 │   └── settings.py       # framework defaults
-├── tests/                # unit tests
+├── tests/                # unit tests (163 tests)
 ├── main.py               # scheduling sanity entry point
+├── visualize_maze.py     # optional PySide6 + PyGame maze visualizer
 └── ANYA_FOUNDATION.md    # authoritative specification
 ```
 
-## Current status (branch `hardening`)
+## Current status (`master`)
 
 **Implemented:**
 
@@ -77,21 +81,21 @@ Documentation lives under [`docs/`](docs/README.md):
   `errors.py`).
 - **Scheduling sanity slice** — reader → Object Book symbolic path → Thought
   Copy → engine → trace → commit. Entry point: `python3 main.py`.
-- **Chess domain** — fully implemented under `domains/chess/`:
+- **Chess domain** — implemented under `domains/chess/`:
   FEN reader, piece objects, legal move generation (castling, en passant,
-  promotion), king-safety legality, hard/soft constraints, single mode
+  promotion), king-safety legality, hard/soft constraints (including material,
+  check, piece safety, center control, and development), single mode
   (`normal`), `game_over` fail-safe, `DecisionTrace` output.
+- **Maze domain** — implemented under `domains/maze/`:
+  grid reader, wall/exit/agent objects, BFS-based shortest-path distance,
+  `explore` mode, `freeze_at_position` fail-safe, plus an optional GUI
+  visualizer (`visualize_maze.py`, requires `pygame` and `PySide6`).
+- **Terrain bucket demo** — `demos/terrain_bucket_demo.py`:
+  classical shape signatures (Fourier + Hu + curvature) + Unknown Bucket
+  clustering + one-shot teacher rule for terrain shapes.
 - **Reference profiles** — AV (`domains/av/`), Go (`domains/go/`),
   tic-tac-toe (`domains/tictactoe/`), each with reader, objects, actions,
   constraints, modes, fail-safe, and `DomainProfile`.
-
-**Not on this branch (documented separately):**
-
-- **Maze domain** — `domains/maze/` lives on the `maze` branch. See
-  `docs/06_maze_example.md` for a self-contained walkthrough.
-- **Terrain bucket demo** — `demos/terrain_bucket_demo.py` lives on the
-  `terrain` branch. See `docs/07_terrain_example.md` for a self-contained
-  walkthrough.
 
 **Forbidden approaches (never used):** neural networks, LLMs, embeddings,
 gradient training, minimax/alpha-beta, transposition tables, iterative
@@ -100,12 +104,25 @@ learned/neural policies.
 
 ## Run
 
+Scheduling sanity entry point:
+
 ```bash
-python3 main.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
 ```
 
-Runs the scheduling sanity slice through `ThoughtEngine` and prints two
-DecisionTraces (normal mode and recovery mode fail-safe).
+Terrain bucket one-shot teaching demo:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/terrain_bucket_demo.py
+```
+
+Maze visualizer (optional; requires `pygame` and `PySide6`):
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 visualize_maze.py
+```
+
+See [`docs/09_quick_start.md`](docs/09_quick_start.md) for running `ThoughtEngine` across all domain profiles (`chess`, `maze`, `tictactoe`, `av`, `go`).
 
 ## Test
 
@@ -113,5 +130,4 @@ DecisionTraces (normal mode and recovery mode fail-safe).
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All tests pass on `hardening`. The docs are documentation-only and introduce
-no code changes.
+All 163 tests pass on `master`.

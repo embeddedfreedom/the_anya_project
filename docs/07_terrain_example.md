@@ -1,17 +1,13 @@
 # 07 — Terrain Example
 
-A self-contained walkthrough of ANYA's terrain bucket demonstration: classical
-shape recognition, unknown-bucket clustering, and one-shot human teaching of
-the concept "mountain". **The runnable demo lives on the `terrain` branch**
-under `demos/terrain_bucket_demo.py` — it is **not** present on `hardening`
-and is **not imported** here (this is a docs-only change).
+A walkthrough of ANYA's terrain bucket demonstration (`demos/terrain_bucket_demo.py`
+on `master`): classical shape recognition, unknown-bucket clustering, and
+one-shot human teaching of the concept "mountain".
 
-To run the real demo, switch to the `terrain` branch:
+To run the demo:
 
 ```bash
-git log terrain
-git checkout terrain
-python3 demos/terrain_bucket_demo.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/terrain_bucket_demo.py
 ```
 
 Assumes you have read `01_introduction.md` and `02_architecture.md`.
@@ -455,13 +451,10 @@ Step 6 — Generalization: new drawings never seen before
 
 ---
 
-## Branch note
+## Implementation note
 
-- Demo: `demos/terrain_bucket_demo.py` on the `terrain` branch (commit
-  `4800f7a`, which also updates `domains/av/__init__.py`).
-- `hardening` does **not** contain `demos/terrain_bucket_demo.py`. This
-  document is self-contained; the flow above matches the `terrain` branch
-  implementation.
-- The AV domain (`domains/av/`) on `hardening` is a related physical-profile
+- Demo: `demos/terrain_bucket_demo.py` on `master` (pulled from the `terrain`
+  branch).
+- The AV domain (`domains/av/`) on `master` is a related physical-profile
   reference that also uses shape/movement/acceleration signatures from
-  `core.signature.py`.
+  `core/signature.py`.

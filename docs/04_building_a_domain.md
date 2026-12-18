@@ -752,8 +752,7 @@ Before considering a domain done:
 
 ## Where to see examples
 
-- Chess: `domains/chess/` (on this branch) — walkthrough in `05_chess_example.md`
-- Maze: `domains/maze/` (on the `maze` branch) — walkthrough in `06_maze_example.md`
-- Terrain: `demos/terrain_bucket_demo.py` (on the `terrain` branch) —
-  walkthrough in `07_terrain_example.md`
-- AV / Tic-Tac-Toe / Go / Scheduling: reference profiles on this branch.
+- Chess: `domains/chess/` — walkthrough in `05_chess_example.md`
+- Maze: `domains/maze/` — walkthrough in `06_maze_example.md`
+- Terrain: `demos/terrain_bucket_demo.py` — walkthrough in `07_terrain_example.md`
+- AV / Tic-Tac-Toe / Go / Scheduling: reference profiles under `domains/`.
