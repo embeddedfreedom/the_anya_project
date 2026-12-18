@@ -18,20 +18,27 @@ from domains.chess.actions import (
     _apply_move_on_board,
     _color_of,
     _index,
-    _index_to_file_rank,
-    fen_from_board,
+    apply_candidate as _apply_candidate_impl,
+    captured_piece_for_move,
+    fen_from_state,
     generate_candidates,
     is_checkmate,
     is_king_in_check,
+    is_square_attacked,
     is_stalemate,
     is_terminal,
+    parse_fen,
     piece_at,
-    reader_objects,
 )
 from domains.chess.constraints import CONSTRAINTS, evaluate_candidate
 from domains.chess.fail_safe import game_over
 from domains.chess.modes import MODES, fallback_modes
-from domains.chess.objects import CHESS_PIECES, INDEX_TO_SQUARE, STARTING_FEN, square_to_index
+from domains.chess.objects import (
+    CHESS_PIECES,
+    INDEX_TO_SQUARE,
+    STARTING_FEN,
+    piece_value,
+)
 from domains.chess.reader import ChessReader
 
 
@@ -73,28 +80,56 @@ def make_board_from_fen(fen: str = STARTING_FEN) -> list[list[str | None]]:
     return board_from_fen(fen)
 
 
+_UNSET: Any = object()
+
+
 def make_world(
     fen: str = STARTING_FEN,
-    side_to_move: str = "white",
-    halfmove_clock: int = 0,
-    fullmove_number: int = 1,
-    en_passant_square: str | None = None,
-    castling_rights: dict[str, bool] | None = None,
+    side_to_move: Any = _UNSET,
+    halfmove_clock: Any = _UNSET,
+    fullmove_number: Any = _UNSET,
+    en_passant_square: Any = _UNSET,
+    castling_rights: Any = _UNSET,
 ) -> WorldState:
-    """Build a chess WorldState from a FEN position."""
+    """Build a chess WorldState from a FEN position.
+
+    Metadata encoded in the FEN (side to move, castling rights, en-passant
+    square, halfmove clock, fullmove number) is honored unless the caller
+    explicitly passes an override.
+    """
+    parsed = parse_fen(fen)
+    board = parsed["board"]
+
+    if side_to_move is _UNSET or side_to_move is None:
+        side_to_move = parsed["side_to_move"]
+    if halfmove_clock is _UNSET or halfmove_clock is None:
+        halfmove_clock = parsed["halfmove_clock"]
+    if fullmove_number is _UNSET or fullmove_number is None:
+        fullmove_number = parsed["fullmove_number"]
+    if en_passant_square is _UNSET:
+        en_passant_square = parsed["en_passant_square"]
+    if castling_rights is _UNSET or castling_rights is None:
+        castling_rights = parsed["castling_rights"]
+    else:
+        castling_rights = {
+            "white_kingside": bool(castling_rights.get("white_kingside", False)),
+            "white_queenside": bool(castling_rights.get("white_queenside", False)),
+            "black_kingside": bool(castling_rights.get("black_kingside", False)),
+            "black_queenside": bool(castling_rights.get("black_queenside", False)),
+        }
+
     reader = ChessReader()
     result = reader.read(fen, {})
     objects = {obj.id: obj for obj in result.objects}
 
-    if castling_rights is None:
-        castling_rights = {
-            "white_kingside": True,
-            "white_queenside": True,
-            "black_kingside": True,
-            "black_queenside": True,
-        }
-
-    board = make_board_from_fen(fen)
+    canonical_fen = fen_from_state(
+        board,
+        side_to_move=side_to_move,
+        castling_rights=castling_rights,
+        en_passant_square=en_passant_square,
+        halfmove_clock=halfmove_clock,
+        fullmove_number=fullmove_number,
+    )
 
     return WorldState(
         world_id="chess_0",
@@ -108,12 +143,12 @@ def make_world(
         objects=objects,
         agents={},
         context={
-            "fen": fen,
+            "fen": canonical_fen,
             "side_to_move": side_to_move,
-            "halfmove_clock": halfmove_clock,
-            "fullmove_number": fullmove_number,
+            "halfmove_clock": int(halfmove_clock),
+            "fullmove_number": int(fullmove_number),
             "en_passant_square": en_passant_square,
-            "castling_rights": castling_rights,
+            "castling_rights": dict(castling_rights),
             "reader_errors": result.errors,
             "board": board,
         },
@@ -218,58 +253,7 @@ class ChessProfile(DomainProfile):
 
     def apply_candidate(self, world: WorldState, candidate: dict[str, Any]) -> None:
         """Apply a move to the Thought Copy (mutates copy only)."""
-        ctx = world.context or {}
-        board = ctx.get("board")
-        if board is None:
-            return
-        from_sq = candidate["from_square"]
-        to_sq = candidate["to_square"]
-        promotion = candidate.get("promotion")
-        ep = ctx.get("en_passant_square")
-
-        # Capture the piece being taken (if any) before applying.
-        captured_piece = piece_at(board, to_sq)
-
-        new_board = _apply_move_on_board(board, from_sq, to_sq, promotion, ep)
-
-        # Update en passant: set only if pawn moved two squares.
-        new_ep: str | None = None
-        symbol = piece_at(new_board, to_sq)
-        if symbol is not None and _piece_type_of(symbol) == "P":
-            from_file, from_rank = _index_to_file_rank(
-                square_to_index(from_sq)
-            )
-            to_file, to_rank = _index_to_file_rank(square_to_index(to_sq))
-            if abs(to_rank - from_rank) == 2:
-                new_ep = INDEX_TO_SQUARE[_index(to_file, (from_rank + to_rank) // 2)]
-
-        # Update castling rights: king/rook movement forfeits castling.
-        new_cr = dict(ctx.get("castling_rights", {}))
-        color = ctx.get("side_to_move", "white")
-        if symbol is not None:
-            ptype = _piece_type_of(symbol)
-            if ptype == "K":
-                new_cr[f"{color}_kingside"] = False
-                new_cr[f"{color}_queenside"] = False
-            elif ptype == "R":
-                from_file, _ = _index_to_file_rank(square_to_index(from_sq))
-                if from_file == 0:
-                    new_cr[f"{color}_queenside"] = False
-                elif from_file == 7:
-                    new_cr[f"{color}_kingside"] = False
-
-        ctx["board"] = new_board
-        ctx["side_to_move"] = "black" if color == "white" else "white"
-        ctx["fen"] = fen_from_board(new_board)
-        ctx["en_passant_square"] = new_ep
-        ctx["castling_rights"] = new_cr
-        ctx["captured_piece"] = captured_piece
-        ctx["halfmove_clock"] = ctx.get("halfmove_clock", 0) + 1
-        if symbol is not None and _piece_type_of(symbol) in ("P",):
-            ctx["halfmove_clock"] = 0
-        if ctx["side_to_move"] == "white":
-            ctx["fullmove_number"] = ctx.get("fullmove_number", 1) + 1
-        world.objects = {obj.id: obj for obj in reader_objects(new_board)}
+        _apply_candidate_impl(world, candidate)
 
     def invoke_fail_safe(self, world: WorldState) -> dict[str, Any]:
         return game_over(world)
@@ -284,7 +268,8 @@ class ChessProfile(DomainProfile):
     ) -> dict[str, Any] | None:
         """Deterministic opponent reply during projection.
 
-        Picks captures first, then checks, then first deterministic move.
+        Picks captures first (highest value), then checks, then first
+        deterministic move.
         """
         ctx = world.context or {}
         board = ctx.get("board")
@@ -293,28 +278,34 @@ class ChessProfile(DomainProfile):
         cr = ctx.get("castling_rights", {})
         if board is None:
             return None
+        if agent_id != f"agent_{side}":
+            return None
         cands = generate_candidates(board, side, ep, cr)
         if not cands:
             return None
+        opponent = "black" if side == "white" else "white"
 
-        def _capture_score(c: dict[str, Any]) -> int:
-            s = 0
-            to_piece = piece_at(
-                _apply_move_on_board(
-                    board,
-                    c["from_square"],
-                    c["to_square"],
-                    c.get("promotion"),
-                    ep,
-                ),
-                c["to_square"],
+        def _priority(c: dict[str, Any]) -> tuple[int, int, int]:
+            captured = captured_piece_for_move(
+                board, c["from_square"], c["to_square"], ep
             )
-            if to_piece is not None and _color_of(to_piece) != side:
-                s += 10
-            return s
+            if captured is not None and _color_of(captured) != side:
+                capture_flag = 1
+                capture_value = piece_value(captured)
+            else:
+                capture_flag = 0
+                capture_value = 0
+            new_board = _apply_move_on_board(
+                board,
+                c["from_square"],
+                c["to_square"],
+                c.get("promotion"),
+                ep,
+            )
+            check_flag = 1 if is_king_in_check(new_board, opponent) else 0
+            return (capture_flag, capture_value, check_flag)
 
-        cands.sort(key=_capture_score, reverse=True)
-        return cands[0]
+        return max(cands, key=_priority)
 
     def is_terminal(self, world: WorldState) -> bool:
         ctx = world.context or {}
@@ -322,7 +313,13 @@ class ChessProfile(DomainProfile):
         side = ctx.get("side_to_move", "white")
         if board is None:
             return False
-        return is_terminal(board, side)
+        return is_terminal(
+            board,
+            side,
+            ctx.get("en_passant_square"),
+            ctx.get("castling_rights"),
+            halfmove_clock=ctx.get("halfmove_clock", 0),
+        )
 
     def constraint_is_hard(self, constraint: Any, mode: str) -> bool:
         return bool(getattr(constraint, "hard", True))

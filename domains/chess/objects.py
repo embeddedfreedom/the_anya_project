@@ -35,7 +35,7 @@ for rank in range(7, -1, -1):          # 8 -> 1
     for file in range(8):              # a -> h
         SQUARE_NAMES.append(f"{chr(ord('a') + file)}{rank + 1}")
 
-# Map square name -> index 0..63 (a1=0, b1=1, ..., h8=63).
+# Map square name -> index 0..63 in board order (a8=0, ..., h8=7, ..., a1=56, ..., h1=63).
 SQUARE_TO_INDEX: dict[str, int] = {sq: i for i, sq in enumerate(SQUARE_NAMES)}
 
 # Map index -> square name.
@@ -57,11 +57,18 @@ def index_to_square(index: int) -> str:
 
 
 def square_color(square: str) -> str:
-    """Return ``"light"`` or ``"dark"`` for a square."""
-    idx = square_to_index(square)
+    """Return ``"light"`` or ``"dark"`` for a square (a1 is dark)."""
+    index = square_to_index(square)
     file = index % 8
     rank = index // 8
     return "light" if (file + rank) % 2 == 0 else "dark"
+
+
+def piece_value(symbol: str | None) -> int:
+    """Centipawn value for a piece symbol (either color)."""
+    if symbol is None:
+        return 0
+    return PIECE_VALUES.get(symbol.upper(), 0)
 
 
 # Piece definitions used by the Object Book reader.

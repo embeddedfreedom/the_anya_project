@@ -17,6 +17,7 @@ rule-based move generation and constraint evaluation.
 """
 
 from domains.chess.actions import (
+    apply_candidate,
     empty_squares,
     generate_candidates,
     is_checkmate,
@@ -34,6 +35,8 @@ from domains.chess.objects import (
     INDEX_TO_SQUARE,
     STARTING_FEN,
     index_to_square,
+    piece_value,
+    square_color,
     square_to_index,
 )
 from domains.chess.reader import ChessReader
@@ -55,6 +58,8 @@ __all__ = [
     "legal_moves_for_piece",
     "square_to_index",
     "index_to_square",
+    "square_color",
+    "piece_value",
     "empty_squares",
     "STARTING_FEN",
     "CHESS_PIECES",

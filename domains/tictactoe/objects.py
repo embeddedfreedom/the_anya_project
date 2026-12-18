@@ -12,6 +12,15 @@ from core.object import Object
 POSITIONS = [str(n) for n in range(1, 10)]
 MARKS = ["X", "O"]
 
+# Grid coordinates (file, rank) for each square 1..9 on the 3x3 board.
+# Position 1 is top-left; position 9 is bottom-right.  This is the domain's
+# spaciotemporal physics — the physical layout on which the game rules layer.
+POSITION_TO_COORD: dict[str, tuple[float, float]] = {}
+for idx, pos in enumerate(POSITIONS):
+    file = idx % 3      # 0, 1, 2 (left to right)
+    rank = idx // 3     # 0, 1, 2 (top to bottom)
+    POSITION_TO_COORD[pos] = (float(file), float(rank))
+
 OBJECT_CLASSES = [
     Concept(
         name="mark",
@@ -45,7 +54,21 @@ def make_mark_object(
             "square": square,
             "has_moved": has_moved,
         },
+        # Spaciotemporal physics: grid coordinates of this square.
+        space={"position": list(POSITION_TO_COORD[square])},
+        kinematics=None,
+        material=None,
+        relations={},
         actions_allowed=["move"],
+        salience=0.0,
+        recognition_confidence=1.0,
+        state="KNOWN",
+        intentions=[],
+        memory_links=[],
+        constraints=[],
+        attachments=[],
+        metadata={},
+        last_accessed=0.0,
     )
 
 
@@ -59,7 +82,21 @@ def make_cell_object(square: str, occupied: bool = False, by: str | None = None)
             "occupied": occupied,
             "by": by,
         },
+        # Spaciotemporal physics: grid coordinates of this cell.
+        space={"position": list(POSITION_TO_COORD[square])},
+        kinematics=None,
+        material=None,
+        relations={},
         actions_allowed=[],
+        salience=0.0,
+        recognition_confidence=1.0,
+        state="KNOWN",
+        intentions=[],
+        memory_links=[],
+        constraints=[],
+        attachments=[],
+        metadata={},
+        last_accessed=0.0,
     )
 
 

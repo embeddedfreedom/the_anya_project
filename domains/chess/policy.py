@@ -30,15 +30,12 @@ def material_balance(world: Any, color: str) -> float:
 
 
 def center_control(world: Any, color: str) -> int:
-    """Count of a color's pieces attacking or occupying center squares."""
+    """Count of a color's pieces occupying center squares."""
     count = 0
-    from domains.chess.actions import square_to_coords, coords_to_square, piece_at
-
     for obj in world.objects.values():
         state = obj.domain_state
         if state.get("color") != color or state.get("piece_type") is None:
             continue
-        square = state.get("square", "")
-        if square in CENTER_SQUARES:
+        if state.get("square") in CENTER_SQUARES:
             count += 1
     return count

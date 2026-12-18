@@ -10,7 +10,13 @@ from typing import Any
 
 from core.copy import WorldState
 
-from domains.chess.actions import is_checkmate, is_stalemate, winner
+from domains.chess.actions import (
+    is_checkmate,
+    is_fifty_move_draw,
+    is_insufficient_material,
+    is_stalemate,
+    winner,
+)
 
 
 def game_over(world: WorldState) -> dict[str, Any]:
@@ -18,6 +24,7 @@ def game_over(world: WorldState) -> dict[str, Any]:
     ctx = world.context or {}
     board = ctx.get("board")
     side_to_move = ctx.get("side_to_move", "white")
+    halfmove_clock = ctx.get("halfmove_clock", 0)
 
     result: dict[str, Any] = {
         "invoked": True,
@@ -39,7 +46,20 @@ def game_over(world: WorldState) -> dict[str, Any]:
 
     if is_stalemate(board, side_to_move):
         result["result"] = "stalemate"
+        result["draw"] = True
         result["message"] = "stalemate: draw"
+        return result
+
+    if is_insufficient_material(board):
+        result["result"] = "insufficient_material"
+        result["draw"] = True
+        result["message"] = "insufficient material: draw"
+        return result
+
+    if is_fifty_move_draw(halfmove_clock):
+        result["result"] = "fifty_move_rule"
+        result["draw"] = True
+        result["message"] = "fifty-move rule: draw"
         return result
 
     result["result"] = "no_legal_move"

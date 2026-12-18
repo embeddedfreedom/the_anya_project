@@ -195,6 +195,24 @@ The five blocks never contain chess, Go, vehicle, or any other domain's logic. C
 
 Physical geometry is optional. A domain that has no geometry leaves `geometry` and `dynamics` empty and uses its own state fields. A domain that has no notion of force or material leaves `physical` empty. The core reasons over object records and transitions, not over a fixed physical ontology.
 
+### 4.2 Domain physics before rules
+
+Before ANYA applies any game rule (win condition, legal move, capture, placement), it must first ground itself in the domain's **spaciotemporal physics** — the layout of the space, how positions connect, what blocks passage, and where the goal lies. Rules are then layered on top of that grounded model, never the other way around.
+
+The Object record carries this grounding in `space` (location/geometry) and `kinematics` (dynamics), both optional profile payloads. The core never assumes a particular ontology; each domain declares its own. Examples:
+
+| Domain | Space (physics) | Rules layered on top |
+|---|---|---|
+| Maze | Walkable cells + walls; exit position; BFS topology through open cells | Cannot enter a wall; reach the exit |
+| Chess | 64 squares; files, ranks, diagonals; knight-jump geometry; line-of-sight | Piece movement rules; checkmate; stalemate |
+| Go | 19×19 intersections; liberties; connected groups | Placement; capture; ko; eyes |
+| Tic-tac-toe | 3×3 grid cells; rows, columns, diagonals | Placement in empty cell; three-in-a-row |
+| Scheduling | Time slots + resources; dependency edges | No double-booking; deadlines; dependency order |
+
+The engine's Thought Copy projection advances every agent through this physics first, then evaluates rules and constraints on the projected state. A candidate that is rule-legal but physically impossible (moving through a wall, jumping to a non-adjacent square with no such geometry) is rejected by the physics layer before any rule is consulted.
+
+This ordering — **space → connectivity → goal → rules** — is what lets ANYA reason about a domain it has never seen before: it learns the shape of the world before it learns how to play the game within it.
+
 ---
 
 ## 5. Block 1: Object Reader
@@ -2328,6 +2346,7 @@ Each phase has an exit criterion before the next begins.
 | Classical acceleration recognition | Sections 5.2, 11.3 |
 | Objects accompany thoughts | Sections 2, 16 |
 | Spatiotemporal reasoning | Sections 15, 17 |
+| Domain physics before rules | Sections 4.2, 16.1 |
 | Working memory | Section 8.1 |
 | Associative chaining | Sections 8.2, 9.2 |
 | N-step multi-agent projection | Sections 8.4, 8.5 |
