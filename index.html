@@ -421,6 +421,31 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t 
             Source of truth:
             <a href="https://github.com/embeddedfreedom/the_anya_project">github.com/embeddedfreedom/the_anya_project</a>
         </div>
+
+        <!-- ============ HONEST ASSESSMENT ============ -->
+        <section class="glass-card">
+            <h2>Honest assessment — why this is not bullshit</h2>
+            <ul>
+                <li><strong>It actually runs and passes tests.</strong> ~168 passing unit tests, a clean 5-block core
+                    (<code>core/</code>), and 6+ working domains (<code>scheduling</code>, <code>chess</code>, <code>maze</code>,
+                    <code>tictactoe</code>, <code>av</code>, <code>go</code>) plus the one-shot
+                    <code>terrain_bucket_demo.py</code> — all deterministic in pure Python. No manifesto, no buzzwords.</li>
+                <li><strong>It solves a real pain point in modern AI.</strong> LLMs / deep RL struggle with hard physical
+                    and temporal constraints, hallucination, data hunger, and opaque decisions. ANYA takes the opposite,
+                    principled stance: <strong>explicit world state + bounded working memory + isolated Thought Copy
+                    rollouts + hard/soft constraints + auditable DecisionTrace + one-shot rule teaching.</strong> Every
+                    decision traces back to exact rules and projected states.</li>
+                <li><strong>Its core ideas align with respected, proven foundations.</strong> Forward simulation on copied
+                    world states, domain-physics-before-rules, qualitative/constraint-based reasoning, and mode-graph
+                    fail-safes echo cognitive architectures (Soar / ACT-R), classical planning (TAMP / PDDL), and
+                    safety-critical control (MPC).</li>
+                <li><strong>Honest framing keeps it credible.</strong> ANYA is presented as an architectural thesis and
+                    working classical reference implementation for explainable, constraint-checked spatiotemporal
+                    reasoning without neural nets — not as a product that already drives a real car or beats Stockfish.
+                    Any serious engineer or researcher reading the code and <code>DecisionTrace</code> outputs will
+                    recognize real thought and engineering behind it.</li>
+            </ul>
+        </section>
     </main>
 
     <footer>
