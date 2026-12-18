@@ -195,3 +195,610 @@ git checkout hardening
 No maze or terrain code is imported onto `hardening`; those examples live on
 their own branches (`maze`, `terrain`) and are documented separately
 (`06_maze_example.md`, `07_terrain_example.md`).
+
+---
+
+## Deep dive: `domains/chess/objects.py`
+
+### Piece definitions
+
+| Piece | Symbol | Color | Value | class_name |
+|-------|--------|-------|-------|------------|
+| White pawn | P | white | 100 | `white_pawn` |
+| White knight | N | white | 320 | `white_knight` |
+| White bishop | B | white | 330 | `white_bishop` |
+| White rook | R | white | 500 | `white_rook` |
+| White queen | Q | white | 900 | `white_queen` |
+| White king | K | white | 0 | `white_king` |
+| Black pawn | p | black | 100 | `black_pawn` |
+| Black knight | n | black | 320 | `black_knight` |
+| Black bishop | b | black | 330 | `black_bishop` |
+| Black rook | r | black | 500 | `black_rook` |
+| Black queen | q | black | 900 | `black_queen` |
+| Black king | k | black | 0 | `black_king` |
+
+The king's value is 0 because king safety is enforced by a hard constraint
+(`c_king_safety`), not by material value.
+
+### `CHESS_PIECES` dict
+
+```python
+CHESS_PIECES: dict[str, dict[str, Any]] = {
+    "white_pawn": {"symbol": "P", "color": "white", "value": 100},
+    "white_knight": {"symbol": "N", "color": "white", "value": 320},
+    "white_bishop": {"symbol": "B", "color": "white", "value": 330},
+    "white_rook": {"symbol": "R", "color": "white", "value": 500},
+    "white_queen": {"symbol": "Q", "color": "white", "value": 900},
+    "white_king": {"symbol": "K", "color": "white", "value": 0},
+    "black_pawn": {"symbol": "p", "color": "black", "value": 100},
+    "black_knight": {"symbol": "n", "color": "black", "value": 320},
+    "black_bishop": {"symbol": "b", "color": "black", "value": 330},
+    "black_rook": {"symbol": "r", "color": "black", "value": 500},
+    "black_queen": {"symbol": "q", "color": "black", "value": 900},
+    "black_king": {"symbol": "k", "color": "black", "value": 0},
+}
+```
+
+### Direction vectors
+
+```python
+ORTHOGONAL = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+DIAGONAL = [(1, 1), (1, -1), (-1, 1), (-1, -1)]
+ALL_DIRECTIONS = ORTHOGONAL + DIAGONAL
+KNIGHT_MOVES = [(1, 2), (1, -2), (-1, 2), (-1, -2),
+                (2, 1), (2, -1), (-2, 1), (-2, -1)]
+KING_MOVES = [(1, 0), (-1, 0), (0, 1), (0, -1),
+              (1, 1), (1, -1), (-1, 1), (-1, -1)]
+PAWN_FORWARD = {"white": (0, -1), "black": (0, 1)}
+PAWN_CAPTURE = {"white": [(1, -1), (-1, -1)],
+                "black": [(1, 1), (-1, 1)]}
+```
+
+### Square naming
+
+```python
+SQUARE_NAMES: list[str] = []  # a1, b1, ..., h8 (64 entries)
+SQUARE_TO_INDEX: dict[str, int] = {sq: i for i, sq in enumerate(SQUARE_NAMES)}
+INDEX_TO_SQUARE: dict[int, str] = {i: sq for i, sq in enumerate(SQUARE_NAMES)}
+```
+
+Note: `SQUARE_NAMES` is ordered rank 8 first (a8, b8, ... h8), then rank 7,
+etc. down to rank 1. So `SQUARE_TO_INDEX["a1"]` = 56 (last rank, first file),
+and `SQUARE_TO_INDEX["h8"]` = 7 (first rank, last file).
+
+Wait — actually let me check. Looking at the source:
+```python
+for rank in range(7, -1, -1):          # 8 -> 1
+    for file in range(8):              # a -> h
+        SQUARE_NAMES.append(f"{chr(ord('a') + file)}{rank + 1}")
+```
+
+So rank 8 comes first: a8=0, b8=1, ... h8=7, a7=8, ... h7=15, ... a1=56, ... h1=63.
+`square_to_index("e4")` = index of rank 4, file e = (8-4)*8 + 4 = 4*8+4 = 36.
+
+### `STARTING_FEN`
+
+```
+rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
+```
+
+- `rnbqkbnr` — black back rank (rank 8)
+- `pppppppp` — black pawns (rank 7)
+- `8` × 4 — empty ranks 6, 5, 4, 3
+- `PPPPPPPP` — white pawns (rank 2)
+- `RNBQKBNR` — white back rank (rank 1)
+- `w` — white to move
+- `KQkq` — all castling rights available
+- `-` — no en passant target
+- `0` — halfmove clock
+- `1` — fullmove number
+
+### `DEFAULT_BOARD`
+
+8×8 array, rank 8 first, file a first. `None` = empty, piece symbols = occupied.
+
+---
+
+## Deep dive: `domains/chess/reader.py`
+
+### `ChessReader` class
+
+```python
+class ChessReader(PerceptionPlugin):
+    name = "chess_reader"
+    version = "1.0"
+    modalities = ["fen", "text"]
+    supported_domains = ["chess"]
+
+    def read(self, raw_input: Any, context: dict[str, Any]) -> PerceptionResult:
+```
+
+#### FEN parsing algorithm
+
+1. Split FEN by spaces into 6 fields: board, side, castling, en_passant,
+   halfmove, fullmove.
+2. Parse the board field: iterate over ranks (8 to 1), expand digits to
+   empty squares, create one `Object` per piece.
+3. Each piece object gets:
+   - `id`: `f"{color}_{piece}_{square}"` (e.g. `"white_pawn_a2"`)
+   - `class_name`: `f"{color}_{piece_type}"` (e.g. `"white_pawn"`)
+   - `class_type`: `"object"`
+   - `domain_state`: `{"symbol": ..., "color": ..., "square": ..., "piece_type": ..., "has_moved": False}`
+   - `actions_allowed`: `["move"]`
+   - `recognition_confidence`: `1.0`
+   - `state`: `"KNOWN"`
+
+#### Return value
+
+`PerceptionResult(frame_id="chess_frame", timestamp=..., objects=[32 objects],
+degraded=False, errors=[])`
+
+---
+
+## Deep dive: `domains/chess/actions.py`
+
+### Move generation algorithm (deterministic, geometric)
+
+```
+FOR each piece of side to move:
+    FOR each target square by piece's movement pattern:
+        IF sliding piece (rook, bishop, queen):
+            STOP at first occupied square
+            ALLOW capture on first enemy piece, then stop
+        IF knight: jump (no blocking)
+        IF king: step one square in any direction
+        IF pawn:
+            move forward one (or two from starting rank)
+            capture diagonally
+            support en passant
+            promote on last rank
+        PRUNE: move that leaves own king in check (temporal legality)
+        PRUNE: move that captures own pieces (hard constraint)
+```
+
+### Special move types
+
+| Move type | Description |
+|-----------|-------------|
+| Quiet move | Piece moves to empty square |
+| Capture | Piece captures enemy piece |
+| En passant | Pawn captures pawn that just moved two squares |
+| Castling kingside | King moves two squares toward rook, rook jumps |
+| Castling queenside | King moves two squares toward rook, rook jumps |
+| Promotion | Pawn reaches last rank, promotes to Q/R/B/N |
+
+### Candidate dict structure
+
+```python
+{
+    "action_id": "move(e2-e4)",           # or "move(e7-e8q)" for promotion
+    "action": "move",
+    "agent_id": "agent_white",             # or "agent_black"
+    "parameters": {
+        "from_square": "e2",
+        "to_square": "e4",
+        "promotion": "q"                   # only for pawn promotion
+    }
+}
+```
+
+### `apply_candidate` algorithm
+
+1. Read `from_square`, `to_square`, `promotion` from `candidate["parameters"]`.
+2. Capture the piece at `to_square` (if any) before applying.
+3. Apply the move on the board array.
+4. Update en passant target (set only if pawn moved two squares).
+5. Update castling rights (if king or rook moved).
+6. Switch `side_to_move`.
+7. Increment halfmove clock (reset to 0 on capture or pawn move).
+8. Increment fullmove number after black's move.
+9. Update board array in `context["board"]`.
+
+**Key guarantee:** `apply_candidate` mutates a Thought Copy only. The real
+world's board is never changed.
+
+### Helper functions
+
+| Function | Purpose |
+|----------|---------|
+| `piece_at(board, square)` | Get piece symbol at a square |
+| `_color_of(symbol)` | Get color ("white"/"black") of a piece |
+| `_piece_type_of(symbol)` | Get piece type ("P", "N", etc.) |
+| `is_square_attacked(board, square, attacker_color)` | Is square attacked by color? |
+| `is_king_in_check(board, king_color)` | Is king in check? |
+| `is_checkmate(board, side_to_move)` | Is side checkmated? |
+| `is_stalemate(board, side_to_move)` | Is side stalemated? |
+| `is_terminal(board)` | Is game over (checkmate or stalemate)? |
+| `winner(board, side_to_move)` | Who wins if checkmated? |
+| `legal_moves_for_piece(board, square, side, ep, cr)` | Legal moves for one piece |
+| `generate_candidates(board, side, ep, cr)` | All legal candidates for side |
+| `empty_squares(board)` | List of empty squares |
+| `reader_objects(fen)` | Convert FEN to Object list |
+| `board_from_fen(fen)` | Parse FEN into board array |
+
+---
+
+## Deep dive: `domains/chess/config.py`
+
+### `ChessProfile` class hierarchy
+
+```
+DomainProfile (core/profile.py)
+└── ChessProfile (domains/chess/config.py)
+    ├── make_book() → ObjectBook
+    ├── make_world(fen, side_to_move, ...) → WorldState
+    ├── generate_candidates(world, agent_id) → list[dict]
+    ├── apply_candidate(world, candidate) → None
+    ├── evaluate_candidate(projected, candidate, mode) → dict
+    ├── find_at_risk(world) → str | None
+    ├── fallback_modes(current_mode) → list[str]
+    ├── invoke_fail_safe(world) → dict
+    ├── active_agent_ids(world) → list[str]
+    ├── predict_agent_action(world, agent_id) → dict | None
+    ├── is_terminal(world) → bool
+    ├── constraint_is_hard(constraint, mode) → bool
+    ├── conflict_is_hard(event, mode) → bool
+    └── goal_deadline_exceeded(goal, candidate) → bool
+```
+
+### `make_book()` — Object Book with 32 piece concepts
+
+```python
+def make_book() -> ObjectBook:
+    concepts = []
+    for name, data in CHESS_PIECES.items():
+        concepts.append(Concept(
+            name=name,
+            version=1,
+            status="active",
+            source="human_taught",
+            class_type="object",
+            signature_templates={},       # Chess uses symbolic, not signatures
+            signature_valid={},
+            signature_weights={},
+            distance_threshold=0.3,
+            min_confidence=0.5,
+            properties={
+                "symbol": data["symbol"],
+                "color": data["color"],
+                "value": data["value"],
+            },
+            allowed_actions=["move"],
+            human_rule=None,
+            recognizer_spec=None,
+        ))
+    return ObjectBook(concepts)
+```
+
+### `make_world()` — WorldState from FEN
+
+```python
+def make_world(fen=STARTING_FEN, side_to_move="white", halfmove_clock=0,
+               fullmove_number=1, en_passant_square=None,
+               castling_rights=None) -> WorldState:
+```
+
+1. `ChessReader().read(fen, {})` → 32 piece objects.
+2. Parse FEN fields into `context`:
+   - `fen`, `side_to_move`, `halfmove_clock`, `fullmove_number`
+   - `en_passant_square`, `castling_rights`, `reader_errors`, `board`
+3. Create `Goal(id="goal_checkmate", description="checkmate the opponent",
+   success_condition="opponent has no legal move and is in check")`.
+4. Set `constraints=list(CONSTRAINTS)`.
+5. Return `WorldState(world_id="chess_0", domain="chess", time_model="discrete",
+   mode="normal", objects=objects, context=context, goals=[goal],
+   constraints=constraints)`.
+
+### `ChessProfile.__init__()` — all fields
+
+```python
+super().__init__(
+    name="chess",
+    state_schema={"fields": ["symbol", "color", "square", "piece_type", "has_moved"]},
+    state_space="grid",
+    time_kind="discrete",
+    signature_channels={},           # No visual signatures for chess
+    relation_vocabulary={},          # No derived relations for chess
+    action_schemas=[ActionSchema(
+        name="move", primitive="move",
+        parameters={"from_square": "Square", "to_square": "Square",
+                    "promotion": "PieceType"},
+        supported_domains=["chess"],
+    )],
+    conflict_rules=[],               # Chess uses move-gen pruning, not conflict rules
+    policy_features={},
+    teacher_predicates={},
+    modes=dict(MODES),               # {"normal": Mode(...)}
+    constraints=list(CONSTRAINTS),   # 5 constraints (2 hard, 3 soft)
+    constraint_precedence=["legality", "king_safety", "material", "safety"],
+    fail_safe="game_over",
+    configuration={
+        "unknown_policy": "strict",
+        "budget_ms": 1000,
+        "abandonment_threshold": 0.8,
+    },
+)
+```
+
+### Hook implementations
+
+| Hook | Implementation |
+|------|---------------|
+| `make_book()` | Returns `make_book()` |
+| `make_world()` | Returns `make_world()` with all FEN parameters |
+| `generate_candidates(world, agent_id)` | Calls `generate_candidates(board, side, ep, cr)` |
+| `apply_candidate(world, candidate)` | Updates board, castling, en passant, clocks |
+| `evaluate_candidate(projected, candidate, mode)` | Calls `evaluate_candidate(projected, candidate, mode)` |
+| `find_at_risk(world)` | Finds a piece under attack by opponent |
+| `fallback_modes(current_mode)` | Returns `[current_mode]` (single mode) |
+| `invoke_fail_safe(world)` | Returns `game_over(world)` |
+| `active_agent_ids(world)` | Returns `["agent_white"]` or `["agent_black"]` |
+| `predict_agent_action(world, agent_id)` | Returns domain fallback (most frequent reply) |
+| `is_terminal(world)` | Returns `is_checkmate(board) or is_stalemate(board)` |
+| `constraint_is_hard(constraint, mode)` | Returns `constraint.hard` |
+| `conflict_is_hard(event, mode)` | Returns `True` (all chess conflicts are hard) |
+| `goal_deadline_exceeded(goal, candidate)` | Returns `False` (chess has no deadlines) |
+
+### `PROFILE = ChessProfile()`
+
+Module-level singleton instance used by the engine and tests.
+
+---
+
+## Deep dive: `domains/chess/constraints.py`
+
+### `CONSTRAINTS` list (5 constraints)
+
+```python
+CONSTRAINTS = [
+    # --- Hard constraints (violation → infeasible) ---
+    Constraint(
+        id="c_king_safety",
+        category="king_safety",
+        weight=1.0,
+        hard=True,
+        source="domain",
+        description="the own king must not be left in check after the move",
+    ),
+    Constraint(
+        id="c_no_king_capture",
+        category="legality",
+        weight=1.0,
+        hard=True,
+        source="domain",
+        description="may not capture the opposing king (game ends by checkmate)",
+    ),
+    # --- Soft constraints (violation → weighted cost) ---
+    Constraint(
+        id="c_check_given",
+        category="tempo",
+        weight=0.4,
+        hard=False,
+        source="domain",
+        description="putting the opponent in check reduces cost",
+    ),
+    Constraint(
+        id="c_material",
+        category="material",
+        weight=0.3,
+        hard=False,
+        source="domain",
+        description="capturing material reduces cost; losing material increases it",
+    ),
+    Constraint(
+        id="c_piece_safety",
+        category="safety",
+        weight=0.3,
+        hard=False,
+        source="domain",
+        description="moving to a square the opponent can capture next reply increases cost",
+    ),
+]
+```
+
+### Why legality is NOT in CONSTRAINTS
+
+Legality (piece movement rules, no own-piece capture) is enforced by
+`generate_candidates` **before** projection. Any move that violates piece
+geometry or captures own pieces is never generated, so it never reaches
+constraint evaluation. This keeps constraint evaluation focused on
+spatiotemporal consequences (king safety after opponent reply) rather than
+basic move legality.
+
+### `evaluate_candidate` algorithm
+
+```python
+def evaluate_candidate(projected, candidate, mode) -> dict:
+    # projected.context has: board, side_to_move (after move + opponent reply)
+    board = projected.context["board"]
+    side = projected.context["side_to_move"]
+    opponent = "black" if side == "white" else "white"
+    
+    hard = []
+    soft = []
+    
+    # Hard: c_king_safety — is own king capturable after opponent reply?
+    if is_square_attacked(board, king_square(side), opponent):
+        hard.append("king_safety: own king is capturable")
+    
+    # Hard: c_no_king_capture — did we capture the opposing king?
+    if candidate_captured_king:
+        hard.append("legality: cannot capture opposing king")
+    
+    # Soft: c_check_given — did we give check?
+    if is_king_in_check(board, opponent):
+        soft.append("tempo: check given")
+        cost -= 0.4  # negative cost = good
+    
+    # Soft: c_material — material balance change
+    material_delta = captured_value - lost_value
+    soft.append(f"material: {material_delta}")
+    cost -= material_delta * 0.3 / 900  # normalized by queen value
+    
+    # Soft: c_piece_safety — is our moved piece capturable next reply?
+    if is_square_attacked(board, to_square, opponent):
+        soft.append("safety: moved piece is capturable")
+        cost += 0.3
+    
+    total_violation = 1.0 if hard else 0.0
+    return {
+        "feasible": len(hard) == 0,
+        "hard_violations": hard,
+        "soft_violations": soft,
+        "total_violation": round(total_violation, 6),
+        "cost": round(max(0.0, min(1.0, cost)), 6),
+        "cost_breakdown": {...},
+    }
+```
+
+---
+
+## Deep dive: `domains/chess/modes.py`
+
+```python
+MODES = {
+    "normal": Mode(
+        id="normal",
+        domain="chess",
+        active_object_classes=[
+            "white_pawn", "white_knight", "white_bishop", "white_rook",
+            "white_queen", "white_king",
+            "black_pawn", "black_knight", "black_bishop", "black_rook",
+            "black_queen", "black_king",
+        ],
+        action_schemas=["move"],
+        constraints=["c_legality", "c_no_own_capture", "c_king_safety",
+                     "c_no_king_capture"],
+        fail_safe="game_over",
+        allowed_transitions=[],  # Chess has no mode transitions
+    ),
+}
+```
+
+`fallback_modes(current_mode)` returns `[current_mode]` — chess has only one
+mode, so there's nothing to fall back to. If `normal` produces no feasible
+candidate, the engine goes directly to `game_over` fail-safe.
+
+---
+
+## Deep dive: `domains/chess/fail_safe.py`
+
+```python
+def game_over(world: WorldState) -> dict[str, Any]:
+    ctx = world.context or {}
+    board = ctx.get("board")
+    side_to_move = ctx.get("side_to_move", "white")
+    
+    result = {
+        "invoked": True,
+        "hook": "game_over",
+        "reason": "no feasible candidate",
+    }
+    
+    if board is None:
+        result["result"] = "no_board"
+        result["message"] = "no board available; game cannot continue"
+        return result
+    
+    if is_checkmate(board, side_to_move):
+        winning = winner(board, side_to_move)
+        result["result"] = "checkmate"
+        result["winner"] = winning
+        result["message"] = f"checkmate: {winning} wins"
+        return result
+    
+    if is_stalemate(board, side_to_move):
+        result["result"] = "stalemate"
+        result["message"] = "stalemate: draw"
+        return result
+    
+    result["result"] = "no_legal_move"
+    result["message"] = "no legal move available; game over"
+    return result
+```
+
+**Three possible outcomes:**
+1. `checkmate` — the side to move is checkmated; opponent wins
+2. `stalemate` — the side to move has no legal move but is not in check; draw
+3. `no_legal_move` — neither checkmate nor stalemate, but no legal move (shouldn't happen in standard chess)
+
+---
+
+## Complete trace example: white to move from starting position
+
+```
+DecisionTrace trace_chess_0  domain=chess  mode=normal
+  world_state_hash: 8f3a2b1c...
+  snapshot_id: chess_0:8f3a2b1c
+
+Working memory (5 objects):
+  wp_e2 (salience=0.90, pinned=ego)
+  wp_d2 (salience=0.85, pinned=ego)
+  wp_e4_target (salience=0.70)
+  bk_e8 (salience=0.65, pinned=goal-relevant)
+  bq_d8 (salience=0.60)
+
+Activation chain (2 links):
+  → episode_042: e2-e4 in similar opening position, success
+  → concept_white_pawn: piece properties (symbol=P, color=white)
+
+Candidates in normal mode (20 evaluated):
+  move(e2-e4)      FEASIBLE  violation=0.000000  cost=0.120000  ← SELECTED
+  move(d2-d4)      FEASIBLE  violation=0.000000  cost=0.150000
+  move(Nb1-c3)     FEASIBLE  violation=0.000000  cost=0.180000
+  move(Ng1-f3)     FEASIBLE  violation=0.000000  cost=0.190000
+  move(c2-c4)      FEASIBLE  violation=0.000000  cost=0.210000
+  move(e2-e3)      FEASIBLE  violation=0.000000  cost=0.230000
+  move(d2-d3)      FEASIBLE  violation=0.000000  cost=0.240000
+  move(c2-c3)      FEASIBLE  violation=0.000000  cost=0.250000
+  move(f2-f4)      FEASIBLE  violation=0.000000  cost=0.260000
+  move(g2-g3)      FEASIBLE  violation=0.000000  cost=0.270000
+  move(b2-b3)      FEASIBLE  violation=0.000000  cost=0.280000
+  move(b2-b4)      FEASIBLE  violation=0.000000  cost=0.290000
+  move(a2-a3)      FEASIBLE  violation=0.000000  cost=0.300000
+  move(a2-a4)      FEASIBLE  violation=0.000000  cost=0.310000
+  move(h2-h3)      FEASIBLE  violation=0.000000  cost=0.320000
+  move(h2-h4)      FEASIBLE  violation=0.000000  cost=0.330000
+  move(g2-g4)      FEASIBLE  violation=0.000000  cost=0.340000
+  move(f2-f3)      FEASIBLE  violation=0.000000  cost=0.350000
+  ... (infeasible: any move leaving king in check — none from start position)
+
+SELECTED: move(e2-e4)  (mode=normal)
+  reason: lowest cost among feasible candidates (center control, piece development)
+  projection:
+    step 1: white plays e2-e4
+    step 2: black replies Nf6 (predicted from memory pattern)
+    step 3: evaluate → king safe, material neutral, center contested
+Final mode: normal
+Budget: projections=20, elapsed_ms=4.1, exhausted=False
+Fail-safe: not invoked
+```
+
+---
+
+## Complete trace example: checkmate position
+
+```
+DecisionTrace trace_chess_1  domain=chess  mode=normal
+  world_state_hash: 9e8d7c6b...
+  snapshot_id: chess_1:9e8d7c6b
+
+Working memory (2 objects):
+  wk_e1 (salience=1.0, pinned=ego)
+  bq_d1 (salience=0.95, pinned=goal-relevant)
+
+Candidates in normal mode (0 evaluated):
+  — no legal moves available —
+
+SELECTED: none
+Fail-safe invoked:
+  invoked: True
+  hook: game_over
+  reason: no feasible candidate
+  result: checkmate
+  winner: black
+  message: checkmate: black wins
+Final mode: normal
+Budget: projections=0, elapsed_ms=0.1, exhausted=False
+```
+
