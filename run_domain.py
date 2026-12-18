@@ -72,6 +72,17 @@ def main(argv: list[str] | None = None) -> int:
         default="run_domain",
         help="Identifier stamped on the DecisionTrace (default: run_domain).",
     )
+    parser.add_argument(
+        "--learning-log",
+        default=None,
+        help="Path to JSONL learning log for user review (default: none).",
+    )
+    parser.add_argument(
+        "--min-episodes-for-learning",
+        type=int,
+        default=100,
+        help="Episodes before autonomous learning activates (default: 100).",
+    )
     args = parser.parse_args(argv)
 
     module_name = DOMAIN_MODULES[args.domain]
@@ -99,7 +110,12 @@ def main(argv: list[str] | None = None) -> int:
     engine = ThoughtEngine(
         profile,
         MemorySystem(),
-        EngineConfig(horizon=args.horizon, max_projections=args.max_projections),
+        EngineConfig(
+            horizon=args.horizon,
+            max_projections=args.max_projections,
+            learning_log_path=args.learning_log,
+            min_episodes_for_learning=args.min_episodes_for_learning,
+        ),
     )
     trace = engine.decide(world, profile, trace_id=args.trace_id)
     print_trace(trace)
@@ -107,6 +123,34 @@ def main(argv: list[str] | None = None) -> int:
     selected = trace.get("selected")
     if selected:
         print(f"\nSelected action: {selected}")
+    elif trace.get("fail_safe", {}).get("result") == "needs_human_input":
+        print("\n>>> ANYA needs human input.")
+        unknown = trace.get("fail_safe", {}).get("unknown_objects", [])
+        print(f"    Critical unknown objects: {unknown}")
+        print(f"    Message: {trace.get('fail_safe', {}).get('message', '')}")
+        user_input = input(
+            "    Enter guidance (or press Enter to continue anyway): "
+        ).strip()
+        if user_input:
+            print(f"    Human guidance noted: {user_input}")
+            # Re-decide with the human input as a context fact
+            context_fact = {
+                "id": "human_guidance",
+                "guidance": user_input,
+                "object_ids": unknown,
+            }
+            trace2 = engine.decide(
+                world,
+                profile,
+                trace_id=args.trace_id + "_after_guidance",
+                context_facts=[context_fact],
+            )
+            print_trace(trace2)
+            selected2 = trace2.get("selected")
+            if selected2:
+                print(f"\nSelected action after guidance: {selected2}")
+            else:
+                print("\nStill no feasible action after guidance.")
     else:
         print("\nNo feasible action selected (fail-safe invoked).")
     return 0

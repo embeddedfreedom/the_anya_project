@@ -192,12 +192,42 @@ Optional flags:
 - `--horizon N` — look-ahead horizon in plies (default `2`).
 - `--max-projections N` — cap on Thought Copy projections (default `200`).
 - `--trace-id ID` — identifier stamped on the `DecisionTrace` (default `run_domain`).
+- `--learning-log PATH` — path to a JSONL file where every learning event
+  (hazard recorded, benefit earned, pattern promoted) is appended for user
+  review (default: no logging).
+- `--min-episodes-for-learning N` — episodes before autonomous learning
+  activates (default `100`).
 
 Example with custom horizon:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess --horizon 3 --max-projections 100
 ```
+
+Example with learning log:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess \
+  --learning-log learning.jsonl --min-episodes-for-learning 10
+```
+
+---
+
+## Learning: what ANYA remembers
+
+ANYA learns from its own decisions — symbolically, not statistically:
+
+- **Flearn hazard:** When a decision leads to fail_safe (game over, freeze,
+  controlled stop), the state+candidate pair gets a hazard penalty. Next time
+  ANYA faces the same position, that action costs more and is avoided.
+- **Efficiency bonus:** When a decision succeeds with low cost, the pair gets
+  a benefit — that action becomes cheaper in the same state.
+- **Old lessons persist:** Hazards and benefits decay over time but are never
+  deleted unless repeatedly contradicted by successes.
+- **Autonomous batch learning:** After N episodes, ANYA mines its episode
+  corpus for patterns. Successful patterns become provisional concepts;
+  failure patterns become hazard constraints. All events are logged to the
+  JSONL file for your review.
 
 ---
 

@@ -138,6 +138,27 @@ in `MemorySystem`.
 
 ---
 
+## Learning performance
+
+ANYA's learning is classical and bounded — no neural network inference,
+no gradient training, no backprop:
+
+- **Hazard registry lookup:** O(1) dict lookup per candidate per decision.
+  Adds microseconds to evaluation.
+- **Autonomous batch learner:** Runs only when `min_episodes_for_learning`
+  (default 100) episodes have accumulated. Mines the corpus for feature
+  tuples — O(episodes × groups) per run. Runs asynchronously after the
+  decision, never blocking the thinking loop.
+- **Learning log:** JSONL append per learning event — best-effort, never
+  blocks the engine if I/O fails.
+- **Hazard registry size:** Capped at `max_hazards` (default 4096).
+  Oldest entries evicted when full.
+
+All learning overhead is optional and can be disabled by not passing
+`hazard_registry` or `learning_log_path` to `ThoughtEngine`.
+
+---
+
 ## What does NOT affect performance
 
 - **No neural network inference** — no GPU, no matrix multiplication.

@@ -2066,6 +2066,47 @@ Step 6: New mountain object recognized
 
 ---
 
+## Block 5.5 — Learning: hazard registry and autonomous learner (Section 9.9)
+
+ANYA learns symbolically from its own decisions — no gradients, no neural
+networks, no LLMs. Learning happens at two speeds:
+
+### Immediate learning (hazard registry)
+
+Every decision is stored as an `Episode` in `MemorySystem`. When a decision
+leads to fail_safe (game over, freeze, controlled stop) or failure, the
+state+candidate pair is recorded as a *hazard* with severity 1.0. When a
+decision succeeds, the pair gets a *benefit* (higher for low-cost, efficient
+moves).
+
+On the next decision in the same state:
+- **Hazard penalty:** The candidate's cost is increased by `severity * 0.5`,
+  making it less likely to be selected.
+- **Efficiency bonus:** The candidate's cost is decreased by `benefit * 0.4`,
+  making it more likely to be selected.
+
+Old lessons persist as unused but retained — severity and benefit decay over
+time but are never deleted unless repeatedly contradicted by successes.
+
+### Autonomous batch learning (Section 9.7)
+
+After `min_episodes_for_learning` (default 100) episodes accumulate, ANYA
+mines the episode corpus for feature tuples `(concepts, relation_pattern,
+action_sequence, outcome)`. Patterns that correlate with success are promoted
+to provisional concepts in the Object Book; patterns that correlate with
+failure become hazard constraints. All learning events are logged to a
+JSONL file for user review.
+
+### Human input on critical unknowns
+
+When a projected state contains too many unknown objects (exceeds
+`max_unknown_fraction` under cautious unknown policy), ANYA does not invoke
+fail-safe — instead it marks the candidate with `needs_human_input=True`.
+The caller (e.g., `run_domain.py`) can prompt the human for guidance and
+re-run the decision with that context fact.
+
+---
+
 ## Cross-block data flow: complete end-to-end example
 
 Here is how all five blocks interact during a single chess decision cycle:

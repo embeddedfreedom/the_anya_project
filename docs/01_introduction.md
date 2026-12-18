@@ -51,6 +51,29 @@ The name is a statement: ANYA is *other* than the usual AI approaches. It is
 classical, symbolic, deterministic, and explainable — decisions trace back to
 explicit rules, constraints, and costs, never to opaque weights.
 
+### Learning: symbolic and immediate (Section 9.9)
+
+ANYA learns from its own decisions — but not like a neural network. It does
+not adjust weights, backpropagate errors, or train on data. Instead:
+
+- **Immediate "flinch" learning:** When a decision leads to fail_safe
+  (game over, freeze, controlled stop), ANYA records a *hazard* — the state
+  plus the chosen action gets a penalty. Next time ANYA faces the same state,
+  that action costs more and is less likely to be chosen.
+- **Efficiency bonus:** When a decision succeeds efficiently (low cost), ANYA
+  records a *benefit* — that action becomes cheaper in the same state.
+- **Old lessons persist:** Hazards and benefits decay over time but are never
+  deleted unless repeatedly contradicted by successes. A lesson learned once
+  stays available, even if unused for a long time.
+- **Batch autonomous learning:** After 100+ episodes, ANYA mines its episode
+  corpus for patterns (concepts + relations + actions + outcome). Patterns
+  that correlate with success are promoted to provisional concepts in the
+  Object Book; patterns that correlate with failure become hazard constraints.
+  All learning events are logged to a JSONL file for user review.
+
+No gradients, no neural networks, no LLMs — just classical symbolic learning
+you can read and audit.
+
 ---
 
 ## The core decision loop in plain language

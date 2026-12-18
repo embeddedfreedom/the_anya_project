@@ -168,6 +168,37 @@ Yes — `core/learner.py` (`AutonomousLearner`) finds recurring patterns in
 episodes and proposes new concepts autonomously, using classical (not
 neural) pattern matching.
 
+### Q: How does immediate learning work (hazards and benefits)?
+
+Every decision creates an `Episode`. When a decision leads to fail_safe
+(game over, freeze, controlled stop) or failure, the state+candidate pair
+is recorded as a *hazard* with severity 1.0. When a decision succeeds, the
+pair gets a *benefit* (higher for low-cost, efficient moves).
+
+On the next decision in the same state:
+- **Hazard penalty:** The candidate's cost increases, making it less likely
+  to be selected.
+- **Efficiency bonus:** The candidate's cost decreases, making it more
+  likely to be selected.
+
+Severity and benefit decay over time but old lessons persist — they are
+never deleted unless repeatedly contradicted by successes.
+
+### Q: Can ANYA ask me for help when it doesn't know what to do?
+
+Yes. When a projected state has too many unknown objects (exceeds
+`max_unknown_fraction` under cautious unknown policy), ANYA marks the
+candidate with `needs_human_input=True` instead of invoking fail-safe. The
+caller (e.g., `run_domain.py`) can prompt you for guidance and re-run the
+decision with your input as a context fact.
+
+### Q: Can I review what ANYA has learned?
+
+Yes. Pass `--learning-log PATH` to `run_domain.py` and every learning event
+(hazard recorded, benefit earned, pattern promoted, concept promoted,
+hazard constraint added) is appended to a JSONL file. You can inspect it
+later to see what ANYA learned and why.
+
 ---
 
 ## Domains

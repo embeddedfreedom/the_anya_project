@@ -433,6 +433,12 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t 
                     world states, domain-physics-before-rules, qualitative/constraint-based reasoning, and mode-graph
                     fail-safes echo cognitive architectures (Soar / ACT-R), classical planning (TAMP / PDDL), and
                     safety-critical control (MPC).</li>
+                <li><strong>It learns symbolically.</strong> A move that leads to fail_safe gets a hazard penalty so
+                    ANYA avoids it next time in the same position; a move that succeeds efficiently gets a benefit so
+                    it's preferred. Old lessons decay but persist — never deleted unless contradicted by successes.
+                    Autonomous batch mining after 100+ episodes promotes successful patterns to concepts and failure
+                    patterns to hazard constraints. No gradients, no neural networks, no LLMs — classical symbolic
+                    learning you can read and audit.</li>
                 <li><strong>Honest framing keeps it credible.</strong> ANYA is presented as an architectural thesis and
                     working classical reference implementation for explainable, constraint-checked spatiotemporal
                     reasoning without neural nets — not as a product that already drives a real car or beats Stockfish.

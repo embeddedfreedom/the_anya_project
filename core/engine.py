@@ -55,6 +55,8 @@ from core.constraint import (
 from core.copy import ConflictResolver, WorldState, copy_world
 from core.errors import ProjectionError
 from core.goal import GoalStack
+from core.hazard_registry import HazardRegistry
+from core.learner import AutonomousLearner, LearningResult
 from core.memory import (
     AssociativeIndex,
     Episode,
@@ -289,6 +291,9 @@ class Candidate:
     stale: bool = False
     revalidated: bool = False
     final_world: Any = field(default=None, repr=False, compare=False)
+    needs_human_input: bool = False
+    human_input_context: dict[str, Any] = field(default_factory=dict)
+    initial_state_hash: str = field(default="")
 
     def sort_key(self) -> tuple:
         return (
@@ -327,6 +332,8 @@ class Candidate:
             "context_changed": self.context_changed,
             "stale": self.stale,
             "revalidated": self.revalidated,
+            "needs_human_input": self.needs_human_input,
+            "human_input_context": copy.deepcopy(self.human_input_context),
         }
 
 
@@ -426,6 +433,9 @@ class EngineConfig:
         salience_weights: dict[str, float] | None = None,
         cost_weights: dict[str, float] | None = None,
         unknown_policy: Any = None,
+        learning_log_path: str | None = None,
+        min_episodes_for_learning: int = 100,
+        enable_autonomous_learning: bool = False,
     ) -> None:
         self.abandonment_threshold = abandonment_threshold
         self.max_projections = max_projections
@@ -437,6 +447,9 @@ class EngineConfig:
         self.salience_weights = dict(salience_weights or {})
         self.cost_weights = dict(cost_weights or {})
         self.unknown_policy = unknown_policy
+        self.learning_log_path = learning_log_path
+        self.min_episodes_for_learning = min_episodes_for_learning
+        self.enable_autonomous_learning = enable_autonomous_learning
 
 
 class ThoughtEngine:
@@ -448,6 +461,7 @@ class ThoughtEngine:
         memory: MemorySystem,
         config: EngineConfig | None = None,
         resolver: ConflictResolver | None = None,
+        hazard_registry: HazardRegistry | None = None,
     ) -> None:
         self.profile = profile
         self.memory = memory
@@ -463,8 +477,34 @@ class ThoughtEngine:
                     predicate = getattr(rule, "predicate", None)
                 if name and callable(predicate):
                     self.resolver.register_rule(name, predicate)
+        self.hazard_registry = hazard_registry  # None = no immediate learning
+        self.autonomous_learner = (
+            AutonomousLearner(
+                min_episodes=config.min_episodes_for_learning
+            )
+            if config.enable_autonomous_learning
+            else None
+        )
+        self.learning_log_path = config.learning_log_path
         self._projections_done = 0
         self._start_time: float | None = None
+
+    def _log_learning_event(self, event: dict[str, Any]) -> None:
+        """Append a learning event to the persistent log file (JSONL).
+
+        Hardened: never raises on I/O errors — logging is best-effort and
+        must never block the decision cycle.
+        """
+        if not self.learning_log_path:
+            return
+        try:
+            from pathlib import Path
+            log_path = Path(self.learning_log_path)
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(log_path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(event, sort_keys=True, default=str) + "\n")
+        except Exception:
+            pass  # Best-effort logging; never fail the engine
 
     # -- configuration helpers --------------------------------------------
 
@@ -932,6 +972,12 @@ class ThoughtEngine:
         )
         steps: list[dict[str, Any]] = []
 
+        # Record the state hash BEFORE the move is applied — this is the
+        # decision context that hazards and benefits are keyed on.
+        from core.signature import state_hash
+
+        candidate.initial_state_hash = state_hash(world, profile)
+
         def record_projection_error(step: int, exc: Exception) -> None:
             candidate.feasible = False
             candidate.feasibility_confidence = 0.0
@@ -1216,18 +1262,35 @@ class ThoughtEngine:
             0.0, candidate.projection_confidence * (1.0 - fraction)
         )
         if fraction > policy.max_unknown_fraction:
-            candidate.feasible = False
-            candidate.feasibility_confidence = 0.0
-            message = (
-                f"critical unknown fraction {fraction:.3f} > "
-                f"{policy.max_unknown_fraction:.3f} "
-                f"(policy={policy.on_critical_unknown}, unknown={','.join(unknown_ids)})"
-            )
-            candidate.rejection_reason = (
-                f"{candidate.rejection_reason}; {message}"
-                if candidate.rejection_reason
-                else message
-            )
+            if policy.on_critical_unknown == "ask_human":
+                candidate.needs_human_input = True
+                candidate.human_input_context = {
+                    "unknown_objects": list(unknown_ids),
+                    "unknown_fraction": round(fraction, 6),
+                    "max_unknown_fraction": policy.max_unknown_fraction,
+                    "projection_confidence": round(candidate.projection_confidence, 6),
+                    "message": (
+                        f"critical unknown fraction {fraction:.3f} exceeds "
+                        f"max {policy.max_unknown_fraction:.3f}; "
+                        f"human input requested"
+                    ),
+                }
+                candidate.projection_confidence = max(
+                    0.0, candidate.projection_confidence * 0.5
+                )
+            else:
+                candidate.feasible = False
+                candidate.feasibility_confidence = 0.0
+                message = (
+                    f"critical unknown fraction {fraction:.3f} > "
+                    f"{policy.max_unknown_fraction:.3f} "
+                    f"(policy={policy.on_critical_unknown}, unknown={','.join(unknown_ids)})"
+                )
+                candidate.rejection_reason = (
+                    f"{candidate.rejection_reason}; {message}"
+                    if candidate.rejection_reason
+                    else message
+                )
 
     def _domain_constraint_records(
         self,
@@ -1357,6 +1420,8 @@ class ThoughtEngine:
         policy: UnknownPolicy,
         cost_weights: dict[str, float],
     ) -> None:
+        from core.signature import state_hash
+
         # Preserve projection failures; evaluate everything else fresh.
         projection_failed = (
             not candidate.feasible
@@ -1615,6 +1680,71 @@ class ThoughtEngine:
 
         candidate.revalidated = bool(candidate.context_changed)
         candidate.stale = False
+
+        # 5. Learned hazard penalties AND efficiency bonuses (Section 9.9):
+        #    immediate, local, symbolic learning — no gradients, no neural
+        #    networks.  Old lessons persist as unused but retained.
+        if self.hazard_registry is not None:
+            # Use the state hash from BEFORE the move was applied — this is
+            # the decision context that hazards/benefits are keyed on.
+            proj_hash = candidate.initial_state_hash or state_hash(
+                candidate.final_world, profile
+            )
+            penalties = self.hazard_registry.get_all_penalties(
+                profile.name,
+                proj_hash,
+                [candidate.action_id],
+            )
+            benefits = self.hazard_registry.get_all_benefits(
+                profile.name,
+                proj_hash,
+                [candidate.action_id],
+            )
+            penalty = penalties.get(candidate.action_id, 0.0)
+            benefit = benefits.get(candidate.action_id, 0.0)
+
+            if penalty > 0.0:
+                candidate.cost = max(0.0, min(1.0, candidate.cost + penalty * 0.5))
+                candidate.cost_breakdown["learned_hazard"] = round(
+                    penalty * 0.5, 6
+                )
+                candidate.total_violation = max(
+                    candidate.total_violation, penalty * 0.3
+                )
+                candidate.constraints.append(
+                    {
+                        "id": "learned_hazard",
+                        "category": "learned",
+                        "hard": False,
+                        "weight": penalty,
+                        "violation": penalty * 0.3,
+                        "contribution": penalty * 0.3,
+                        "detail": (
+                            f"learned hazard penalty for {candidate.action_id}"
+                        ),
+                        "source": "hazard_registry",
+                    }
+                )
+
+            if benefit > 0.0:
+                candidate.cost = max(0.0, min(1.0, candidate.cost - benefit * 0.4))
+                candidate.cost_breakdown["learned_benefit"] = round(
+                    benefit * 0.4, 6
+                )
+                candidate.constraints.append(
+                    {
+                        "id": "learned_benefit",
+                        "category": "learned",
+                        "hard": False,
+                        "weight": benefit,
+                        "violation": -benefit * 0.3,
+                        "contribution": -benefit * 0.3,
+                        "detail": (
+                            f"learned efficiency bonus for {candidate.action_id}"
+                        ),
+                        "source": "hazard_registry",
+                    }
+                )
 
     def _goal_satisfied(self, goal: Any, projected: Any) -> bool:
         predicate = getattr(goal, "predicate", None)
@@ -2112,27 +2242,58 @@ class ThoughtEngine:
 
         # 8. Fail-safe if nothing works.
         if selected is None:
-            if not reason:
-                if mode_attempts:
-                    reason = str(
-                        mode_attempts[-1].get("abandon_reason")
-                        or "no feasible candidate in any mode"
-                    )
-                else:
-                    reason = "no feasible candidate in any mode"
-            partial_trace = {
-                "trace_id": trace_id,
-                "domain": world.domain,
-                "mode": world.mode,
-                "reason": reason,
-                "budget_exhausted": budget_exhausted,
-            }
-            fail_safe_result = self._invoke_fail_safe(
-                profile, thought_world, partial_trace, reason
-            )
-            if "message" in fail_safe_result:
+            # Check if any candidate requested human input (critical unknowns).
+            human_input_candidates: list[Candidate] = []
+            for attempt in mode_attempts:
+                for cand in attempt.get("candidates", []):
+                    if cand.get("needs_human_input"):
+                        human_input_candidates.append(cand)
+
+            if human_input_candidates and not budget_exhausted:
+                # Return needs_human_input instead of invoking fail-safe.
+                # The caller (run_domain.py, user code) can prompt the human.
                 reason = (
-                    f"{reason}; fail-safe: {fail_safe_result['message']}"
+                    "no feasible candidate; critical unknown objects require "
+                    "human input"
+                )
+                fail_safe_result = {
+                    "invoked": False,
+                    "hook": "human_input_requested",
+                    "result": "needs_human_input",
+                    "message": reason,
+                    "reason": reason,
+                    "unknown_objects": sorted(
+                        set(
+                            oid
+                            for c in human_input_candidates
+                            for oid in c.get("human_input_context", {})
+                            .get("unknown_objects", [])
+                        )
+                    ),
+                }
+                budget_exhausted = False
+            else:
+                if not reason:
+                    if mode_attempts:
+                        reason = str(
+                            mode_attempts[-1].get("abandon_reason")
+                            or "no feasible candidate in any mode"
+                        )
+                    else:
+                        reason = "no feasible candidate in any mode"
+                partial_trace = {
+                    "trace_id": trace_id,
+                    "domain": world.domain,
+                    "mode": world.mode,
+                    "reason": reason,
+                    "budget_exhausted": budget_exhausted,
+                }
+                fail_safe_result = self._invoke_fail_safe(
+                    profile, thought_world, partial_trace, reason
+                )
+                if "message" in fail_safe_result:
+                    reason = (
+                        f"{reason}; fail-safe: {fail_safe_result['message']}"
                 )
 
         # 9. Build trace.
@@ -2255,6 +2416,37 @@ class ThoughtEngine:
             outcome = "no_op"
         else:
             outcome = "failure"
+
+        # 10b. Immediate symbolic learning: record hazard on bad outcome,
+        #    decay it on good outcome, and build benefit for efficient
+        #    goal-reaching.  Domain-neutral — stores
+        #    (domain, state_hash, candidate_id) -> severity/benefit only.
+        #    Old lessons persist as unused but retained.
+        if selected is not None and self.hazard_registry is not None:
+            # Use the state hash from BEFORE the move was applied — this is
+            # the decision context that hazards/benefits are keyed on.
+            decision_hash = (
+                selected.initial_state_hash or before_hash
+            )
+            if outcome in ("fail_safe", "failure"):
+                self.hazard_registry.record_hazard(
+                    profile.name,
+                    decision_hash,
+                    selected.action_id,
+                    severity=1.0,
+                )
+            elif outcome == "success":
+                # Benefit is higher when the selected move was low-cost
+                # (efficient) and when the goal was satisfied.
+                base_benefit = 0.1
+                cost_discount = max(0.0, 1.0 - float(selected.cost))
+                benefit = min(1.0, base_benefit + cost_discount * 0.3)
+                self.hazard_registry.record_success(
+                    profile.name,
+                    decision_hash,
+                    selected.action_id,
+                    benefit=benefit,
+                )
 
         agent_observations: list[dict[str, Any]] = []
         self_actions: list[dict[str, Any]] = []
@@ -2379,6 +2571,92 @@ class ThoughtEngine:
             learning_weight=1.0,
         )
         self.memory.add_episode(episode)
+
+        # 11. Autonomous learning from accumulated episodes (Section 9.7).
+        #    Runs when the corpus reaches min_episodes_for_learning.
+        #    Domain-neutral: mined patterns are promoted to concepts or
+        #    hazard constraints; all events are logged for user review.
+        try:
+            episodes = list(self.memory.episodes)
+            if (
+                len(episodes) >= self.config.min_episodes_for_learning
+                and self.autonomous_learner is not None
+            ):
+                learning_book = profile.make_book()
+                hazard_constraints: list[Any] = []
+                results = self.autonomous_learner.learn(
+                    episodes,
+                    book=learning_book,
+                    memory=self.memory,
+                    domain_profile=profile,
+                    hazard_constraints=hazard_constraints,
+                    auto_promote=True,
+                )
+                for result in results:
+                    self._log_learning_event(
+                        {
+                            "kind": "autonomous_learning",
+                            "trace_id": trace_id,
+                            "domain": profile.name,
+                            "pattern_id": result.pattern_id,
+                            "pattern_key": result.pattern_key,
+                            "status": result.status,
+                            "precision": result.precision,
+                            "recall": result.recall,
+                            "support": result.support,
+                            "trace": result.trace,
+                        }
+                    )
+                    if result.trace.get("promotion_kind") == "concept":
+                        self._log_learning_event(
+                            {
+                                "kind": "concept_promoted",
+                                "trace_id": trace_id,
+                                "domain": profile.name,
+                                "concept_name": result.trace.get(
+                                    "promoted_to"
+                                ),
+                                "precision": result.precision,
+                                "recall": result.recall,
+                                "support": result.support,
+                            }
+                        )
+                    elif result.trace.get("promotion_kind") == "hazard_constraint":
+                        self._log_learning_event(
+                            {
+                                "kind": "hazard_constraint_promoted",
+                                "trace_id": trace_id,
+                                "domain": profile.name,
+                                "constraint_id": result.trace.get(
+                                    "promoted_to"
+                                ),
+                                "precision": result.precision,
+                                "recall": result.recall,
+                                "support": result.support,
+                            }
+                        )
+                if hazard_constraints:
+                    self._log_learning_event(
+                        {
+                            "kind": "hazard_constraints_added",
+                            "trace_id": trace_id,
+                            "domain": profile.name,
+                            "count": len(hazard_constraints),
+                            "constraints": [
+                                {
+                                    "id": c.id,
+                                    "category": c.category,
+                                    "weight": c.weight,
+                                    "hard": c.hard,
+                                    "source": c.source,
+                                    "description": c.description,
+                                }
+                                for c in hazard_constraints
+                            ],
+                        }
+                    )
+        except Exception:
+            pass  # Best-effort learning; never fail the engine
 
         return trace_dict
 
