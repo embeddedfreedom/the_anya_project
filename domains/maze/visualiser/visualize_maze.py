@@ -33,7 +33,7 @@ from trace.log import candidate_action
 # Configuration
 # ---------------------------------------------------------------------------
 MAZE_FILE = Path("/tmp/complex_maze.json")
-CELL_SIZE = 40          # pixels per maze cell
+CELL_SIZE = 52          # pixels per maze cell (bigger cells = bigger maze)
 FPS = 30
 STEP_DELAY_MS = 600     # ms between ANYA's decisions (slow animation)
 
@@ -60,7 +60,7 @@ class MazeVisualizer(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("ANYA — Maze Navigation Visualizer")
-        self.resize(1200, 800)
+        self.resize(1400, 900)
 
         # ---- Load maze ----
         self.maze, self.start, self.exit_pos = self._load_maze()
@@ -89,7 +89,7 @@ class MazeVisualizer(QMainWindow):
 
         # Left: pygame canvas
         self.canvas = QLabel()
-        self.canvas.setFixedSize(self.maze_w + 40, self.maze_h + 40)
+        self.canvas.setFixedSize(self.maze_w + 40, self.maze_h + 160)
         self.canvas.setStyleSheet("background-color: #101018; border: 2px solid #333;")
         main.addWidget(self.canvas, stretch=2)
 
@@ -101,12 +101,16 @@ class MazeVisualizer(QMainWindow):
         ctrl = QGroupBox("Controls")
         ctrl_layout = QVBoxLayout(ctrl)
         self.btn_step = QPushButton("Step Once")
+        self.btn_step.setMaximumWidth(150)
         self.btn_step.clicked.connect(self._step_once)
         self.btn_play = QPushButton("Play / Pause")
+        self.btn_play.setMaximumWidth(150)
         self.btn_play.clicked.connect(self._toggle_play)
         self.btn_reset = QPushButton("Reset")
+        self.btn_reset.setMaximumWidth(150)
         self.btn_reset.clicked.connect(self._reset)
         self.chk_slow = QCheckBox("Slow motion")
+        self.chk_slow.setMaximumWidth(150)
         self.chk_slow.setChecked(True)
         self.slider_speed = QSlider(Qt.Horizontal)
         self.slider_speed.setRange(50, 2000)
@@ -148,7 +152,7 @@ class MazeVisualizer(QMainWindow):
 
         # ---- PyGame surface (off-screen rendering) ----
         pygame.init()
-        self.surface = pygame.Surface((self.maze_w + 40, self.maze_h + 40))
+        self.surface = pygame.Surface((self.maze_w + 40, self.maze_h + 160))
         self.font = pygame.font.SysFont("monospace", 16)
         self.font_big = pygame.font.SysFont("monospace", 20, bold=True)
 
