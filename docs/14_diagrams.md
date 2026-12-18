@@ -338,6 +338,273 @@ core/profile.py   ← DomainProfile contract (the single extension point)
 
 ---
 
+## Diagram 7 — Spatiotemporal projection timeline (one candidate)
+
+```
+REAL WORLD (immutable during thinking)
+   step N, timestamp T
+          │
+          ▼  copy_world()  (private Thought Copy)
+┌──────────────────────────────────────────────────────────────────┐
+│  THOUGHT COPY  step=0, timestamp=T                               │
+│  identical snapshot of real world                                │
+└───────────────┬──────────────────────────────────────────────────┘
+                │ apply_candidate(ego action)
+                ▼
+┌──────────────────────────────────────────────────────────────────┐
+│  STEP 1      step=1, timestamp=T+dt                              │
+│  ego action applied                                              │
+│  state_hash computed                                             │
+│  memory.query_memory() consulted                                 │
+└───────────────┬──────────────────────────────────────────────────┘
+                │ predict_agent_action()  ×1 per active agent
+                ▼
+┌──────────────────────────────────────────────────────────────────┐
+│  STEP 2      step=2, timestamp=T+2·dt                            │
+│  opponent reply 1 predicted & applied                            │
+│  (single-trajectory, not minimax — one expected reply)           │
+└───────────────┬──────────────────────────────────────────────────┘
+                ... horizon steps ...
+                ▼
+┌──────────────────────────────────────────────────────────────────┐
+│  STEP horizon                                                      │
+│  all other agents predicted & applied                              │
+└───────────────┬──────────────────────────────────────────────────┘
+                │ ConflictResolver.resolve()  → conflict events
+                ▼
+┌──────────────────────────────────────────────────────────────────┐
+│  PROJECTED RESULT                                                  │
+│  → Candidate {feasible, total_violation, cost, projection[]}       │
+└──────────────────────────────────────────────────────────────────┘
+
+Real world is NEVER modified. Every thought is simulated on its own
+isolated WorldState timeline with explicit time_step progression.
+```
+
+---
+
+## Diagram 8 — Decision flow: raw input to selected action
+
+```
+RAW INPUT
+   (FEN / maze array / AV scene / job list / terrain contour)
+          │
+          ▼
+┌─────────────────────┐
+│  BLOCK 1 — READER   │  perception → Object records
+│  (space, kinematics │    each object carries space + kinematics
+│   + domain_state)   │    alongside domain_state
+└──────────┬──────────┘
+           │ Object records
+           ▼
+┌─────────────────────┐
+│  BLOCK 2 — OBJECT   │  classify against Object Book concepts
+│  BOOK               │  → MATCH / UNKNOWN / DISPUTED
+└──────────┬──────────┘
+           │ Recognized + UNKNOWNs
+           ▼
+┌─────────────────────┐
+│  BLOCK 3 — THOUGHT  │  for EACH candidate:
+│  COPY               │    • copy_world(world)
+│  (one per cand)     │    • apply ego action (step 1)
+│                     │    • predict other agents (steps 2..horizon)
+│                     │    • ConflictResolver
+└──────────┬──────────┘
+           │ Projected candidates
+           ▼
+┌─────────────────────┐
+│  BLOCK 4 — THOUGHT  │  hard/soft constraint eval, unknown policy,
+│  ENGINE             │  rank by (feasible, violation, cost, id)
+│                     │  → SELECTED candidate
+└──────────┬──────────┘
+           │ Selected action
+           ▼
+    APPLY to real world  (commit only the winner)
+           │
+           ▼
+┌─────────────────────┐
+│  BLOCK 5 — MEMORY   │  store Episode, emit DecisionTrace
+│  & TEACHING         │  next decision can consult this episode
+└─────────────────────┘
+```
+
+---
+
+## Diagram 9 — Working memory & salience
+
+```
+OBJECTS in world (N objects)
+          │
+          ▼  score salience for each
+┌────────────────────────────────────────────────────────────────┐
+│  salience = 0.25·proximity + 0.25·relevance                    │
+│                  + 0.25·novelty + 0.25·threat                  │
+│                                                                │
+│  proximity  = distance of domain_state["position"] to [0,0]    │
+│               (generic core; domains override salience_weights)│
+│  relevance  = goal progress                                    │
+│  novelty    = 1.0 if unknown / unrecognized                    │
+│  threat     = metadata threat_level                            │
+└─────────────────────┬──────────────────────────────────────────┘
+                      │ sort desc, pin ego + goal-relevant
+                      ▼
+          ┌──────────────────────┐
+          │ WORKING MEMORY       │  capacity 7, evict lowest salience
+          │ (pinned safe)        │  ego + goals never evicted
+          └──────────────────────┘
+                      │
+                      ▼  seeds for spread activation
+```
+
+---
+
+## Diagram 10 — Unknown bucket & one-shot teaching flow
+
+```
+UNKNOWN OBJECT (no concept matches)
+          │
+          ▼  cluster similar unknowns
+┌────────────────────────────────────────────────────────────────┐
+│  UNKNOWN BUCKET                                                │
+│  leader clustering, radius=0.2                                 │
+│  → bucket of similar unknown shapes/signatures                 │
+└─────────────────────┬──────────────────────────────────────────┘
+                      │ human teaches ONE example + rule
+                      ▼
+┌────────────────────────────────────────────────────────────────┐
+│  compile_rule()                                                │
+│  → Concept added to Object Book                                │
+│  (version 1, status=active, source=human_taught)               │
+└─────────────────────┬──────────────────────────────────────────┘
+                      │ next time: MATCH
+                      ▼
+        OBJECT RECOGNIZED → available for decisions
+```
+
+---
+
+## Diagram 11 — Conflict resolution
+
+```
+CANDIDATE action on Thought Copy
+          │
+          ▼  run all registered conflict rules
+┌────────────────────────────────────────────────────────────────┐
+│  ConflictResolver.resolve(world, candidate, agent_id)          │
+│                                                                │
+│  for each rule (sorted by name):                               │
+│    predicate(world, candidate, agent_id)                       │
+│      → (triggered, reason, values)                             │
+│    if triggered:                                               │
+│      handler → severity (hard|soft), confidence_penalty        │
+│      → ConflictEvent                                           │
+└─────────────────────┬──────────────────────────────────────────┘
+                      │
+              ┌───────┴───────┐
+              │               │
+          hard events       soft events
+              │               │
+              ▼               ▼
+        feasible=False    confidence_penalty +=
+        (rejected)        (cost added)
+              │
+              ▼
+        candidate rejected with exact rule + reason
+```
+
+---
+
+## Diagram 12 — Mode graph (chess example)
+
+```
+┌─────────────┐
+│  normal     │  allowed_transitions  │  recovery  │
+│  (default)  │ ────────────────────► │            │
+└──────┬──────┘                       └──────┬─────┘
+       │ no feasible candidate                │
+       ▼ no feasible candidate                ▼
+┌─────────────┐                       ┌─────────────┐
+│  game_over  │◄──────────────────────│  fail-safe  │
+│  (fail-safe)│   (chess: checkmate/  │   (hook)    │
+└─────────────┘    stalemate)         └─────────────┘
+
+Same skeleton for every domain; each domains/<name>/modes.py defines
+its own MODES, allowed_transitions, fallback_modes, and fail_safe hook.
+```
+
+---
+
+## Diagram 13 — DecisionTrace field groups
+
+```
+DecisionTrace (emitted for every decision)
+├── identity:       trace_id, timestamp, domain, snapshot_id, world_state_hash
+├── mode:           mode, final_mode, mode_switches, abandoned_modes
+├── goals:          goal_summary
+├── memory:         working_memory, working_memory_details, activation_chain
+├── candidates[]:   per-candidate feasibility, violation, cost, projection,
+│                   collision_events, rejection_reason
+├── selection:      selected, selection_key, reason
+├── constraints:    constraints_overridden (soft constraints accepted)
+├── unknown:        unknown_objects, unknown_policy_applied
+├── budget:         projections, elapsed_ms, exhausted, budget_exhausted
+├── fail_safe:      invoked, hook, result, message, reason
+├── context:        context_injections, context_injection_details
+├── diagnostics:    configuration_hash, weights, plugin_versions
+└── extended:       candidate_generation, mode_attempts, intentions
+```
+
+---
+
+## Diagram 14 — Visualizer render loop (maze / chess)
+
+```
+pygame.init()  +  OPENGL context  +  60 FPS clock
+          │
+          ▼  each frame:
+┌────────────────────────────────────────────────────────────────┐
+│  1. pump events (QUIT, KEYDOWN SPACE/P/ESC, mouse orbit)      │
+│  2. if auto-play: step_engine() every N seconds                │
+│  3. glClear                                                    │
+│  4. draw 3D scene (board/maze cubes, pieces/agent)             │
+│  5. draw_ui_overlay()  → HUD: step, side, move, cost, viol,   │
+│                             status text, auto-play toggle      │
+│  6. pygame.display.flip()                                      │
+└────────────────────────────────────────────────────────────────┘
+
+Follows the MDCS pendulum visualiser pattern
+(models/pendulum_with_DC_motor/visualiser/motor_and_pendulum_animation.py):
+pure pygame + PyOpenGL, no PySide6, no extra dependencies.
+```
+
+---
+
+## Diagram 15 — Repository layout (by responsibility)
+
+```
+core/          → domain-neutral five blocks (Reader, Object Book,
+                 Thought Copy, Thought Engine, Memory & Teaching)
+domains/*/     → one self-contained folder per domain model
+                 ├── __init__.py   PROFILE, make_world, exports
+                 ├── config.py     DomainProfile + make_world
+                 ├── actions.py    generate_candidates + apply_candidate
+                 ├── constraints.py evaluate_candidate + CONSTRAINTS
+                 ├── reader.py     perception → Object records
+                 ├── objects.py    domain object definitions
+                 ├── policy.py     predict_agent_action
+                 ├── modes.py      MODES + fallback + fail-safe
+                 ├── fail_safe.py  domain fail-safe hook
+                 ├── run.py        standalone entry point
+                 └── visualiser/   pygame + OpenGL 3D renderer (chess, maze)
+demos/         → one-shot demos (terrain bucket)
+tests/         → 168 unit tests, all passing
+trace/         → DecisionTrace rendering (print_trace)
+core/          → domain-neutral five blocks (Reader, Object Book,
+                 Thought Copy, Thought Engine, Memory & Teaching)
+```
+
+---
+
 ## How to read these diagrams
 
 - **Arrows (►)** show data flow or control flow.

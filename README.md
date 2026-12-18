@@ -73,7 +73,7 @@ Documentation lives under [`docs/`](docs/README.md):
 │   └── settings.py       # framework defaults
 ├── tests/                # unit tests (168 tests)
 ├── main.py               # scheduling sanity entry point
-├── visualize_maze.py     # optional PySide6 + PyGame maze visualizer
+├── domains/maze/visualiser/visualize_maze.py  # optional pygame + OpenGL maze visualizer
 └── ANYA_FOUNDATION.md    # authoritative specification
 ```
 
@@ -96,7 +96,7 @@ Documentation lives under [`docs/`](docs/README.md):
 - **Maze domain** — implemented under `domains/maze/`:
   grid reader, wall/exit/agent objects, BFS-based shortest-path distance,
   `explore` mode, `freeze_at_position` fail-safe, plus an optional GUI
-  visualizer (`visualize_maze.py`, requires `pygame` and `PySide6`).
+  visualizer (`domains/maze/visualiser/visualize_maze.py`, requires `pygame` and `PyOpenGL`).
 - **Terrain bucket demo** — `demos/terrain_bucket_demo.py`:
   classical shape signatures (Fourier + Hu + curvature) + Unknown Bucket
   clustering + one-shot teacher rule for terrain shapes.
@@ -126,7 +126,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/terrain_bucket_demo.py
 Maze visualizer (optional; requires `pygame` and `PySide6`):
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 visualize_maze.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 domains/maze/visualiser/visualize_maze.py
 ```
 
 See [`docs/09_quick_start.md`](docs/09_quick_start.md) for running `ThoughtEngine` across all domain profiles (`chess`, `maze`, `tictactoe`, `av`, `go`).
