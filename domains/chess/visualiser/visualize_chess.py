@@ -18,7 +18,15 @@ ANYA Chess Visualizer — pygame + OpenGL
 Runs the ANYA ThoughtEngine step by step on the chess domain and renders the
 board in 3D: white pieces as light cubes, black pieces as dark cubes, piece
 type encoded by height.  A heads-up display shows the selected move, side to
-move, cost, violation, and projection confidence.
+move, cost, violation, projection confidence, and auto-play speed.
+
+Controls:
+  SPACE  — step one engine decision
+  P      — toggle auto-play on/off
+  + / UP — faster auto-play
+  - / DN — slower auto-play
+  R      — reset to starting position
+  ESC    — quit
 
 No neural networks, no LLMs.  Pure pygame + OpenGL.
 '''
@@ -66,6 +74,8 @@ current_trace = None
 status_text = "Ready — press SPACE to step, P to auto-play"
 auto_play = False
 play_timer = 0.0
+step_delay = 0.8          # seconds between auto-play steps
+candidate_count = 0       # candidates evaluated at last step
 
 
 def draw_cube(r, g, b, size=1.0):
@@ -102,7 +112,6 @@ def draw_piece(symbol, x, z):
     h = PIECE_HEIGHT.get(ptype, 0.8)
     glPushMatrix()
     glTranslatef(x, h / 2.0, z)
-    # Cylinder via stacked disks (simple, no quadric needed)
     glColor3f(r, g, b)
     slices = 16
     glBegin(GL_TRIANGLE_FAN)
@@ -134,8 +143,8 @@ def draw_ui_overlay(display):
     glDisable(GL_DEPTH_TEST)
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
 
-    header_height = 100
-    glColor4f(0.0, 0.0, 0.0, 0.7)
+    header_height = 130
+    glColor4f(0.0, 0.0, 0.0, 0.75)
     glBegin(GL_QUADS)
     glVertex2f(0, display[1] - header_height)
     glVertex2f(display[0], display[1] - header_height)
@@ -143,36 +152,83 @@ def draw_ui_overlay(display):
     glVertex2f(0, display[1])
     glEnd()
 
-    font = pygame.font.SysFont('Consolas', 20, bold=True)
+    font = pygame.font.SysFont('Consolas', 19, bold=True)
+    font_sm = pygame.font.SysFont('Consolas', 17)
+
+    # Line 1: status / last decision
     surf_t = font.render(status_text, True, (0, 255, 150))
+
+    # Line 2: step / side / move / auto-play / speed / finished
     ctx = world.context or {}
     side = ctx.get("side_to_move", "white")
     fm = ctx.get("fullmove_number", 1)
-    surf_s = font.render(
-        f"Step: {step}   Side: {side}   Move: {fm}   "
-        f"Auto-play: {'ON' if auto_play else 'OFF'}   "
+    last_move = ctx.get("last_move")
+    mv_txt = ""
+    if last_move:
+        mv_txt = f"  {last_move['from_square']}→{last_move['to_square']}"
+    cost_txt = ""
+    viol_txt = ""
+    conf_txt = ""
+    if selected_candidate is not None:
+        cost_txt = f"  cost={selected_candidate.get('cost', 0):.4f}"
+        viol_txt = f"  viol={selected_candidate.get('total_violation', 0):.4f}"
+        conf_txt = f"  conf={selected_candidate.get('projection_confidence', 0):.2f}"
+    surf_s = font_sm.render(
+        f"Step: {step}   Side: {side}   Move: {fm}{mv_txt}"
+        f"{cost_txt}{viol_txt}{conf_txt}"
+        f"   Cands: {candidate_count}"
+        f"   Auto: {'ON' if auto_play else 'OFF'}  "
+        f"delay={step_delay:.2f}s   "
         f"{'FINISHED' if finished else 'RUNNING'}",
         True, (255, 255, 255),
     )
 
-    glWindowPos2d(30, display[1] - 40)
+    # Line 3: controls hint
+    surf_h = font_sm.render(
+        "SPACE=step  P=auto-play  +/-=speed  R=reset  ESC=quit",
+        True, (180, 180, 200),
+    )
+
+    glWindowPos2d(30, display[1] - 36)
     glDrawPixels(
         surf_t.get_width(), surf_t.get_height(),
         GL_RGBA, GL_UNSIGNED_BYTE, pygame.image.tostring(surf_t, "RGBA", True),
     )
-    glWindowPos2d(30, display[1] - 75)
+    glWindowPos2d(30, display[1] - 70)
     glDrawPixels(
         surf_s.get_width(), surf_s.get_height(),
         GL_RGBA, GL_UNSIGNED_BYTE, pygame.image.tostring(surf_s, "RGBA", True),
+    )
+    glWindowPos2d(30, display[1] - 102)
+    glDrawPixels(
+        surf_h.get_width(), surf_h.get_height(),
+        GL_RGBA, GL_UNSIGNED_BYTE, pygame.image.tostring(surf_h, "RGBA", True),
     )
 
     glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); glPopMatrix()
     glMatrixMode(GL_PROJECTION); glPopMatrix(); glMatrixMode(GL_MODELVIEW)
 
 
+def reset_engine():
+    """Reset to the starting position."""
+    global world, engine, memory, step, finished, selected_candidate, \
+        current_trace, status_text, candidate_count
+    world = make_world()
+    memory = MemorySystem()
+    engine = ThoughtEngine(
+        PROFILE, memory, EngineConfig(horizon=2, max_projections=1000),
+    )
+    step = 0
+    finished = False
+    selected_candidate = None
+    current_trace = None
+    candidate_count = 0
+    status_text = "Reset — press SPACE to step, P to auto-play"
+
+
 def step_engine():
     global world, engine, memory, step, finished, selected_candidate, \
-        current_trace, status_text
+        current_trace, status_text, candidate_count
     if finished:
         return
     trace = engine.decide(world, PROFILE, trace_id=f"viz_{step}")
@@ -184,6 +240,7 @@ def step_engine():
     sel = next(c for c in trace["candidates"] if c.get("action_id") == sel_id)
     current_trace = trace
     selected_candidate = sel
+    candidate_count = len(trace.get("candidates", []))
     apply_candidate(world, candidate_action(sel))
     step += 1
     ctx = world.context or {}
@@ -191,11 +248,15 @@ def step_engine():
     fm = ctx.get("fullmove_number", 1)
     cost = sel.get('cost', 0)
     viol = sel.get('total_violation', 0)
-    status_text = f"Selected: {sel['action_id']}  side={side} move={fm}  cost={cost:.4f} viol={viol:.4f}"
+    conf = sel.get('projection_confidence', 0)
+    status_text = (
+        f"Selected: {sel['action_id']}  side={side} move={fm}  "
+        f"cost={cost:.4f} viol={viol:.4f} conf={conf:.2f}"
+    )
 
 
 def main():
-    global world, engine, memory, step, finished, auto_play, play_timer
+    global world, engine, memory, step, finished, auto_play, play_timer, step_delay
 
     pygame.init()
     display = DISPLAY[:]
@@ -205,15 +266,7 @@ def main():
     glEnable(GL_DEPTH_TEST)
 
     # ---- init engine ----
-    world = make_world()
-    memory = MemorySystem()
-    engine = ThoughtEngine(
-        PROFILE, memory, EngineConfig(horizon=2, max_projections=1000),
-    )
-    step = 0
-    finished = False
-    auto_play = False
-    play_timer = 0.0
+    reset_engine()
 
     view_rot_x, view_rot_y, zoom = 20, 45, -16
     mouse_down = False
@@ -237,6 +290,14 @@ def main():
                     step_engine()
                 if event.key == K_p:
                     auto_play = not auto_play
+                if event.key in (K_EQUALS, K_KP_PLUS, K_UP):
+                    step_delay = max(0.1, step_delay - 0.1)
+                    status_text = f"Auto-play delay: {step_delay:.2f}s"
+                if event.key in (K_MINUS, K_KP_MINUS, K_DOWN):
+                    step_delay = min(3.0, step_delay + 0.1)
+                    status_text = f"Auto-play delay: {step_delay:.2f}s"
+                if event.key == K_r:
+                    reset_engine()
             if event.type == MOUSEBUTTONDOWN:
                 mouse_down = True
                 last_mouse_pos = event.pos
@@ -253,7 +314,7 @@ def main():
 
         if auto_play and not finished:
             play_timer += dt
-            if play_timer > 0.8:
+            if play_timer > step_delay:
                 step_engine()
                 play_timer = 0.0
 
