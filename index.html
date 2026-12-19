@@ -82,6 +82,53 @@
         </section>
 
         <section class="glass-card">
+            <h2 class="section-title">How ANYA differs from classical AI</h2>
+            <p>
+                ANYA is deliberately classical and symbolic, but it is not a reimplementation of a
+                classical planner, cognitive architecture, or control stack.
+            </p>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Classical approach</th><th>Shared idea</th><th>What ANYA does differently</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><strong>Classical planners</strong><br>STRIPS, PDDL, Fast Downward, POPF</td>
+                            <td>Explicit state, preconditions/effects, forward projection.</td>
+                            <td>No external planner or exhaustive search. A bounded candidate set is projected on copied world states, evaluated by goals and constraints, and recorded in a <code>DecisionTrace</code>.</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Cognitive architectures</strong><br>Soar + SVS, ACT-R/E</td>
+                            <td>Working memory, activation, internal simulation.</td>
+                            <td>A domain-neutral five-block showcase with explicit object state, one-shot teaching, discrepancy logging, and a pluggable <code>DomainProfile</code> contract.</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Expert systems / rule engines</strong></td>
+                            <td>Explicit symbolic rules and deterministic reasoning.</td>
+                            <td>Rules operate on perceived objects and projected future states, not only on a static fact base; perception, memory, and teaching are part of the same loop.</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Qualitative spatial &amp; temporal reasoning</strong><br>RCC-8, Allen interval algebra</td>
+                            <td>Spatial relations and temporal ordering.</td>
+                            <td>Implements concrete relations and temporal state progression inside the decision loop rather than solving a standalone CSP/SMT calculus.</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Model-predictive control</strong><br>AV and robotics stacks</td>
+                            <td>Finite-horizon rollouts with constraint rejection.</td>
+                            <td>Projects symbolic object states rather than numeric trajectories; adds concept recognition, Unknown Bucket clustering, one-shot teaching, mode fallback, and fail-safe hooks.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <p>
+                <strong>Bottom line:</strong> ANYA borrows from these traditions but is not one of them.
+                It is an integrated, deterministic, non-self-learning showcase of the five blocks — not a
+                general planner, cognitive architecture, MPC controller, AGI system, or neuro-symbolic model.
+            </p>
+        </section>
+
+        <section class="glass-card">
             <h2 class="section-title">Reference domains</h2>
             <div class="domain-grid">
                 <div class="domain-card">

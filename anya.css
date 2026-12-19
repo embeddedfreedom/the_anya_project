@@ -198,6 +198,34 @@ main {
 
 .block-list strong { color: #000; }
 
+/* Comparison table */
+
+.table-wrap { overflow-x: auto; margin: 18px 0 22px; }
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+}
+
+th {
+    text-align: left;
+    background: rgba(8, 126, 164, 0.08);
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 800;
+}
+
+th, td {
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.1);
+    vertical-align: top;
+}
+
+td { color: #334155; }
+td strong { color: #000; }
+
 /* Domain and visualiser cards */
 
 .domain-grid {

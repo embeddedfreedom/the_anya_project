@@ -131,6 +131,26 @@ A classical system means:
 
 ---
 
+## How ANYA differs from classical AI
+
+ANYA is deliberately classical and symbolic, but it is not a reimplementation
+of a classical planner, cognitive architecture, or control stack.
+
+| Classical approach | Shared idea | What ANYA does differently |
+|--------------------|-------------|----------------------------|
+| **Classical planners** — STRIPS, PDDL, Fast Downward, POPF | Explicit state, preconditions/effects, forward projection. | No external planner or exhaustive search. A bounded candidate set is projected on copied world states, evaluated by goals and constraints, and recorded in a `DecisionTrace`. |
+| **Cognitive architectures** — Soar + SVS, ACT-R/E | Working memory, activation, internal simulation. | A domain-neutral five-block showcase with explicit object state, one-shot teaching, discrepancy logging, and a pluggable `DomainProfile` contract. |
+| **Expert systems / rule engines** | Explicit symbolic rules and deterministic reasoning. | Rules operate on perceived objects and projected future states, not only on a static fact base; perception, memory, and teaching are part of the same loop. |
+| **Qualitative spatial & temporal reasoning** — RCC-8, Allen interval algebra | Spatial relations and temporal ordering. | Implements concrete relations and temporal state progression inside the decision loop rather than solving a standalone CSP/SMT calculus. |
+| **Model-predictive control** — AV and robotics stacks | Finite-horizon rollouts with constraint rejection. | Projects symbolic object states rather than numeric trajectories; adds concept recognition, Unknown Bucket clustering, one-shot teaching, mode fallback, and fail-safe hooks. |
+
+**Bottom line:** ANYA borrows from these traditions but is not one of them. It is
+an integrated, deterministic, non-self-learning showcase of the five blocks —
+not a general planner, cognitive architecture, MPC controller, AGI system, or
+neuro-symbolic model.
+
+---
+
 ## Domain-physics-before-rules ordering
 
 ANYA follows a strict ordering for describing every domain, taken from the
