@@ -97,6 +97,10 @@ def main(argv: list[str] | None = None) -> int:
         EngineConfig(horizon=args.horizon, max_projections=args.max_projections),
     )
     trace = engine.decide(world, profile, trace_id=args.trace_id)
+    if args.domain == "chess":
+        from domains.chess.run import print_chess_detail
+
+        print_chess_detail(world, trace)
     print_trace(trace)
 
     selected = trace.get("selected")

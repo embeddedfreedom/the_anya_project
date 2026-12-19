@@ -140,12 +140,12 @@
                 exercise spatial state or spatial relations; Terrain is static contour-shape
                 recognition and teaching, not spatial reasoning.
             </p>
-            <div class="domain-grid">
+            <div class="domain-grid domain-grid--stacked">
                 <div class="domain-card domain-card--wide domain-card--chess">
                     <span class="tag">full showcase</span>
                     <h3>Chess</h3>
-                    <p>FEN reader, piece objects, explicit 8×8 board geometry (sliding rays, blocking, attack maps, check/checkmate, castling), 20 legal moves, two-ply Thought Copy projection with predicted opponent reply, hard/soft constraints, and a <code>game_over</code> fail-safe. Detailed demo: <code>domains/chess/run.py</code>.</p>
-                    <pre class="domain-output"><code>$ python3 domains/chess/run.py
+                    <p>FEN reader, piece objects, explicit 8×8 board geometry (sliding rays, blocking, attack maps, check/checkmate, castling), 20 legal moves, two-ply Thought Copy projection with predicted opponent reply, hard/soft constraints, and a <code>game_over</code> fail-safe.</p>
+                    <pre class="domain-output"><code>$ python3 run_domain.py chess
 CHESS DETAIL  position, candidate ranking, and Thought Copy projection
 Starting position
   FEN: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1

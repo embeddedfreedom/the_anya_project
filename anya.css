@@ -270,6 +270,10 @@ td strong { color: #000; }
 
 .domain-card code { font-size: 0.8rem; }
 
+.domain-grid--stacked {
+    grid-template-columns: 1fr;
+}
+
 .domain-card--wide { grid-column: 1 / -1; }
 
 .output-note {
