@@ -1,3 +1,10 @@
+<!--
+  Copyright (C) 2026 Diptopal Basu <embeddedfreedom@gmail.com>
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+-->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -5,451 +12,162 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/png" href="../embeddedfreedom.png?v=1">
     <link rel="apple-touch-icon" href="../embeddedfreedom.png?v=1">
-    <title>ANYA — Classical Spatiotemporal Reasoning — Embedded Freedom</title>
-    <meta name="description" content="ANYA is a dependency-free, classical thinking framework: five blocks (Reader, Object Book, Thought Copy, Thought Engine, Memory &amp; Teaching), no neural networks, no LLMs, no gradients. Runs chess, maze, AV, tic-tac-toe.">
+    <title>ANYA — Classical Symbolic Agent Showcase — Embedded Freedom</title>
+    <meta name="description" content="ANYA is a deterministic, classical-symbolic agent showcase: five core blocks, explicit Thought Copy projection, explainable DecisionTrace, one-shot teaching, and reference domains for chess, maze, autonomous vehicles, and tic-tac-toe.">
+    <meta name="author" content="Embedded Freedom">
     <link rel="canonical" href="https://embeddedfreedom.dev/anya/">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://embeddedfreedom.dev/anya/">
-    <meta property="og:title" content="ANYA — Classical Spatiotemporal Reasoning — Embedded Freedom">
-    <meta property="og:description" content="A domain-independent thinking framework. Five core blocks, explainable DecisionTraces, runnable domains: chess, maze, AV, tic-tac-toe.">
-    <meta property="og:site_name" content="Embedded Freedom">
-    <meta name="twitter:card" content="summary">
-    <meta name="twitter:title" content="ANYA — Classical Spatiotemporal Reasoning — Embedded Freedom">
-    <meta name="twitter:description" content="A domain-independent thinking framework with explainable DecisionTraces.">
-    <meta name="author" content="Embedded Freedom">
+    <meta property="og:title" content="ANYA — Classical Symbolic Agent Showcase">
+    <meta property="og:description" content="A deterministic, explainable classical-symbolic agent showcase with five core blocks and four reference domains.">
     <link rel="stylesheet" href="anya.css">
 </head>
 <body>
     <nav>
-        <a class="brand-terminal" href="/"><img src="../embeddedfreedom.png" alt="Logo" class="nav-logo"> EMBEDDEDFREEDOM.DEV</a>
+        <a class="brand-terminal" href="/"><img src="../embeddedfreedom.png" alt="Logo" class="nav-logo"><span class="brand-text">EMBEDDEDFREEDOM.DEV</span></a>
         <a class="nav-link" href="/">MDCS</a>
         <a class="nav-link active" href="/anya/">ANYA</a>
+        <a class="nav-link" href="https://github.com/embeddedfreedom/the_anya_project" target="_blank" rel="noopener noreferrer">GITHUB</a>
+        <a class="nav-link nav-notes" href="/notes/">NOTES</a>
     </nav>
 
-    <main class="wrap">
-        <header class="note-head">
-            <a class="crumb" href="/">&larr; MDCS</a>
-            <h1>ANYA</h1>
-            <p class="note-meta">Classical spatiotemporal reasoning &bull; five blocks &bull; zero neural nets</p>
-        </header>
+    <main>
+        <section class="title-block">
+            <div class="title-content">
+                <h1>ANYA</h1>
+                <p>A deterministic, explainable classical-symbolic agent showcase</p>
+            </div>
+        </section>
 
-        <section class="glass-card note-body">
-            <p class="intro">
-                ANYA is a <strong>domain-independent thinking framework</strong>, not a game engine and not a self-driving stack.
-                It thinks the old-fashioned way: perceive &rarr; recognize &rarr; simulate forward on a private copy &rarr;
-                evaluate hard/soft constraints &rarr; pick the best action &rarr; store an explainable <em>DecisionTrace</em>.
-                Every decision is isolated on a <strong>Thought Copy</strong> so reality is never mutated before commit.
-            </p>
+        <section class="glass-card">
+            <h2 class="section-title">Overview</h2>
             <p>
-                <strong>No neural networks. No LLMs. No learned embeddings. No gradient-based training. Ever.</strong>
-                Pure deterministic classical code &mdash; Python standard library only for the core; optional
-                <code>pygame</code> + <code>PyOpenGL</code> for the two visualizers.
+                ANYA is a readable, domain-neutral showcase of a classical symbolic-agent
+                architecture. It perceives explicit objects, recognizes concepts, projects candidate
+                actions on an isolated <strong>Thought Copy</strong>, evaluates constraints and goals,
+                and emits a structured <strong>DecisionTrace</strong> for every decision.
             </p>
-        </section>
-
-        <!-- ============ FIVE BLOCKS ============ -->
-        <section class="glass-card">
-            <div class="diagram-title">Architecture — the five blocks</div>
-            <div class="diagram">
-<pre>
-RAW WORLD INPUT
-   (FEN string, maze array, terrain contour, AV scene)
-          │
-          ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│ BLOCK 1 — READER   core/reader.py · core/signature.py · core/tracking.py │
-│  PerceptionPlugin.read(raw_input, context)                          │
-│      → PerceptionResult {frame_id, timestamp, objects, degraded, errors}│
-│  Each object: Object {id, class_name, domain_state, signature, space, kinematics, ...} │
-└─────────────────────────────────────────────────────────────────────┘
-          │ Object records
-          ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│ BLOCK 2 — OBJECT BOOK   core/book.py                                │
-│  ObjectBook.classify(obj)                                           │
-│      → MatchResult {status: MATCH/UNKNOWN/DISPUTED, concept, confidence}│
-│  Unknown objects → Unknown Bucket (Block 5)                         │
-└─────────────────────────────────────────────────────────────────────┘
-          │ Recognized objects + UNKNOWNs
-          ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│ BLOCK 3 — THOUGHT COPY   core/copy.py · core/relations.py           │
-│  copy_world(world)                                                  │
-│      → WorldState (private deep copy, never mutates reality)        │
-│  project_kinematics(obj, dt)   → advance position by velocity       │
-│  derive_relations(world)       → spatial/temporal relations         │
-│  ConflictResolver              → detect conflicts between actions   │
-└─────────────────────────────────────────────────────────────────────┘
-          │ Thought Copies (one per candidate)
-          ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│ BLOCK 4 — THOUGHT ENGINE   core/engine.py · core/constraint.py ·   │
-│                            core/mode.py · core/policy.py · core/goal.py│
-│  ThoughtEngine.decide(world, profile, trace_id)                     │
-│      → DecisionTrace                                                │
-│  1. Admit to working memory (capacity 7)                            │
-│  2. Spread activation (decay 0.5, max 3 hops)                       │
-│  3. Generate candidates (cap 64, static precondition pruning)       │
-│  4. Project each candidate on Thought Copy                          │
-│  5. Evaluate hard/soft constraints                                  │
-│  6. Rank by (feasible, violation, cost, action_id)                  │
-│  7. Mode graph walk if no feasible candidate                        │
-│  8. Fail-safe if nothing works                                      │
-└─────────────────────────────────────────────────────────────────────┘
-          │ Selected action + DecisionTrace
-          ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│ BLOCK 5 — MEMORY & TEACHING   core/memory.py · core/teacher.py ·    │
-│                               core/persistence.py                   │
-│                                                                     │
-│  add_episode(episode)          → store decision                     │
-│  query_memory(seeds)           → spread activation search           │
-│  compile_rule(rule_text)       → one-shot human teaching            │
-│  log_discrepancy(record)       → human review / retraining log      │
-│  save_book/load_book           → persist concepts                   │
-└─────────────────────────────────────────────────────────────────────┘
-          │ Episode stored
-          ▼
-     NEXT DECISION (uses memory)
-
-Domain semantics enter ONLY through DomainProfile (core/profile.py).
-The core never imports domain code.
+            <div class="split">
+                <div>
+                    <h3>What this is</h3>
+                    <ul>
+                        <li>A showcase of the five-block ANYA architecture: Reader, Object Book, Thought Copy, Thought Engine, and Memory &amp; Teaching.</li>
+                        <li>A deterministic sandbox with explicit object state, multi-step projection, constraints, goals, modes, and fail-safe handling.</li>
+                        <li>Four reference domains: <code>chess</code>, <code>maze</code>, <code>av</code>, and <code>tictactoe</code>.</li>
+                        <li>A teaching and portfolio codebase: Python standard library first, with optional visualisers.</li>
+                    </ul>
+                </div>
+                <div>
+                    <h3>What this is not</h3>
+                    <ul>
+                        <li><strong>Not a research contribution.</strong> It integrates classical symbolic techniques and makes no novelty or benchmark claim.</li>
+                        <li><strong>Not production software.</strong> Domain profiles are proof-of-concept reference implementations.</li>
+                        <li><strong>Not self-learning.</strong> Behavior changes only through human domain edits or explicit one-shot teaching.</li>
+                        <li><strong>Not a replacement for planners, ML, or LLM systems.</strong> It is a bounded showcase of deterministic symbolic reasoning.</li>
+                    </ul>
+                </div>
             </div>
         </section>
 
-        <!-- ============ SPACIOTEMPORAL PROJECTION ============ -->
         <section class="glass-card">
-            <div class="diagram-title">Spatiotemporal projection — one candidate, step by step</div>
-            <div class="diagram">
-<pre>
-REAL WORLD (immutable during thinking)
-          │
-          ▼  copy_world()
-┌─────────────────────────────┐
-│  THOUGHT COPY               │  step 0: identical to real world      │
-│  (deep copy)                │  objects, context, goals, mode, step=0│
-└───────────┬─────────────────┘
-            │ apply_candidate(ego action)
-            ▼
-┌─────────────────────────────┐
-│  STEP 1                     │  ego action applied                   │
-│  state_hash computed        │  memory.query_memory() consulted      │
-└───────────┬─────────────────┘
-            │ predict_agent_action()  (horizon steps 2..N)
-            ▼
-┌─────────────────────────────┐
-│  STEP 2..horizon            │  other agents predicted & applied     │
-│  conflict detection         │  ConflictResolver.resolve()           │
-└───────────┬─────────────────┘
-            │
-            ▼
-┌─────────────────────────────┐
-│  PROJECTED RESULT           │  final world state + constraint eval  │
-│  → Candidate cost           │                                       │
-│  → Candidate violation      │                                       │
-│  → Candidate feasible       │                                       │
-└─────────────────────────────┘
-
-Real world is NEVER modified. All changes happen on the Thought Copy.
-            </div>
+            <h2 class="section-title">Architecture — the five blocks</h2>
+            <div class="flow">Reader → Object Book → Thought Copy → Thought Engine → DecisionTrace</div>
+            <ol class="block-list">
+                <li><strong>Object Reader</strong> — turns structured or visual input into explicit objects with <code>domain_state</code>, signatures, and kinematics.</li>
+                <li><strong>Object Book</strong> — classical concept matching with explicit <code>MATCH</code>, <code>UNKNOWN</code>, and <code>DISPUTED</code> outcomes.</li>
+                <li><strong>Thought Copy</strong> — clones the world and projects candidate actions forward; reality is never mutated before commit.</li>
+                <li><strong>Thought Engine</strong> — evaluates goals, constraints, modes, and multi-agent projections, then selects an action, switches mode, or invokes fail-safe.</li>
+                <li><strong>Memory &amp; Teaching</strong> — episodes, one-shot rule teaching, Unknown Bucket clustering, and an append-only discrepancy log for human review.</li>
+            </ol>
         </section>
 
-        <!-- ============ DOMAINS ============ -->
         <section class="glass-card">
-            <h2>Domain models — runnable showcases</h2>
-            <p>Each domain exports <code>PROFILE</code> and <code>make_world()</code>, and has its own
-               <code>domains/<name>/run.py</code> entry point (MDCS model structure).</p>
+            <h2 class="section-title">Reference domains</h2>
             <div class="domain-grid">
                 <div class="domain-card">
-                    <span class="tag">chess</span>
+                    <span class="tag">full showcase</span>
                     <h3>Chess</h3>
-                    <p>Board ray/jump geometry, pins, castling transit, en passant timing,
-                       2-ply opponent reply, king safety on projected boards.</p>
-                    <code>python3 domains/chess/run.py</code>
+                    <p>FEN reader, piece objects, legal move generation, hard/soft constraints, and a <code>game_over</code> fail-safe.</p>
                 </div>
                 <div class="domain-card">
-                    <span class="tag">maze</span>
+                    <span class="tag">full showcase</span>
                     <h3>Maze</h3>
-                    <p>Wall-collision legality plus true walkable BFS shortest-path topology
-                       (not naive straight-line distance).</p>
-                    <code>python3 domains/maze/run.py</code>
+                    <p>Grid reader, wall/exit/agent objects, BFS path distance, <code>explore</code> mode, and a <code>freeze_at_position</code> fail-safe.</p>
+                </div>
+                <div class="domain-card">
+                    <span class="tag">reference profile</span>
+                    <h3>Autonomous Vehicle</h3>
+                    <p>Simple ego-vehicle scene with collision, speed-limit, traffic-light, and comfort constraints.</p>
+                </div>
+                <div class="domain-card">
+                    <span class="tag">reference profile</span>
+                    <h3>Tic-Tac-Toe</h3>
+                    <p>Lightweight turn-based profile demonstrating the same core blocks in a minimal game domain.</p>
+                </div>
+            </div>
+            <p>
+                The terrain demo (<code>demos/terrain_bucket_demo.py</code>) shows classical shape
+                signatures, Unknown Bucket clustering, and one-shot human teaching: one mountain
+                example becomes a reusable concept that recognizes new mountain shapes.
+            </p>
+        </section>
+
+        <section class="glass-card">
+            <h2 class="section-title">Visualisers</h2>
+            <p>Optional desktop visualisers step the ThoughtEngine live and display selected actions, costs, violations, and confidence.</p>
+            <div class="domain-grid">
+                <div class="domain-card">
+                    <span class="tag">maze</span>
+                    <h3>Maze Visualiser</h3>
+                    <p>Walls, agent, exit, and live decision state while the maze domain runs.</p>
+                    <code>domains/maze/visualiser/visualize_maze.py</code>
+                </div>
+                <div class="domain-card">
+                    <span class="tag">chess</span>
+                    <h3>Chess Visualiser</h3>
+                    <p>Board state, piece heights, last move, and king-in-check highlighting.</p>
+                    <code>domains/chess/visualiser/visualize_chess.py</code>
                 </div>
                 <div class="domain-card">
                     <span class="tag">av</span>
-                    <h3>Autonomous Vehicle</h3>
-                    <p>2 m Euclidean separation from ego position, velocity bounds from kinematics,
-                       continuous 0.1 s time steps.</p>
-                    <code>python3 domains/av/run.py</code>
-                </div>
-                <div class="domain-card">
-                    <span class="tag">tictactoe</span>
-                    <h3>Tic-Tac-Toe</h3>
-                    <p>Full runnable showcase with tests on a 3x3 grid.</p>
-                    <code>python3 domains/tictactoe/run.py</code>
+                    <h3>AV Visualiser</h3>
+                    <p>Ego vehicle, traffic scene, constraints, and live decision trace.</p>
+                    <code>domains/av/visualiser/visualize_av.py</code>
                 </div>
             </div>
-            <p style="font-size:0.86rem;color:var(--ink-soft);margin-top:16px">
-                <strong>Reference profiles (lightweight, no dedicated test suite yet):</strong>
-                <code>av</code> runs through <code>ThoughtEngine</code> with an ego-vehicle scene; it is minimal compared to the
-                full showcases above.
-            </p>
-            <p style="font-size:0.82rem;color:var(--ink-soft);margin-top:8px">
-                <strong>Domain maturity:</strong> All domain profiles (chess, maze, AV, tic-tac-toe) are
-                reference implementations proving ANYA's domain-neutrality — they are
-                <strong>not hardened production systems</strong>. The core engine is the
-                hardened component; each domain is a proof-of-concept.
-            </p>
+            <p>Visualisers are optional and require <code>PySide6</code> and <code>pygame</code>. The core and domains run on the standard library alone.</p>
         </section>
 
-        <!-- ============ VISUALIZERS ============ -->
         <section class="glass-card">
-            <h2>Visualizers</h2>
-            <p>Two pygame + OpenGL 3D visualizers follow the MDCS pendulum pattern
-               (<code>models/pendulum_with_DC_motor/visualiser/</code>): one window, 60 FPS,
-               mouse orbit, HUD overlay.</p>
-            <div class="domain-grid">
-                <div class="domain-card">
-                    <span class="tag">maze</span>
-                    <h3>Maze Visualizer</h3>
-                    <p>Walls as cubes, agent as a moving cube, exit as a glowing cube.
-                       Steps the ThoughtEngine live, showing selected move, cost, violation,
-                       projection confidence.</p>
-                    <code>python3 domains/maze/visualiser/visualize_maze.py</code>
-                </div>
-                <div class="domain-card">
-                    <span class="tag">chess</span>
-                    <h3>Chess Visualizer</h3>
-                    <p>White pieces as light cubes, black as dark cubes, piece type encoded
-                       by height. Highlights last move and king-in-check squares.</p>
-                    <code>python3 domains/chess/visualiser/visualize_chess.py</code>
-                </div>
-            </div>
-            <p style="font-size:0.86rem;color:var(--ink-soft)">
-                Requires <code>pygame</code> and <code>PyOpenGL</code>. Both are optional — the core engine
-                and all domains run on the standard library alone.
+            <h2 class="section-title">Run it</h2>
+            <pre><code># Run any domain profile
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
+
+# One-shot terrain teaching demo
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/terrain_bucket_demo.py
+
+# Full unit test suite (168 tests)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t . -q</code></pre>
+            <p class="source-line">
+                Source &amp; docs:
+                <a href="https://github.com/embeddedfreedom/the_anya_project" target="_blank" rel="noopener noreferrer">github.com/embeddedfreedom/the_anya_project</a>
             </p>
         </section>
 
-        <!-- ============ PRIOR ART ============ -->
-        <section class="glass-card">
-            <h2>Prior art — where ANYA sits in the landscape</h2>
-            <p>Spatiotemporal reasoning and internal world simulation have been implemented in several established
-               research areas, usually in separate silos or inside neuro-symbolic / robotics stacks:</p>
-            <table>
-                <tr><th>Approach</th><th>Examples</th><th>What it covers</th></tr>
-                <tr>
-                    <td>Cognitive architectures with spatial subsystems</td>
-                    <td>Soar + SVS (Spatial Visual System), ACT-R / ACT-R/E</td>
-                    <td>Symbolic memory + 3D geometric perception, collision/containment queries,
-                    internal hypothetical simulation before acting (bounded working memory / activation).</td>
-                </tr>
-                <tr>
-                    <td>Qualitative spatial &amp; temporal reasoning (QSTR)</td>
-                    <td>RCC-8, Allen's Interval Algebra, Conceptual Neighborhoods; solved via CSP / SMT / ASP (Clingo, Z3, Gecode)</td>
-                    <td>Formal calculi for containment/overlap/adjacency and temporal ordering; increasingly
-                    neuro-symbolic hybrids (neural vision front-end + symbolic consistency/forecasting back-end).</td>
-                </tr>
-                <tr>
-                    <td>Classical temporal planners &amp; task-and-motion planning (TAMP)</td>
-                    <td>ROSPlan, Fast Downward, POPF (PDDL2.1+), Pyperplan; Logic-Geometric Programming</td>
-                    <td>Explicit symbolic world state over time; symbolic + geometric collision/kinematic checkers in robotics.</td>
-                </tr>
-                <tr>
-                    <td>Model-predictive control (MPC)</td>
-                    <td>Autonomous vehicles, robotics (MoveIt / PyBullet + symbolic state graphs)</td>
-                    <td>Rolls out candidate trajectories over a finite horizon on a physics model; rejects constraint violations;
-                    picks lowest-cost trajectory — like ANYA's ThoughtEngine loop in <code>domains/av/</code>, but without
-                    concept books, unknown-object clustering, working memory, or one-shot teaching.</td>
-                </tr>
-            </table>
-            <p>
-                <strong>How ANYA differs.</strong> Most systems cover <em>one slice</em> of the stack — only symbolic planning in PDDL,
-                only qualitative logic constraints, only trajectory MPC, or a neural vision front-end bolted onto a symbolic reasoner.
-                ANYA puts all five blocks into a single, dependency-free, strictly non-neural loop:
+        <div class="glass-card" style="padding: 30px; margin-top: 40px; border-top: 4px solid var(--ef-blue);">
+            <h3 style="margin: 0 0 15px 0; font-size: 0.85rem; color: var(--ef-blue); text-transform: uppercase; letter-spacing: 1.5px; font-weight: 800;">Development Methodology</h3>
+            <p style="font-size: 0.9rem; color: #334155; margin: 0; line-height: 1.6; opacity: 0.9;">
+                This project represents an <strong>AI-augmented engineering workflow</strong>. The five-block architecture, specification, domain profiles, and final design decisions were driven by the author, while AI tools were utilized to assist with implementation, test scaffolding, documentation drafting, discrepancy-log plumbing, and webpage styling. Final code review, design choices, and validation remain the author&rsquo;s responsibility.
             </p>
-            <ul>
-                <li>Classical Fourier / Hu-moment / curvature / motion signatures + object tracking
-                    (<code>core/signature.py</code>, <code>core/tracking.py</code>)</li>
-                <li>Unknown Bucket clustering + one-shot human rule teaching
-                    (<code>core/memory.py</code>, <code>core/teacher.py</code>)</li>
-                <li>Bounded working memory + isolated deep-copy <strong>Thought Copy</strong> rollouts
-                    (<code>core/copy.py</code>, <code>core/engine.py</code>)</li>
-                <li>Mode fallback graphs + fail-safe hooks + full <strong>DecisionTrace</strong> auditability
-                    (<code>core/mode.py</code>, <code>trace/log.py</code>)</li>
-                <li>Pluggable <code>DomainProfile</code> contracts spanning continuous physics (<code>av</code>),
-                grid navigation (<code>maze</code>), turn-based games (<code>chess</code>, <code>tictactoe</code>).</li>
-            </ul>
-            <p style="font-size:0.86rem;color:var(--ink-soft)">
-                ANYA is classical, symbolic, and domain-bounded — not AGI, not neuro-symbolic, not a neural-vision-plus-reasoner hybrid.
-                Every thought is simulated on an isolated WorldState timeline with explicit <code>time_step</code> progression, and every
-                rejection carries a specific rule and reason.
-            </p>
-        </section>
-
-        <!-- ============ DECISION TRACE ============ -->
-        <section class="glass-card">
-            <div class="diagram-title">DecisionTrace anatomy — every field explained</div>
-            <div class="diagram">
-<pre>
-DecisionTrace
-├── trace_id          unique identifier for this decision
-├── timestamp         wall-clock when the decision was made
-├── domain            which domain (chess, maze, av, ...)
-├── snapshot_id       world identity before thinking
-├── world_state_hash  hash of the input world state
-├── mode              operating mode (normal / recovery / ...)
-├── final_mode        mode the decision ended in
-├── goal_summary      list of active goal descriptions
-├── working_memory    object ids admitted (capacity 7)
-├── activation_chain  spread-activation links (episode, hop, score)
-├── candidates[]      one entry per evaluated candidate
-│   ├── action_id     e.g. "move(e2 -> e4)"
-│   ├── feasible      passed all hard constraints?
-│   ├── total_violation weighted constraint violation [0,1]
-│   ├── cost          lower = better [0,1]
-│   ├── projection[]  per-step world state hashes + agent predictions
-│   └── rejection_reason exact reason if infeasible
-├── selected          action_id of the chosen candidate
-├── reason            human-readable selection reason
-├── budget            projections run, elapsed_ms, exhausted flag
-├── fail_safe         invoked / hook / result / message if triggered
-├── constraints_overridden soft constraints accepted with violation
-└── unknown_objects   objects flagged unknown under the unknown policy
-            </div>
-        </section>
-
-        <!-- ============ MODE GRAPHS ============ -->
-        <section class="glass-card">
-            <div class="diagram-title">Mode graphs — per domain</div>
-            <div class="diagram">
-<pre>
-chess:        normal ──► recovery ──► game_over (fail-safe)
-              ▲          ▲            ▲
-              │ no feasible │ no feasible │
-              └─────────────┴─────────────┘
-
-maze:         normal ──► recovery ──► freeze_at_position (fail-safe)
-
-av:           normal ──► recovery ──► controlled_stop (fail-safe)
-
-tictactoe:    normal ──► recovery ──► (domain hook)
-
-Rule: a mode can only transition to modes in its allowed_transitions list.
-If no mode has a feasible candidate, the domain's fail-safe hook runs.
-            </div>
-        </section>
-
-        <!-- ============ REPO STRUCTURE ============ -->
-        <section class="glass-card">
-            <div class="diagram-title">Repository structure</div>
-            <div class="diagram">
-<pre>
-anya/
-├── ANYA_FOUNDATION.md   formal specification (v2.0, gap-closure revision)
-├── LICENSE              GNU GPLv3
-├── README.md
-├── anya.css             this website's stylesheet
-├── index.html           this page (served at /anya/)
-├── run_domain.py        single-command launcher for any domain
-├── core/                BLOCKS 1-5 (domain-neutral)
-│   ├── reader.py        Block 1 — perception
-│   ├── book.py          Block 2 — Object Book + Unknown Bucket
-│   ├── copy.py          Block 3 — Thought Copy + ConflictResolver
-│   ├── engine.py        Block 4 — Thought Engine
-│   ├── memory.py        Block 5 — memory + episodes
-│   ├── teacher.py       one-shot human teaching
-│   ├── persistence.py   save/load, safe mode
-│   ├── constraint.py    hard/soft constraint evaluation
-│   ├── mode.py          mode graph
-│   ├── policy.py        agent prediction
-│   ├── goal.py          goals
-│   ├── object.py        Object record
-│   ├── signature.py     classical shape/movement/acceleration signatures
-│   ├── tracking.py      object tracks across frames
-│   ├── errors.py        error hierarchy
-│   └── profile.py       DomainProfile contract (single extension point)
-├── domains/             one folder per domain model
-│   ├── av/              continuous-time AV (0.1 s steps)
-│   ├── chess/           board geometry + 2-ply projection
-│   ├── maze/            grid navigation + BFS topology
-│   └── tictactoe/       3x3 grid showcase
-├── demos/               one-shot terrain bucket demo
-├── tests/               168 unit tests, all passing
-└── trace/               DecisionTrace rendering
-</pre>
-        </section>
-
-        <!-- ============ HOW TO RUN ============ -->
-        <section class="glass-card">
-            <h2>How to run</h2>
-            <pre>
-git clone https://github.com/embeddedfreedom/the_anya_project.git
-cd the_anya_project
-
-# Core engine + all domains (standard library only)
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
-
-# Any single domain
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 domains/chess/run.py
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 domains/maze/run.py
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 domains/av/run.py
-
-# Visualizers (need pygame + PyOpenGL)
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 domains/chess/visualiser/visualize_chess.py
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 domains/maze/visualiser/visualize_maze.py
-
-# Full test suite (168 tests)
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
-            </pre>
-            <p>
-                AV is continuous-time (0.1 s <code>time_step</code>) and expects an ego vehicle
-                in the scene. <code>domains/av/run.py</code> supplies one by default.
-            </p>
-        </section>
-
-        <div class="source-line">
-            Source of truth:
-            <a href="https://github.com/embeddedfreedom/the_anya_project">github.com/embeddedfreedom/the_anya_project</a>
         </div>
-
-        <!-- ============ HONEST ASSESSMENT ============ -->
-        <section class="glass-card">
-            <h2>Honest assessment — why this is not bullshit</h2>
-            <ul>
-                <li><strong>It actually runs and passes tests.</strong> ~168 passing unit tests, a clean 5-block core
-                    (<code>core/</code>), and 5+ working domains (<code>chess</code>, <code>maze</code>,
-                    <code>tictactoe</code>, <code>av</code>) plus the one-shot
-                    <code>terrain_bucket_demo.py</code> — all deterministic in pure Python. No manifesto, no buzzwords.</li>
-                <li><strong>Domain maturity:</strong> The domain profiles (chess, maze, AV, tic-tac-toe) are
-                    <strong>reference implementations</strong> created to prove ANYA's domain-neutrality — they are
-                    <strong>not hardened production systems</strong>. The core engine is the hardened component;
-                    each domain is a proof-of-concept showing how the same framework applies to a different problem area.</li>
-                <li><strong>It solves a real pain point in modern AI.</strong> LLMs / deep RL struggle with hard physical
-                    and temporal constraints, hallucination, data hunger, and opaque decisions. ANYA takes the opposite,
-                    principled stance: <strong>explicit world state + bounded working memory + isolated Thought Copy
-                    rollouts + hard/soft constraints + auditable DecisionTrace + one-shot rule teaching.</strong> Every
-                    decision traces back to exact rules and projected states.</li>
-                <li><strong>Its core ideas align with respected, proven foundations.</strong> Forward simulation on copied
-                    world states, domain-physics-before-rules, qualitative/constraint-based reasoning, and mode-graph
-                    fail-safes echo cognitive architectures (Soar / ACT-R), classical planning (TAMP / PDDL), and
-                    safety-critical control (MPC).</li>
-                <li><strong>Honest framing keeps it credible.</strong> ANYA is presented as an architectural thesis and
-                    working classical reference implementation for explainable, constraint-checked spatiotemporal
-                    reasoning without neural nets — not as a product that already drives a real car or beats Stockfish.
-                    Any serious engineer or researcher reading the code and <code>DecisionTrace</code> outputs will
-                    recognize real thought and engineering behind it.</li>
-            </ul>
-        </section>
     </main>
 
     <footer>
         <div class="footer-line">COPYRIGHT &copy; 2026 EMBEDDEDFREEDOM.DEV</div>
         <div class="footer-line">
             <strong>License:</strong>
-            <a href="LICENSE">GPLv3</a> (ANYA core, domains, demos, docs, website)
-        </div>
-        <div class="footer-line">
-            MDCS (engineering notes) lives at <a href="/notes/">/notes/</a> — separate project, same domain.
+            <a href="https://github.com/embeddedfreedom/the_anya_project/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">GPLv3</a>
+            (ANYA core, domains, demos, docs, website)
         </div>
         <div class="footer-line">CONTACT: <a href="mailto:embeddedfreedom@gmail.com">embeddedfreedom@gmail.com</a></div>
     </footer>
