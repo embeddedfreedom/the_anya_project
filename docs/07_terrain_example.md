@@ -210,7 +210,6 @@ cluster is created.
 | `radius` | 0.2 | Max signature distance to join existing cluster |
 | `max_clusters` | 100 | Maximum active clusters |
 | `ready_for_teaching` | 3 | Items needed before cluster is "ready" |
-| `auto_propose` | 50 | Items needed for autonomous concept proposal |
 
 ### Clustering process
 

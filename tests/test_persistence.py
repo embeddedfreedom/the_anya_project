@@ -263,12 +263,15 @@ class ExtendedPersistenceTests(unittest.TestCase):
         with self.assertRaises(PersistenceError):
             load_episodes(newer)
 
-    def test_traces_and_rejected_hypotheses_roundtrip(self) -> None:
+    def test_traces_and_discrepancies_roundtrip(self) -> None:
+        import json
         from core.persistence import (
+            DISCREPANCY_RECORD_TYPE,
+            PersistenceError,
+            append_discrepancy,
             append_trace,
-            load_rejected_hypotheses,
+            load_discrepancies,
             load_traces,
-            save_rejected_hypotheses,
         )
 
         traces_path = self._path("traces.jsonl")
@@ -281,10 +284,77 @@ class ExtendedPersistenceTests(unittest.TestCase):
         self.assertEqual(len(traces), 1)
         self.assertEqual(traces[0]["trace_id"], "t1")
 
-        rej_path = self._path("rejected_hypotheses.json")
-        hypotheses = [{"hypothesis_hash": "abc", "reason": "low"}]
-        save_rejected_hypotheses(hypotheses, rej_path)
-        self.assertEqual(load_rejected_hypotheses(rej_path), hypotheses)
+        disc_path = self._path("discrepancies.jsonl")
+        append_discrepancy(
+            disc_path,
+            {
+                "id": "disc_000001",
+                "domain": "chess",
+                "kind": "fail_safe",
+                "severity": "critical",
+                "expected": {"selected_action": True},
+                "actual": {"selected": None},
+                "context": {"mode": "normal"},
+                "timestamp": 123.0,
+            },
+        )
+        with open(disc_path, "r", encoding="utf-8") as fh:
+            header = json.loads(fh.readline())
+        self.assertEqual(header["record_type"], DISCREPANCY_RECORD_TYPE)
+        self.assertEqual(header["schema_version"], SCHEMA_VERSION)
+
+        # Status change appends a fresh snapshot with the same id; load folds
+        # to the latest snapshot while preserving first-seen order.
+        append_discrepancy(
+            disc_path,
+            {
+                "id": "disc_000001",
+                "domain": "chess",
+                "kind": "fail_safe",
+                "severity": "critical",
+                "status": "resolved",
+                "resolution": {"kind": "domain_code_edit", "ref": "abc"},
+                "timestamp": 123.0,
+            },
+        )
+        append_discrepancy(
+            disc_path,
+            {
+                "id": "disc_000002",
+                "domain": "maze",
+                "kind": "unknown_object",
+                "timestamp": 124.0,
+            },
+        )
+        loaded = load_discrepancies(disc_path)
+        self.assertEqual([r["id"] for r in loaded], ["disc_000001", "disc_000002"])
+        self.assertEqual(loaded[0]["status"], "resolved")
+        self.assertEqual(loaded[0]["resolution"]["kind"], "domain_code_edit")
+        self.assertEqual(loaded[1]["status"], "open")
+        self.assertEqual(loaded[1]["severity"], "warning")
+        self.assertEqual(loaded[1]["schema_version"], SCHEMA_VERSION)
+
+        # Corrupt lines are quarantined and counted; valid records survive.
+        with open(disc_path, "a", encoding="utf-8") as fh:
+            fh.write("{corrupt discrepancy\n")
+        stats: dict = {}
+        loaded = load_discrepancies(disc_path, stats=stats)
+        self.assertEqual(len(loaded), 2)
+        self.assertEqual(stats["corrupted"], 1)
+        self.assertEqual(stats["loaded"], 2)
+
+        # Invalid append payloads and newer schemas are refused.
+        with self.assertRaises(PersistenceError):
+            append_discrepancy(
+                self._path("bad.jsonl"),
+                {"id": "x", "domain": "d", "kind": "nope"},
+            )
+        with self.assertRaises(PersistenceError):
+            append_discrepancy(
+                self._path("future.jsonl"),
+                {"id": "x", "domain": "d", "kind": "fail_safe",
+                 "schema_version": SCHEMA_VERSION + 1},
+            )
 
     def test_agent_model_and_unknown_bucket_roundtrip(self) -> None:
         from core.memory import MemorySystem

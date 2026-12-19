@@ -51,6 +51,14 @@ The name is a statement: ANYA is *other* than the usual AI approaches. It is
 classical, symbolic, deterministic, and explainable — decisions trace back to
 explicit rules, constraints, and costs, never to opaque weights.
 
+**ANYA does NOT self-learn.** It does not improve through experience, does
+not adapt to new domains automatically, and does not learn from its mistakes.
+Every improvement requires a human to manually edit domain code (constraints,
+actions, reader, config) or teach a concept. It stores episodes in memory and
+logs discrepancies (misclassifications, wrong predictions, rejected rules,
+fail-safes) so a human can review them and retrain the system, but it never
+changes its own behavior from them.
+
 ---
 
 ## The core decision loop in plain language
@@ -80,7 +88,9 @@ Here is what ANYA does, in order, every time it needs to make a decision:
 
 5. **Explain and remember.** A DecisionTrace records exactly what was
    considered, rejected, and selected, and why. An Episode is stored in memory
-   so the system can learn from it later.
+   for human review only — ANYA does NOT learn from it later. Discrepancies
+   (misclassifications, prediction errors, fail-safes) are appended to a
+   discrepancy log so a human can review them and retrain the system.
 
 6. **Act (or fail-safe).** If no feasible candidate exists in any mode, the
    domain's fail-safe hook runs (e.g. chess declares game over, maze freezes
@@ -100,7 +110,7 @@ Consider white to move from the starting position
 | **Think ahead** | Generate 20 legal first moves; project each on Thought Copies | e2-e4, d2-d4, Nb1-c3, Ng1-f3, ... each projected with opponent reply |
 | **Choose** | Rank by (feasible, violation, cost, action_id) | `move(e2-e4)` selected (lowest cost: center control) |
 | **Explain** | DecisionTrace records all 20 candidates and reasoning | Trace shows e2-e4 cost=0.120 vs d2-d4 cost=0.150 |
-| **Remember** | Episode stored in MemorySystem | Agent model updated: white played e2-e4 from start |
+| **Remember** | Episode stored in MemorySystem | Stored for audit only — ANYA does not change behavior based on past episodes |
 
 ---
 
@@ -116,7 +126,8 @@ A classical system means:
   embeddings that you cannot inspect. Every number in the system has a
   definable meaning.
 - **Small data**: ANYA works from zero training data. It starts with an empty
-  Object Book and learns from one human-taught example at a time.
+  Object Book. A human must explicitly teach each concept (one example at a
+  time) using `compile_rule`. ANYA does not discover concepts on its own.
 
 ---
 
@@ -162,7 +173,7 @@ referenced in `03_core_reference.md`.
 | 2 | **Object Book** | Recognizes objects against named concepts (symbolic match, signature match, or human-taught rule). | `core/book.py` |
 | 3 | **Thought Copy** | Deep-copies the world so candidate actions can be projected without mutating reality. Also hosts the conflict resolver. | `core/copy.py`, `core/relations.py` |
 | 4 | **Thought Engine** | The decision loop: admit to working memory, generate candidates, project ahead, evaluate constraints and costs, pick the best, emit a trace. | `core/engine.py`, `core/goal.py`, `core/constraint.py`, `core/mode.py`, `core/policy.py` |
-| 5 | **Memory & Teaching** | Remembers episodes, clusters unknowns, learns simple classical patterns, accepts one-shot human rules, persists everything. | `core/memory.py`, `core/teacher.py`, `core/learner.py`, `core/persistence.py`, `core/errors.py` |
+| 5 | **Memory & Teaching** | Remembers episodes, clusters unknowns, accepts one-shot human rules, persists everything. | `core/memory.py`, `core/teacher.py`, `core/persistence.py`, `core/errors.py` |
 
 The full reference for each module, including exact class and function
 signatures, is in `03_core_reference.md`.
@@ -234,7 +245,7 @@ None of these appear anywhere in the codebase, and none may be added:
 | Neural networks / deep learning | Reasoning must be auditable and rule-based | No `torch`, `tensorflow`, `jax`, or neural layer imports anywhere |
 | LLMs / free-form language parsing | No natural-language understanding; rules are structured | Teacher uses `compile_rule()` with a formal grammar, not `openai` or `anthropic` |
 | Learned embeddings or vector databases | Signatures are classical (Fourier, Hu, curvature) | `core/signature.py` uses pure-Python DFT, Hu moments, curvature histograms |
-| Gradient training / backpropagation | No learning signal to propagate | Learner uses classical counting/grouping, no gradients |
+| Gradient training / backpropagation | No learning signal to propagate | No learning system exists; behavior changes only through human edits or teaching |
 | Minimax / alpha-beta search | Decisions come from constraint evaluation, not game-tree search | No game-tree search anywhere in `core/` or `domains/` |
 | Transposition tables | No position cache; each projection is computed fresh | `state_hash()` exists for change detection, not search deduplication |
 | Iterative deepening / search budgets | Fixed horizon; no iterative deepening | `EngineConfig.horizon` is fixed (default 2), no iterative deepening |

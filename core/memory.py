@@ -17,6 +17,7 @@ and Unknown Bucket (Sections 9.1-9.4).
 
 from __future__ import annotations
 
+import json
 import math
 import time
 import uuid
@@ -54,9 +55,484 @@ class Episode:
     rejection_reason: str | None = None
     concept_versions: dict[str, int] = field(default_factory=dict)
     decision_trace_id: str = ""
-    learning_weight: float = 1.0
     supersedes: str | None = None
 
+
+
+
+# ---------------------------------------------------------------------------
+# Discrepancy log (Section 9.7)
+# ---------------------------------------------------------------------------
+
+DISCREPANCY_KINDS = frozenset(
+    {
+        "misclassification",
+        "unknown_object",
+        "prediction_error",
+        "teacher_rejection",
+        "constraint_contradiction",
+        "constraint_override",
+        "projection_error",
+        "fail_safe",
+        "reader_failure",
+        "human_flag",
+    }
+)
+DISCREPANCY_SEVERITIES = frozenset({"info", "warning", "critical"})
+DISCREPANCY_STATUSES = frozenset({"open", "reviewed", "resolved", "dismissed"})
+DISCREPANCY_RESOLUTION_KINDS = frozenset(
+    {
+        "teacher_rule",
+        "concept_edit",
+        "constraint_edit",
+        "domain_code_edit",
+        "no_action",
+    }
+)
+
+# Universal hardening bounds.
+MAX_DISCREPANCIES = 10000
+MAX_DISCREPANCY_DEDUP_WINDOW = 512
+MAX_DISCREPANCY_STRING = 2048
+MAX_DISCREPANCY_COLLECTION = 128
+MAX_DISCREPANCY_DEPTH = 4
+
+
+def _sanitize_discrepancy_value(value: Any, depth: int = 0) -> Any:
+    """Bound and JSON-normalize a discrepancy payload value."""
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if value != value:
+            return "NaN"
+        if value == float("inf"):
+            return "Infinity"
+        if value == float("-inf"):
+            return "-Infinity"
+        return value
+    if isinstance(value, str):
+        return value[:MAX_DISCREPANCY_STRING]
+    if depth >= MAX_DISCREPANCY_DEPTH:
+        return str(value)[:MAX_DISCREPANCY_STRING]
+    if isinstance(value, dict):
+        result: dict[str, Any] = {}
+        for index, (key, item) in enumerate(value.items()):
+            if index >= MAX_DISCREPANCY_COLLECTION:
+                break
+            result[str(key)[:256]] = _sanitize_discrepancy_value(
+                item, depth + 1
+            )
+        return result
+    if isinstance(value, (list, tuple, set, frozenset)):
+        items: Any = (
+            sorted(value, key=str)
+            if isinstance(value, (set, frozenset))
+            else value
+        )
+        result_list: list[Any] = []
+        for index, item in enumerate(items):
+            if index >= MAX_DISCREPANCY_COLLECTION:
+                break
+            result_list.append(_sanitize_discrepancy_value(item, depth + 1))
+        return result_list
+    return _sanitize_discrepancy_value(str(value), depth)
+
+
+def _normalize_resolution(resolution: Any) -> dict[str, Any] | None:
+    if resolution is None:
+        return None
+    if not isinstance(resolution, dict):
+        raise ValueError("discrepancy resolution must be a dict or None")
+    kind = resolution.get("kind")
+    if kind not in DISCREPANCY_RESOLUTION_KINDS:
+        raise ValueError(
+            f"invalid discrepancy resolution kind {kind!r}; expected one of "
+            f"{sorted(DISCREPANCY_RESOLUTION_KINDS)}"
+        )
+    normalized = _sanitize_discrepancy_value(dict(resolution))
+    normalized["kind"] = str(kind)
+    normalized.setdefault("ref", "")
+    normalized.setdefault("note", "")
+    return normalized
+
+
+@dataclass
+class Discrepancy:
+    """One logged discrepancy for human review (Section 9.7)."""
+
+    id: str
+    schema_version: int = 1
+    timestamp: float = 0.0
+    domain: str = ""
+    kind: str = "human_flag"  # see DISCREPANCY_KINDS
+    severity: str = "warning"  # info | warning | critical
+    episode_id: str | None = None
+    decision_trace_id: str | None = None
+    expected: dict[str, Any] | None = None
+    actual: dict[str, Any] | None = None
+    context: dict[str, Any] = field(default_factory=dict)
+    status: str = "open"  # open | reviewed | resolved | dismissed
+    resolution: dict[str, Any] | None = None
+    reviewed_at: float | None = None
+    reviewed_by: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id:
+            raise ValueError("discrepancy id must be a non-empty string")
+        if not isinstance(self.schema_version, int) or self.schema_version < 1:
+            raise ValueError("discrepancy schema_version must be a positive int")
+        if self.timestamp is None or float(self.timestamp) <= 0.0:
+            self.timestamp = time.time()
+        else:
+            self.timestamp = float(self.timestamp)
+        if not isinstance(self.domain, str) or not self.domain:
+            raise ValueError("discrepancy domain must be a non-empty string")
+        if self.kind not in DISCREPANCY_KINDS:
+            raise ValueError(
+                f"invalid discrepancy kind {self.kind!r}; expected one of "
+                f"{sorted(DISCREPANCY_KINDS)}"
+            )
+        if self.severity not in DISCREPANCY_SEVERITIES:
+            raise ValueError(
+                f"invalid discrepancy severity {self.severity!r}"
+            )
+        if self.status not in DISCREPANCY_STATUSES:
+            raise ValueError(f"invalid discrepancy status {self.status!r}")
+        if self.episode_id == "":
+            self.episode_id = None
+        if self.episode_id is not None:
+            self.episode_id = str(self.episode_id)
+        if self.decision_trace_id == "":
+            self.decision_trace_id = None
+        if self.decision_trace_id is not None:
+            self.decision_trace_id = str(self.decision_trace_id)
+        if self.expected is not None and not isinstance(self.expected, dict):
+            raise ValueError("discrepancy expected must be a dict or None")
+        if self.actual is not None and not isinstance(self.actual, dict):
+            raise ValueError("discrepancy actual must be a dict or None")
+        if self.context is None:
+            self.context = {}
+        if not isinstance(self.context, dict):
+            raise ValueError("discrepancy context must be a dict")
+        self.resolution = _normalize_resolution(self.resolution)
+        if self.reviewed_at is not None:
+            self.reviewed_at = float(self.reviewed_at)
+        if self.reviewed_by is not None:
+            self.reviewed_by = str(self.reviewed_by)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "schema_version": self.schema_version,
+            "timestamp": self.timestamp,
+            "domain": self.domain,
+            "kind": self.kind,
+            "severity": self.severity,
+            "episode_id": self.episode_id,
+            "decision_trace_id": self.decision_trace_id,
+            "expected": (
+                _sanitize_discrepancy_value(self.expected)
+                if self.expected is not None
+                else None
+            ),
+            "actual": (
+                _sanitize_discrepancy_value(self.actual)
+                if self.actual is not None
+                else None
+            ),
+            "context": _sanitize_discrepancy_value(self.context or {}),
+            "status": self.status,
+            "resolution": (
+                _sanitize_discrepancy_value(self.resolution)
+                if self.resolution is not None
+                else None
+            ),
+            "reviewed_at": self.reviewed_at,
+            "reviewed_by": self.reviewed_by,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "Discrepancy":
+        if not isinstance(data, dict):
+            raise ValueError("discrepancy record must be a dict")
+        raw_reviewed_at = data.get("reviewed_at")
+        return cls(
+            id=str(data.get("id", "")),
+            schema_version=int(data.get("schema_version", 1) or 1),
+            timestamp=float(data.get("timestamp", 0.0) or 0.0),
+            domain=str(data.get("domain", "")),
+            kind=str(data.get("kind", "")),
+            severity=str(data.get("severity", "warning")),
+            episode_id=data.get("episode_id"),
+            decision_trace_id=data.get("decision_trace_id"),
+            expected=data.get("expected"),
+            actual=data.get("actual"),
+            context=dict(data.get("context") or {}),
+            status=str(data.get("status", "open")),
+            resolution=data.get("resolution"),
+            reviewed_at=(
+                float(raw_reviewed_at)
+                if raw_reviewed_at is not None
+                else None
+            ),
+            reviewed_by=data.get("reviewed_by"),
+        )
+
+
+class DiscrepancyLog:
+    """Bounded, deduplicated in-memory discrepancy log.
+
+    Human actions (review, resolve, dismiss) mutate the in-memory record and
+    invoke ``on_change`` so an append-only JSONL mirror can receive a fresh
+    full snapshot of the same discrepancy id (latest snapshot wins on load).
+    """
+
+    def __init__(
+        self,
+        max_entries: int = MAX_DISCREPANCIES,
+        dedup_window: int = MAX_DISCREPANCY_DEDUP_WINDOW,
+        on_change: Any = None,
+    ) -> None:
+        self.entries: list[Discrepancy] = []
+        self.max_entries = max(1, int(max_entries))
+        self.dedup_window = max(1, int(dedup_window))
+        self.on_change = on_change
+        self._by_id: dict[str, Discrepancy] = {}
+        self._counter = 0
+        self.deduplicated_count = 0
+        self.evicted_count = 0
+        self.callback_errors = 0
+        self.last_callback_error: str | None = None
+
+    def _notify(self, record: Discrepancy) -> None:
+        if not callable(self.on_change):
+            return
+        try:
+            self.on_change(record)
+        except Exception as exc:
+            self.callback_errors += 1
+            self.last_callback_error = f"{type(exc).__name__}: {exc}"
+
+    @staticmethod
+    def _dedup_key(record: Discrepancy) -> str:
+        payload = {
+            "domain": record.domain,
+            "kind": record.kind,
+            "episode_id": record.episode_id,
+            "decision_trace_id": record.decision_trace_id,
+            "expected": record.expected,
+            "actual": record.actual,
+            "context": record.context,
+        }
+        return json.dumps(
+            payload, sort_keys=True, default=str, ensure_ascii=True
+        )
+
+    def load(self, records: list[Any]) -> None:
+        """Replace current entries with loaded records (latest id wins)."""
+        self.entries = []
+        self._by_id = {}
+        max_seen = 0
+        for raw in records:
+            record = (
+                raw if isinstance(raw, Discrepancy) else Discrepancy.from_dict(raw)
+            )
+            if record.id in self._by_id:
+                for index, existing in enumerate(self.entries):
+                    if existing.id == record.id:
+                        self.entries[index] = record
+                        break
+                self._by_id[record.id] = record
+            else:
+                self.entries.append(record)
+                self._by_id[record.id] = record
+            suffix = record.id.rsplit("_", 1)[-1]
+            if suffix.isdigit():
+                max_seen = max(max_seen, int(suffix))
+        self._counter = max_seen
+        while len(self.entries) > self.max_entries:
+            evicted = self.entries.pop(0)
+            self._by_id.pop(evicted.id, None)
+            self.evicted_count += 1
+
+    def log(
+        self,
+        domain: str,
+        kind: str,
+        severity: str = "warning",
+        episode_id: str | None = None,
+        decision_trace_id: str | None = None,
+        expected: dict[str, Any] | None = None,
+        actual: dict[str, Any] | None = None,
+        context: dict[str, Any] | None = None,
+        timestamp: float | None = None,
+    ) -> Discrepancy:
+        if not isinstance(domain, str) or not domain:
+            raise ValueError("discrepancy domain must be a non-empty string")
+        if kind not in DISCREPANCY_KINDS:
+            raise ValueError(
+                f"invalid discrepancy kind {kind!r}; expected one of "
+                f"{sorted(DISCREPANCY_KINDS)}"
+            )
+        if severity not in DISCREPANCY_SEVERITIES:
+            raise ValueError(f"invalid discrepancy severity {severity!r}")
+        if expected is not None and not isinstance(expected, dict):
+            raise ValueError("discrepancy expected must be a dict or None")
+        if actual is not None and not isinstance(actual, dict):
+            raise ValueError("discrepancy actual must be a dict or None")
+        if context is not None and not isinstance(context, dict):
+            raise ValueError("discrepancy context must be a dict or None")
+        safe_expected = (
+            _sanitize_discrepancy_value(expected)
+            if expected is not None
+            else None
+        )
+        safe_actual = (
+            _sanitize_discrepancy_value(actual) if actual is not None else None
+        )
+        safe_context = _sanitize_discrepancy_value(context or {})
+        probe = Discrepancy(
+            id="probe",
+            domain=domain,
+            kind=kind,
+            severity=severity,
+            episode_id=episode_id,
+            decision_trace_id=decision_trace_id,
+            expected=safe_expected,
+            actual=safe_actual,
+            context=safe_context,
+            timestamp=timestamp if timestamp is not None else time.time(),
+        )
+        dedup_key = self._dedup_key(probe)
+        for existing in self.entries[-self.dedup_window:]:
+            if existing.status not in ("open", "reviewed"):
+                continue
+            if self._dedup_key(existing) == dedup_key:
+                self.deduplicated_count += 1
+                return existing
+        self._counter += 1
+        record = Discrepancy(
+            id=f"disc_{self._counter:06d}",
+            domain=domain,
+            kind=kind,
+            severity=severity,
+            episode_id=episode_id,
+            decision_trace_id=decision_trace_id,
+            expected=safe_expected,
+            actual=safe_actual,
+            context=safe_context,
+            timestamp=probe.timestamp,
+        )
+        self.entries.append(record)
+        self._by_id[record.id] = record
+        while len(self.entries) > self.max_entries:
+            evicted = self.entries.pop(0)
+            self._by_id.pop(evicted.id, None)
+            self.evicted_count += 1
+        self._notify(record)
+        return record
+
+    def get(self, discrepancy_id: str) -> Discrepancy | None:
+        return self._by_id.get(discrepancy_id)
+
+    def all(self) -> list[Discrepancy]:
+        return list(self.entries)
+
+    def open_discrepancies(self) -> list[Discrepancy]:
+        return [record for record in self.entries if record.status == "open"]
+
+    def mark_reviewed(
+        self,
+        discrepancy_id: str,
+        reviewed_by: str = "human",
+        note: str | None = None,
+    ) -> Discrepancy | None:
+        record = self._by_id.get(discrepancy_id)
+        if record is None:
+            return None
+        if record.status != "open":
+            raise ValueError(
+                f"cannot mark discrepancy {discrepancy_id!r} reviewed from "
+                f"status {record.status!r}"
+            )
+        record.status = "reviewed"
+        record.reviewed_at = time.time()
+        record.reviewed_by = str(reviewed_by or "human")
+        if note:
+            record.context = _sanitize_discrepancy_value(
+                {**record.context, "review_note": str(note)}
+            )
+        self._notify(record)
+        return record
+
+    def resolve(
+        self,
+        discrepancy_id: str,
+        resolution: dict[str, Any],
+        reviewed_by: str | None = None,
+    ) -> Discrepancy | None:
+        record = self._by_id.get(discrepancy_id)
+        if record is None:
+            return None
+        if record.status not in ("open", "reviewed"):
+            raise ValueError(
+                f"cannot resolve discrepancy {discrepancy_id!r} from "
+                f"status {record.status!r}"
+            )
+        normalized = _normalize_resolution(resolution)
+        if normalized is None:
+            raise ValueError("resolution is required to resolve a discrepancy")
+        record.status = "resolved"
+        record.resolution = normalized
+        record.reviewed_at = record.reviewed_at or time.time()
+        record.reviewed_by = str(
+            reviewed_by or record.reviewed_by or "human"
+        )
+        self._notify(record)
+        return record
+
+    def dismiss(
+        self,
+        discrepancy_id: str,
+        note: str = "",
+        reviewed_by: str | None = None,
+    ) -> Discrepancy | None:
+        record = self._by_id.get(discrepancy_id)
+        if record is None:
+            return None
+        if record.status not in ("open", "reviewed"):
+            raise ValueError(
+                f"cannot dismiss discrepancy {discrepancy_id!r} from "
+                f"status {record.status!r}"
+            )
+        record.status = "dismissed"
+        record.resolution = _normalize_resolution(
+            {"kind": "no_action", "ref": "", "note": str(note or "")}
+        )
+        record.reviewed_at = record.reviewed_at or time.time()
+        record.reviewed_by = str(
+            reviewed_by or record.reviewed_by or "human"
+        )
+        self._notify(record)
+        return record
+
+    def stats(self) -> dict[str, Any]:
+        by_status = {status: 0 for status in sorted(DISCREPANCY_STATUSES)}
+        by_kind = {kind: 0 for kind in sorted(DISCREPANCY_KINDS)}
+        for record in self.entries:
+            by_status[record.status] = by_status.get(record.status, 0) + 1
+            by_kind[record.kind] = by_kind.get(record.kind, 0) + 1
+        return {
+            "total": len(self.entries),
+            "max_entries": self.max_entries,
+            "by_status": by_status,
+            "by_kind": by_kind,
+            "deduplicated": self.deduplicated_count,
+            "evicted": self.evicted_count,
+            "callback_errors": self.callback_errors,
+        }
 
 # ---------------------------------------------------------------------------
 # Associative Index (Section 9.2)
@@ -387,7 +863,7 @@ class UnknownCluster:
     first_seen: float = 0.0
     last_seen: float = 0.0
     sample_ids: list[str] = field(default_factory=list)
-    status: str = "collecting"  # collecting | ready | proposed | taught | archived
+    status: str = "collecting"  # collecting | ready | taught | archived
     taught: bool = False
 
 
@@ -466,7 +942,6 @@ class UnknownBucket:
         radius: max distance for an item to join a cluster (default 0.2).
         max_clusters: hard cap on active clusters; merge two closest when exceeded.
         ready_for_teaching: cluster becomes 'ready' at this count.
-        auto_propose: autonomous concept proposal at this count with low variance.
     """
 
     def __init__(
@@ -474,12 +949,10 @@ class UnknownBucket:
         radius: float = 0.2,
         max_clusters: int = 100,
         ready_for_teaching: int = 3,
-        auto_propose: int = 50,
     ) -> None:
         self.radius = radius
         self.max_clusters = max_clusters
         self.ready_for_teaching = ready_for_teaching
-        self.auto_propose = auto_propose
         self.clusters: list[UnknownCluster] = []
         self._item_cluster: dict[str, str] = {}
         self._samples: dict[str, dict[str, list[float] | None]] = {}
@@ -625,9 +1098,7 @@ class UnknownBucket:
     def _update_status(self, cluster: UnknownCluster) -> None:
         if cluster.status in ("archived", "taught"):
             return
-        if cluster.count >= self.auto_propose and cluster.variance < 0.05:
-            cluster.status = "proposed"
-        elif cluster.status == "collecting" and cluster.count >= self.ready_for_teaching:
+        if cluster.status == "collecting" and cluster.count >= self.ready_for_teaching:
             cluster.status = "ready"
 
     def mark_taught(self, cluster_id: str) -> UnknownCluster | None:
@@ -791,9 +1262,6 @@ class UnknownBucket:
     def ready_clusters(self) -> list[UnknownCluster]:
         return [c for c in self.clusters if c.status == "ready"]
 
-    def proposed_clusters(self) -> list[UnknownCluster]:
-        return [c for c in self.clusters if c.status == "proposed"]
-
 
 # ---------------------------------------------------------------------------
 # Memory System (ties everything together)
@@ -805,6 +1273,8 @@ class MemorySystem:
         self,
         max_episodes: int = 100000,
         max_episode_age_seconds: float | None = None,
+        discrepancy_log_path: str | None = None,
+        max_discrepancies: int = MAX_DISCREPANCIES,
     ) -> None:
         self.episodes: list[Episode] = []
         self.index = AssociativeIndex()
@@ -815,6 +1285,33 @@ class MemorySystem:
             float(max_episode_age_seconds) if max_episode_age_seconds else None
         )
         self._evicted_count = 0
+        self.discrepancy_log_path = discrepancy_log_path
+        self.discrepancy_persistence_errors = 0
+        self.discrepancy_load_error: str | None = None
+        self.discrepancies = DiscrepancyLog(
+            max_entries=max_discrepancies,
+            on_change=self._persist_discrepancy,
+        )
+        if discrepancy_log_path:
+            try:
+                from core.persistence import load_discrepancies
+
+                self.discrepancies.load(
+                    load_discrepancies(str(discrepancy_log_path))
+                )
+            except Exception as exc:
+                self.discrepancy_load_error = f"{type(exc).__name__}: {exc}"
+
+    def _persist_discrepancy(self, record: Discrepancy) -> None:
+        """Append-only disk mirror; failures never affect decisions."""
+        if not self.discrepancy_log_path:
+            return
+        try:
+            from core.persistence import append_discrepancy
+
+            append_discrepancy(self.discrepancy_log_path, record.to_dict())
+        except Exception:
+            self.discrepancy_persistence_errors += 1
 
     def _evict_if_needed(self) -> bool:
         """Evict expired/oldest episodes; return True if anything was removed."""
@@ -851,6 +1348,8 @@ class MemorySystem:
                 pattern_key=observation.get("pattern_key"),
                 step=observation.get("step"),
                 episode_id=episode.id,
+                domain=episode.domain or "unknown",
+                decision_trace_id=episode.decision_trace_id or None,
             )
         for action in episode.self_actions:
             if not isinstance(action, dict):
@@ -866,6 +1365,8 @@ class MemorySystem:
                 pattern_key=action.get("pattern_key"),
                 step=action.get("step"),
                 episode_id=episode.id,
+                domain=episode.domain or "unknown",
+                decision_trace_id=episode.decision_trace_id or None,
             )
 
     def add_episode(self, episode: Episode) -> None:
@@ -894,6 +1395,11 @@ class MemorySystem:
             "evicted_count": self._evicted_count,
             "agent_model_count": len(self.agent_models),
             "bucket_cluster_count": len(self.bucket.clusters),
+            "discrepancy_count": len(self.discrepancies.entries),
+            "open_discrepancy_count": len(
+                self.discrepancies.open_discrepancies()
+            ),
+            "discrepancy_persistence_errors": self.discrepancy_persistence_errors,
             "index_stats": self.index.stats(),
         }
 
@@ -912,9 +1418,11 @@ class MemorySystem:
         pattern_key: str | None = None,
         step: int | None = None,
         episode_id: str = "",
+        domain: str = "",
+        decision_trace_id: str | None = None,
     ) -> None:
         model = self.get_agent_model(agent_id)
-        model.add_observation(
+        prediction_info = model.add_observation(
             state_hash,
             action,
             outcome,
@@ -922,6 +1430,38 @@ class MemorySystem:
             step=step,
             episode_id=episode_id,
         )
+        if (
+            isinstance(prediction_info, dict)
+            and prediction_info.get("mismatch")
+        ):
+            try:
+                self.log_discrepancy(
+                    domain=domain or "unknown",
+                    kind="prediction_error",
+                    severity="warning",
+                    episode_id=(
+                        episode_id
+                        or prediction_info.get("episode_id")
+                        or None
+                    ),
+                    decision_trace_id=decision_trace_id,
+                    expected={
+                        "action": prediction_info.get("predicted"),
+                    },
+                    actual={"action": action},
+                    context={
+                        "agent_id": agent_id,
+                        "state_hash": state_hash,
+                        "pattern_key": pattern_key or state_hash,
+                        "outcome": outcome,
+                        "step": step,
+                        "strategy_shift": bool(
+                            prediction_info.get("strategy_shift", False)
+                        ),
+                    },
+                )
+            except Exception:
+                pass
 
     def predict_action(
         self,
@@ -939,6 +1479,89 @@ class MemorySystem:
             fallback=fallback,
             fallback_predictor=fallback_predictor,
             pattern_key=pattern_key,
+        )
+
+    # -- discrepancy log (Section 9.7) ------------------------------------
+
+    def log_discrepancy(
+        self,
+        domain: str,
+        kind: str,
+        severity: str = "warning",
+        episode_id: str | None = None,
+        decision_trace_id: str | None = None,
+        expected: dict[str, Any] | None = None,
+        actual: dict[str, Any] | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> Discrepancy:
+        """Append a discrepancy for human review; never changes behavior."""
+        return self.discrepancies.log(
+            domain=domain,
+            kind=kind,
+            severity=severity,
+            episode_id=episode_id,
+            decision_trace_id=decision_trace_id,
+            expected=expected,
+            actual=actual,
+            context=context,
+        )
+
+    def flag_discrepancy(
+        self,
+        domain: str,
+        episode_id: str | None = None,
+        decision_trace_id: str | None = None,
+        expected: dict[str, Any] | None = None,
+        actual: dict[str, Any] | None = None,
+        context: dict[str, Any] | None = None,
+        severity: str = "warning",
+    ) -> Discrepancy:
+        """Human-flag a decision or classification as wrong (kind=human_flag)."""
+        return self.log_discrepancy(
+            domain=domain,
+            kind="human_flag",
+            severity=severity,
+            episode_id=episode_id,
+            decision_trace_id=decision_trace_id,
+            expected=expected,
+            actual=actual,
+            context=context,
+        )
+
+    def get_discrepancy(self, discrepancy_id: str) -> Discrepancy | None:
+        return self.discrepancies.get(discrepancy_id)
+
+    def open_discrepancies(self) -> list[Discrepancy]:
+        return self.discrepancies.open_discrepancies()
+
+    def review_discrepancy(
+        self,
+        discrepancy_id: str,
+        reviewed_by: str = "human",
+        note: str | None = None,
+    ) -> Discrepancy | None:
+        return self.discrepancies.mark_reviewed(
+            discrepancy_id, reviewed_by=reviewed_by, note=note
+        )
+
+    def resolve_discrepancy(
+        self,
+        discrepancy_id: str,
+        resolution: dict[str, Any],
+        reviewed_by: str | None = None,
+    ) -> Discrepancy | None:
+        return self.discrepancies.resolve(
+            discrepancy_id, resolution, reviewed_by=reviewed_by
+        )
+
+    def dismiss_discrepancy(
+        self,
+        discrepancy_id: str,
+        note: str = "",
+        reviewed_by: str | None = None,
+    ) -> Discrepancy | None:
+        return self.discrepancies.dismiss(
+            discrepancy_id, note=note, reviewed_by=reviewed_by
         )
 
     def query_memory(

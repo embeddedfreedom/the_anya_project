@@ -418,7 +418,7 @@ class Concept:
     name: str                          # Concept name (e.g. "white_pawn", "mountain")
     version: int = 1                   # Version number, incremented on each change
     status: str = "active"             # active | provisional | disputed | retired
-    source: str = "human_taught"       # human_taught | autonomously_induced | composed
+    source: str = "human_taught"       # human_taught | composed
     class_type: str = "object"         # object | agent | context_fact | hazard
 
     # --- Signature matching ---
@@ -1069,6 +1069,10 @@ class DecisionTrace:
     fail_safe: dict[str, Any] = field(default_factory=dict)
     # Fail-safe result (if invoked): {invoked, hook, result, message, ...}
 
+    # --- Discrepancies ---
+    discrepancy_ids: list[str] = field(default_factory=list)
+    # Discrepancy records raised during this decision (human retraining log)
+
     # --- Metadata ---
     weights: dict[str, Any] = field(default_factory=dict)
     # Salience and cost weights used
@@ -1313,7 +1317,7 @@ class Constraint:
     weight: float = 1.0                # Weight for soft constraint cost
     hard: bool = True                  # True = filters candidate, False = adds cost
     enabled: bool = True               # Whether constraint is active
-    source: str = "domain"             # domain | human | context_feed | learned
+    source: str = "domain"             # domain | human | context_feed
     description: str = ""              # Human-readable description
     applies_to: list = field(default_factory=list)
     # Filter: which candidates this applies to
@@ -1491,13 +1495,13 @@ Budget: projections=8, elapsed_ms=3.2, exhausted=False
 
 ---
 
-## Block 5 — Memory & Teaching: remembering and learning
+## Block 5 — Memory & Teaching: remembering only, no learning
 
 ### Purpose
 
 Remember every decision cycle as an `Episode`, cluster unrecognized objects
-into the Unknown Bucket, accept one-shot human-taught rules, mine episodes for
-classical patterns, and persist everything atomically.
+into the Unknown Bucket, accept one-shot human-taught rules, log discrepancies
+for human retraining, and persist everything atomically.
 
 ---
 
@@ -1528,13 +1532,13 @@ classical patterns, and persist everything atomically.
 │    └─────────────────────────────────────────────────────────┘        │
 │           │                                                           │
 │           ▼                                                           │
-│    ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐    │
-│    │   Teacher       │  │    Learner      │  │   Persistence   │    │
-│    │   (compile_rule)│  │   (episode      │  │   (atomic save/ │    │
-│    │   rule text →   │  │   mining,       │  │   load, fsync,  │    │
-│    │   RuleAST →     │  │   counting,     │  │   quarantine)   │    │
-│    │   Concept       │  │   validation)   │  │                 │    │
-│    └─────────────────┘  └─────────────────┘  └─────────────────┘    │
+│    ┌─────────────────┐  ┌─────────────────┐                         │
+│    │   Teacher       │  │   Persistence   │                         │
+│    │   (compile_rule)│  │   (atomic save/ │                         │
+│    │   rule text →   │  │   load, fsync,  │                         │
+│    │   RuleAST →     │  │   quarantine)   │                         │
+│    │   Concept       │  │                 │                         │
+│    └─────────────────┘  └─────────────────┘                         │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -1659,7 +1663,7 @@ class UnknownCluster:
     count: int                           # Number of items in cluster
     mean_signature: dict                 # Average signature of cluster members
     variance: float                      # Signature variance within cluster
-    status: str                          # collecting | ready | proposed | taught | archived
+    status: str                          # collecting | ready | taught | archived
     sample_ids: list = field(default_factory=list)
     # IDs of items in this cluster
     first_seen: float = 0.0              # Timestamp of first item
@@ -1671,14 +1675,12 @@ class UnknownBucket:
     def __init__(self,
                  radius: float = 0.2,           # Max distance to join cluster
                  max_clusters: int = 100,       # Max active clusters
-                 ready_for_teaching: int = 3,   # Items needed to be "ready"
-                 auto_propose: int = 50)        # Items needed to auto-propose
+                 ready_for_teaching: int = 3)   # Items needed to be "ready"
 
     def add(self, item: dict[str, Any]) -> str           # Returns cluster ID
     def mark_taught(self, cluster_id) -> UnknownCluster | None
     def cluster_members(self, cluster_id) -> list[dict]
     def ready_clusters(self) -> list[UnknownCluster]
-    def proposed_clusters(self) -> list[UnknownCluster]
 ```
 
 #### Leader clustering algorithm
@@ -1693,34 +1695,20 @@ class UnknownBucket:
    e. If not found: create a new cluster with `count=1`, status `"collecting"`.
 2. **Update cluster status:**
    - `count >= ready_for_teaching (3)` → `"ready"` (human can teach)
-   - `count >= auto_propose (50)` AND `variance < 0.05` → `"proposed"` (auto-concept)
 3. **Cap active clusters:** If > `max_clusters` (100), merge two closest clusters.
 4. **Split high-variance clusters:** If `count >= 50` AND `variance > 0.1`, split.
 
 #### Cluster status lifecycle
 
 ```
-┌─────────────┐
-│ collecting  │──── (count >= 3) ────▶│
-└──────┬──────┘                       │
-       │                             ▼
-       │                        ┌─────────────┐
-       │                        │    ready    │──── (human teaches) ────▶│
-       │                        └─────────────┘                          │
-       │                                                                │
-       │ (count >= 50 AND variance < 0.05)                              ▼
-       │                                                         ┌─────────────┐
-       └───────────────────────────────────────────────────────▶│  proposed   │
-                                                               └─────────────┘
-                                                               │
-                                                               │ (taught)
-                                                               ▼
-                                                           ┌─────────────┐
-                                                           │   taught    │────────▶│
-                                                           └─────────────┘         │
-                                                                                ┌─────────────┐
-                                                                                │  archived   │
-                                                                                └─────────────┘
+┌─────────────┐  count >= 3  ┌─────────────┐  human teaches  ┌─────────────┐
+│ collecting  │─────────────▶│    ready    │────────────────▶│   taught    │
+└─────────────┘              └─────────────┘                 └──────┬──────┘
+                                                                    │
+                                                                    ▼
+                                                             ┌─────────────┐
+                                                             │  archived   │
+                                                             └─────────────┘
 ```
 
 ---
@@ -1877,75 +1865,24 @@ as JSON AST nodes (`RuleAST`) and evaluated by `match_rule_against_object()`.
 
 ---
 
-### `core/learner.py` — Autonomous learning (classical only)
+### No autonomous learning; discrepancy log for human retraining
 
-```python
-class Pattern:
-    defining_tuple: tuple              # (concept_set, relation_pattern,
-                                       #  action_schema_sequence, outcome)
-    support: int                       # Number of supporting episodes
-    success_rate: float                # Success rate among supporting episodes
-    status: str                        # proposed | validated | promoted | rejected
+ANYA does NOT self-learn. No autonomous learning loop runs in the engine, and
+there is no `learn()` step in the decision loop. ANYA does not improve through
+experience, does not adapt to new domains automatically, and does not learn
+from its mistakes. Every improvement requires a human to manually edit domain
+code (constraints, actions, reader, config) or teach a concept with
+`compile_rule()`.
 
-class LearningResult:
-    patterns: list[Pattern]            # Discovered patterns
-    promotions: list[str]              # Concepts promoted to ObjectBook
-    warnings: list[str]                # Hazard constraints created
+Discrepancies — misclassifications, unknown objects later taught, prediction
+errors, rejected teacher rules, constraint contradictions, fail-safes, and
+human-flagged decisions — are appended to `data/discrepancies.jsonl` with the
+linked episode and DecisionTrace ids. Logging never changes behavior. A human
+reviews the log, fixes the cause in domain code or via the Teacher, and
+records the resolution on the discrepancy.
 
-class AutonomousLearner:
-    def __init__(self) -> None
-    def seed_pattern(self, defining_tuple, ...) -> None
-    def learn(self, episodes: list[Episode]) -> LearningResult
-    def validate_pattern(self, pattern, episodes) -> bool
-    def promote_pattern(self, pattern) -> Concept | None
-    def should_retry(self, hypothesis_hash, current_support) -> bool
-    def revalidate(self) -> None
-    def ready_patterns(self) -> list[Pattern]
-    def corpus_size(self) -> int
-```
-
-#### Learning algorithm
-
-1. **Feature extraction** — For each episode, compute feature tuple:
-   `(concept_set, relation_pattern, action_schema_sequence, outcome)`
-   - `concept_set`: frozenset of concept names in the episode
-   - `relation_pattern`: derived relations between objects
-   - `action_schema_sequence`: sequence of action schemas executed
-   - `outcome`: episode outcome (success, failure, etc.)
-
-2. **Grouping** — Group episodes by feature tuple. Each group is a candidate
-   pattern.
-
-3. **Support threshold** — Groups must have enough supporting episodes
-   (configurable threshold).
-
-4. **Baseline comparison** — Group's success rate must differ from the
-   baseline success rate by at least 0.2.
-
-5. **Validation** — Split episodes chronologically (80% train, 20% test).
-   Validate precision, recall, and support on the test split.
-
-6. **Promotion** — Validated patterns become:
-   - **Provisional concepts** (added to ObjectBook with `status="provisional"`)
-   - **Warning constraints** (added as soft constraints)
-   - **Hazards** (failure-correlated patterns)
-
-**Never object classes from failure patterns** — failure-correlated patterns
-become hazards/warnings, never new object classes.
-
-**No gradients, no neural networks, no embeddings, no LLMs.** All learning is
-classical counting and grouping.
-
-**Hardening limits:**
-| Limit | Value |
-|-------|-------|
-| MAX_PATTERNS | 10000 |
-| MAX_REJECTED_HYPOTHESES | 10000 |
-| MAX_EPISODES_MINED | 100000 |
-| MAX_SUPPORTING_EPISODES | 100000 |
-| MAX_VALIDATION_EPISODES | 100000 |
-| MAX_PROMOTED_CONCEPTS | 10000 |
-| MAX_LEARNER_RULES | 4096 |
+The `Object.state` field `source` can be `"domain"`, `"human"`, or
+`"context_feed"` — never `"learned"`.
 
 ---
 
@@ -1981,10 +1918,6 @@ def load_agents(path: str) -> dict
 def save_unknown_bucket(bucket: Any, path: str) -> None
 def load_unknown_bucket(path: str) -> Any
 
-# Rejected hypotheses
-def save_rejected_hypotheses(hypotheses: list, path: str) -> None
-def load_rejected_hypotheses(path: str) -> list
-
 # Lifecycle
 def backup(path: str) -> str
 def restore_backup(path: str) -> None
@@ -2013,12 +1946,11 @@ def is_safe_mode() -> bool                    # Check if in safe mode
 ### `core/errors.py` — Error hierarchy
 
 ```
-ANYAError (base)
+AnyaError (base)
 ├── PerceptionError           # Reader/perception failure
 ├── ConceptError              # Concept-related failure
-│   └── TeacherError          # Reject teacher edit or promotion
+│   └── TeacherError          # Reject teacher edit (defined in core/teacher.py)
 ├── PersistenceError          # Save/load failure
-│   └── CorruptionError       # Corrupt persisted data
 ├── ProjectionError           # Thought Copy projection failure
 ├── PluginError               # Plugin registration/selection failure
 └── FailSafeRequired          # Three consecutive reader failures
@@ -2301,7 +2233,6 @@ core/policy.py        ← AgentModel + prediction (Block 4)
 core/engine.py        ← ThoughtEngine + DecisionTrace (Block 4) → uses all above
 core/memory.py        ← Episode, UnknownBucket, MemorySystem (Block 5)
 core/teacher.py       ← compile_rule (Block 5) → uses book, Object
-core/learner.py       ← episode mining (Block 5) → uses memory
 core/persistence.py   ← save/load (Block 5) → uses all records
 core/errors.py        ← exception hierarchy (used everywhere)
 ```
@@ -2721,6 +2652,7 @@ Every field in `DecisionTrace` (`core/engine.py` line 326) and when it is popula
 | `unknown_policy_applied` | If unknown policy triggered | `"cautious"` |
 | `budget` | Always | `{"projections": 20, "elapsed_ms": 4.1, "exhausted": False}` |
 | `fail_safe` | If fail-safe invoked | `{"invoked": True, "hook": "game_over", "result": "checkmate"}` |
+| `discrepancy_ids` | If discrepancies logged | `["disc_000001"]` |
 | `weights` | Always | `{"salience": {...}, "cost": {...}}` |
 | `plugin_versions` | If readers used | `{"chess_reader": "1.0"}` |
 | `configuration_hash` | Always | `"f4a2b1..."` |

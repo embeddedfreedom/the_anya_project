@@ -66,6 +66,7 @@ class GenericEngineTests(unittest.TestCase):
             "unknown_policy_applied",
             "budget",
             "fail_safe",
+            "discrepancy_ids",
             "weights",
             "plugin_versions",
         ]

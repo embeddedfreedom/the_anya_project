@@ -47,7 +47,7 @@ class Concept:
     name: str
     version: int = 1
     status: str = "active"  # active | provisional | disputed | retired
-    source: str = "human_taught"  # human_taught | autonomously_induced | composed
+    source: str = "human_taught"  # human_taught | composed
     class_type: str = "object"  # object | agent | context_fact | hazard
 
     signature_templates: dict[str, Any] = field(default_factory=dict)
@@ -142,8 +142,20 @@ class ObjectBook:
             if c.status in ("active", "provisional") and not c.is_expired()
         ]
 
-    def classify(self, obj: Object) -> MatchResult:
-        """Match an object against active/provisional concepts (Section 6.3)."""
+    def classify(
+        self,
+        obj: Object,
+        memory: Any = None,
+        domain: str = "",
+        episode_id: str | None = None,
+        decision_trace_id: str | None = None,
+    ) -> MatchResult:
+        """Match an object against active/provisional concepts (Section 6.3).
+
+        When a tie leaves the object ``DISPUTED`` and ``memory`` is supplied,
+        a ``misclassification`` discrepancy is logged for human review.
+        Logging never changes classification behavior.
+        """
         candidates: list[tuple[Concept, float]] = []
 
         for concept in self.concepts.values():
@@ -169,11 +181,42 @@ class ObjectBook:
             if top_conf - second_conf < 0.05:
                 candidates[0][0].record_dispute()
                 candidates[1][0].record_dispute()
-                return MatchResult(
+                disputed = MatchResult(
                     status="DISPUTED",
                     candidates=[(c.name, conf) for c, conf in candidates[:2]],
                     alternatives=[(c.name, conf) for c, conf in candidates[1:3]],
                 )
+                if memory is not None:
+                    try:
+                        memory.log_discrepancy(
+                            domain=domain or "object_book",
+                            kind="misclassification",
+                            severity="warning",
+                            episode_id=episode_id,
+                            decision_trace_id=decision_trace_id,
+                            expected={
+                                "status": "MATCH",
+                                "object_id": obj.id,
+                                "class_name": obj.class_name,
+                            },
+                            actual={
+                                "status": "DISPUTED",
+                                "object_id": obj.id,
+                                "class_name": obj.class_name,
+                                "candidates": [
+                                    [name, round(float(conf), 6)]
+                                    for name, conf in disputed.candidates
+                                ],
+                            },
+                            context={
+                                "object_id": obj.id,
+                                "class_name": obj.class_name,
+                                "dispute_threshold": 0.05,
+                            },
+                        )
+                    except Exception:
+                        pass
+                return disputed
 
         top_concept, top_conf = candidates[0]
         top_concept.record_match()

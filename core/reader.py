@@ -56,11 +56,56 @@ class ReaderRegistry:
 
     REQUIRED_ATTRIBUTES = ("name", "version", "modalities", "supported_domains")
 
-    def __init__(self) -> None:
+    def __init__(self, memory: Any = None, domain: str = "") -> None:
         self.plugins: dict[str, PerceptionPlugin] = {}
         self.disabled: set[str] = set()
         self.consecutive_failures = 0
         self.failure_log: list[dict[str, Any]] = []
+        self.memory = memory
+        self.domain = domain
+
+    def _log_reader_failure(
+        self,
+        plugin_name: str | None,
+        message: str,
+        domain: str,
+        modality: str | None,
+        *,
+        severity: str = "warning",
+        degraded: bool = False,
+        errors: list[Any] | None = None,
+        disabled: bool = False,
+        exception_type: str | None = None,
+        episode_id: str | None = None,
+        decision_trace_id: str | None = None,
+    ) -> None:
+        if self.memory is None:
+            return
+        try:
+            self.memory.log_discrepancy(
+                domain=domain or self.domain or "reader",
+                kind="reader_failure",
+                severity=severity,
+                episode_id=episode_id,
+                decision_trace_id=decision_trace_id,
+                expected={"reader": "ok"},
+                actual={
+                    "plugin": plugin_name,
+                    "message": message,
+                    "degraded": bool(degraded),
+                    "errors": list(errors or ([message] if message else [])),
+                    "disabled": bool(disabled),
+                    "exception_type": exception_type,
+                    "consecutive_failures": self.consecutive_failures,
+                },
+                context={
+                    "domain": domain or self.domain,
+                    "modality": modality,
+                    "plugin": plugin_name,
+                },
+            )
+        except Exception:
+            pass
 
     def register(self, plugin: PerceptionPlugin) -> None:
         # Hardening: cap registered plugins.
@@ -96,20 +141,49 @@ class ReaderRegistry:
     ) -> PerceptionResult:
         plugin = self.select(domain, modality)
         if plugin is None:
-            raise PluginError(f"no reader plugin available for {domain!r}")
+            message = f"no reader plugin available for {domain!r}"
+            self._log_reader_failure(
+                None,
+                message,
+                domain,
+                modality,
+                severity="critical",
+            )
+            raise PluginError(message)
         try:
             result = plugin.read(raw_input, context or {})
         except Exception as exc:
+            message = f"{type(exc).__name__}: {exc}"
             self.disabled.add(plugin.name)
-            self._record_failure(plugin.name, f"{type(exc).__name__}: {exc}")
+            self._log_reader_failure(
+                plugin.name,
+                message,
+                domain,
+                modality,
+                severity="critical",
+                disabled=True,
+                exception_type=type(exc).__name__,
+            )
+            self._record_failure(plugin.name, message)
             raise PluginError(
                 f"reader plugin {plugin.name!r} failed: {exc}"
             ) from exc
 
         if result.degraded or result.errors:
-            self._record_failure(plugin.name, "; ".join(result.errors) or "degraded")
-        else:
-            self.consecutive_failures = 0
+            message = "; ".join(result.errors) or "degraded"
+            will_fail_safe = self.consecutive_failures + 1 >= 3
+            self._log_reader_failure(
+                plugin.name,
+                message,
+                domain,
+                modality,
+                severity="critical" if will_fail_safe else "warning",
+                degraded=True,
+                errors=list(result.errors),
+            )
+            self._record_failure(plugin.name, message)
+            raise PerceptionError(message)
+        self.consecutive_failures = 0
         return result
 
     def _record_failure(self, plugin_name: str, message: str) -> None:
@@ -129,4 +203,3 @@ class ReaderRegistry:
                 f"{self.consecutive_failures} consecutive perception failures; "
                 "fail-safe required"
             )
-        raise PerceptionError(message)

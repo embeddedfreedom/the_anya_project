@@ -38,6 +38,7 @@ Documentation lives under [`docs/`](docs/README.md):
   The core engine (`core/`) is the hardened, domain-neutral component; each `domains/<name>/`
   is a proof-of-concept showing how the same five blocks can be applied to a different problem area.
 - Python standard library first.
+- **ANYA does NOT self-learn.** It makes decisions based only on rules you write. It does not improve through experience, does not adapt to new domains automatically, and does not learn from its mistakes. It logs discrepancies (misclassifications, wrong predictions, rejected rules, fail-safes) for human review, and every improvement requires you to manually edit domain code or teach a concept.
 
 ## Project layout
 
@@ -58,7 +59,6 @@ Documentation lives under [`docs/`](docs/README.md):
 │   ├── errors.py         # error hierarchy (§9.9)
 │   ├── policy.py         # §8.5 agent policy / prediction
 │   ├── memory.py         # §9.1-9.4 episodes, index, Unknown Bucket
-│   ├── learner.py        # §9.7 autonomous classical learning
 │   ├── teacher.py        # §9.5-9.6 one-shot rule teaching
 │   └── persistence.py    # §9.8 atomic save/load with corruption detection
 ├── domains/              # domain profiles (reference implementations — proof-of-concept, not hardened)
@@ -85,7 +85,7 @@ Documentation lives under [`docs/`](docs/README.md):
 - **All five core blocks** — reader (`reader.py`, `signature.py`, `tracking.py`),
   Object Book (`book.py`), Thought Copy (`copy.py`, `relations.py`), Thought
   Engine (`engine.py`, `goal.py`, `constraint.py`, `mode.py`, `policy.py`),
-  Memory & Teaching (`memory.py`, `teacher.py`, `learner.py`, `persistence.py`,
+  Memory & Teaching (`memory.py`, `teacher.py`, `persistence.py`,
   `errors.py`).
 - **Chess domain** — implemented under `domains/chess/`:
   FEN reader, piece objects, legal move generation (castling, en passant,

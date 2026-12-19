@@ -76,6 +76,15 @@ Thought Copy only; never mutate the real world.
 considered, what was rejected, what was selected, and why. Every decision
 emits one. Defined in `core/engine.py` (`DecisionTrace`).
 
+**Discrepancy** — A case where ANYA's output disagreed with observed reality
+or human expectation (misclassification, wrong prediction, rejected rule,
+fail-safe, or human-flagged decision). Logged for human review; never used to
+change behavior automatically. See Foundation §9.7.
+
+**Discrepancy log** — Append-only log (`data/discrepancies.jsonl`) of
+discrepancies linked to episodes and DecisionTraces, so a human can retrain
+the system by editing domain code or teaching concepts.
+
 **Domain** — A problem area ANYA can operate in: chess, maze, AV, tic-tac-toe,
 Go, terrain.
 
@@ -120,6 +129,11 @@ infeasible (filtered out). Contrast with soft constraint. Defined in
 
 **Hu moments** — Classical shape-invariant features (7 values). Part of the
 41-value shape signature channel. Defined in `core/signature.py`.
+
+**Human retraining** — The human-in-the-loop improvement process: review the
+discrepancy log, edit domain code or teach a concept with `compile_rule()`,
+replay the linked episode/trace, and mark the discrepancy resolved. ANYA never
+updates its behavior from the log automatically.
 
 **Kinematic projection** — Projecting an object's position forward by
 `velocity × dt`. Used to advance time on a Thought Copy without explicit
@@ -252,11 +266,10 @@ actively reasoning about in a decision cycle. Defined in `core/engine.py`
 | `core/constraint.py` | `Constraint` | `evaluate_constraint`, `resolve_violation`, `aggregate_violations`, `precedence_order` |
 | `core/mode.py` | `Mode` | `validate_mode`, `mode_graph`, `reachable_modes`, `mode_constraint_ids`, `mode_action_schemas` |
 | `core/policy.py` | `AgentObservation`, `StrategyShift`, `AgentModel` | `predict`, `derive_intentions` |
-| `core/memory.py` | `Episode`, `UnknownCluster`, `UnknownBucket`, `MemorySystem`, `AssociativeIndex` | `signature_distance`, `query_memory` |
+| `core/memory.py` | `Episode`, `UnknownCluster`, `UnknownBucket`, `MemorySystem`, `AssociativeIndex`, `Discrepancy`, `DiscrepancyLog` | `signature_distance`, `query_memory` |
 | `core/teacher.py` | `Predicate`, `RuleAST`, `TeacherError` | `compile_rule`, `parse_rule`, `match_rule_against_object`, `match_rule_spec` |
-| `core/learner.py` | `Pattern`, `LearningResult`, `AutonomousLearner` | `learn`, `medoid_signature` |
-| `core/persistence.py` | — | `save_book`, `load_book`, `save_world`, `load_world`, `append_trace`, `load_traces`, `append_episode`, `load_episodes`, `enter_safe_mode`, `acknowledge_safe_mode`, `is_safe_mode` |
-| `core/errors.py` | `ANYAError`, `PerceptionError`, `ConceptError`, `TeacherError`, `PersistenceError`, `ProjectionError`, `PluginError`, `FailSafeRequired` | — |
+| `core/persistence.py` | — | `save_book`, `load_book`, `save_world`, `load_world`, `append_trace`, `load_traces`, `append_episode`, `load_episodes`, `append_discrepancy`, `load_discrepancies`, `enter_safe_mode`, `acknowledge_safe_mode`, `is_safe_mode` |
+| `core/errors.py` | `AnyaError`, `PerceptionError`, `ConceptError`, `PersistenceError`, `ProjectionError`, `PluginError`, `FailSafeRequired` (plus `TeacherError` in `core/teacher.py`) | — |
 
 ---
 

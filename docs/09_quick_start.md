@@ -141,7 +141,7 @@ Fail-safe: not invoked
 
 ANYA ships with multiple runnable domain models and demos on `master`:
 
-### 1. Terrain bucket demo (one-shot shape learning)
+### 1. Terrain bucket demo (one-shot shape teaching)
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/terrain_bucket_demo.py

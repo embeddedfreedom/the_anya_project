@@ -111,8 +111,9 @@ class AgentModel:
         pattern_key: str | None = None,
         step: int | None = None,
         episode_id: str = "",
-    ) -> None:
+    ) -> dict[str, Any] | None:
         key = pattern_key or state_hash
+        prediction_info: dict[str, Any] | None = None
         now = time.time()
         self.observations.append(
             AgentObservation(
@@ -147,6 +148,8 @@ class AgentModel:
 
         if self._pending_prediction is not None:
             predicted = self._pending_prediction
+            pending_episode_id = self._pending_episode_id
+            shift_triggered = False
             self.prediction_total += 1
             if predicted == action:
                 self.prediction_correct += 1
@@ -154,7 +157,7 @@ class AgentModel:
             else:
                 self._consecutive_wrong += 1
                 if self._consecutive_wrong >= 2:
-                    shift_episode = episode_id or self._pending_episode_id or ""
+                    shift_episode = episode_id or pending_episode_id or ""
                     self.record_strategy_shift(
                         predicted,
                         action,
@@ -163,16 +166,27 @@ class AgentModel:
                     index = step if step is not None else len(self.observations)
                     self.exploration_until = index + 5
                     self._consecutive_wrong = 0
+                    shift_triggered = True
             self.prediction_accuracy = (
                 self.prediction_correct / self.prediction_total
                 if self.prediction_total
                 else 0.0
             )
+            prediction_info = {
+                "predicted": predicted,
+                "actual": action,
+                "mismatch": predicted != action,
+                "episode_id": episode_id or pending_episode_id,
+                "strategy_shift": shift_triggered,
+                "state_hash": state_hash,
+                "pattern_key": key,
+            }
             self._pending_prediction = None
             self._pending_state_hash = None
             self._pending_episode_id = ""
             self._pending_pattern_key = None
         self.last_updated = now
+        return prediction_info
 
     def note_prediction(
         self,

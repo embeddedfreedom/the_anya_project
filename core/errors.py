@@ -27,7 +27,7 @@ class PerceptionError(AnyaError):
 
 
 class ConceptError(AnyaError):
-    """Reject a teacher edit or autonomous promotion; keep previous version."""
+    """Reject a teacher edit; keep previous version."""
 
 
 class PersistenceError(AnyaError):

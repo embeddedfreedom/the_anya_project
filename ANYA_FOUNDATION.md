@@ -108,7 +108,7 @@ To think, ANYA:
 8. Can **abandon the current plan tree** and switch to a different mode (drive → take the tube).
 9. Checks every candidate for collisions, rule violations, and constraint breaches, and reports the exact reason before deciding.
 
-If ANYA sees something it does not recognize, the object enters the **Unknown Bucket**. One human explanation of any member teaches the whole class and every future similar object. ANYA can also mine its own episodes for recurring patterns, propose new concepts, validate them, and promote them to the Object Book without a human.
+If ANYA sees something it does not recognize, the object enters the **Unknown Bucket**. One human explanation of any member teaches the whole class and every future similar object. When ANYA is wrong, it logs the discrepancy so a human can review it and retrain the system.
 
 ---
 
@@ -127,7 +127,7 @@ If ANYA sees something it does not recognize, the object enters the **Unknown Bu
 | **Plan abandonment** | The system can discard the current plan tree and choose a different action or mode. |
 | **Explainable by default** | Every decision, rejection, abandonment, and fail-safe emits a structured trace. |
 | **One-shot teaching** | A single human explanation creates a reusable concept. |
-| **Autonomous discovery** | The system can mine episodes, propose concepts, validate them, and promote them. |
+| **Human-in-the-loop retraining** | Mistakes are logged as discrepancies; a human reviews them and edits domain code or teaches concepts. |
 | **Bounded domain, unbounded knowledge** | The world is bounded; the concept library is not. |
 | **No black boxes** | If the reason for a decision cannot be printed, the system is wrong. |
 | **Modality-agnostic perception** | Visual, audio, symbolic, numeric, structured, graph, and event readers — all through one plugin contract. |
@@ -150,7 +150,7 @@ The foundation has **five conceptual blocks**. Support modules are owned by a bl
 | **Block 2 — Object Book** | Named concepts, signatures, thresholds, versions | `core/book.py` |
 | **Block 3 — Thought Copy** | Independent multi-agent scratchpad world | `core/copy.py`, `core/relations.py` |
 | **Block 4 — Thought Engine** | Working memory, chaining, projection, context, constraints, abandonment | `core/engine.py`, `core/policy.py`, `core/goal.py`, `core/constraint.py`, `core/mode.py` |
-| **Block 5 — Memory, Teacher, Learning** | Episodes, associative index, agent models, bucket, teacher, autonomous learning, persistence | `core/memory.py`, `core/learner.py`, `core/teacher.py`, `core/persistence.py` |
+| **Block 5 — Memory, Teacher** | Episodes, associative index, agent models, bucket, teacher, persistence | `core/memory.py`, `core/teacher.py`, `core/persistence.py` |
 | **Cross-cutting** | Trace, errors, configuration | `trace/log.py`, `core/errors.py`, `config/settings.py` |
 
 Data flow:
@@ -161,7 +161,7 @@ raw input
   → Block 2 (classification against concepts)
   → Block 3 (world snapshot, Thought Copy)
   → Block 4 (think, project, validate, choose)
-  → Block 5 (store episode, update models, learn)
+  → Block 5 (store episode, update models)
   → trace/log.py (structured DecisionTrace)
 ```
 
@@ -220,7 +220,7 @@ The Object record carries this grounding in `space` (location/geometry) and `kin
 
 The engine's Thought Copy projection advances every agent through this physics first, then evaluates rules and constraints on the projected state. A candidate that is rule-legal but physically impossible (moving through a wall, jumping to a non-adjacent square with no such geometry) is rejected by the physics layer before any rule is consulted.
 
-This ordering — **space → connectivity → goal → rules** — is what lets ANYA reason about a domain it has never seen before: it learns the shape of the world before it learns how to play the game within it.
+This ordering — **space → connectivity → goal → rules** — is what lets ANYA reason about a domain it has never seen before: it reads the shape of the world before it evaluates how to play the game within it.
 
 ---
 
@@ -384,7 +384,7 @@ class Concept:
     name: str                      # unique
     version: int
     status: str                    # active | provisional | disputed | retired
-    source: str                    # human_taught | autonomously_induced | composed
+    source: str                    # human_taught | composed
     class_type: str                # object | agent | context_fact | hazard
 
     signature_templates: dict      # channel name -> vector or None; visual keys: shape, movement, acceleration
@@ -416,7 +416,6 @@ Core-required: a `properties` dict and `allowed_actions`. No physical property i
 | Source | Default status | Revision rule | Revalidation |
 |---|---|---|---|
 | `human_taught` | `active` | Human only. Threshold locked unless the human edits it. | None by default; human may set `valid_until`. |
-| `autonomously_induced` | `provisional` | System may promote, demote, or retire with trace. | Every 100 episodes or 30 days. Demote to `disputed` if precision < 0.6. Retire if precision < 0.5 in two consecutive cycles. |
 | `composed` | Inherits the minimum status of its bases | Rebuilt when a base changes. | Whenever a base concept changes. |
 | `class_type = hazard` (any source) | Same lifecycle as its source | Used as a warning or constraint, never as an object class. | Same as its source. |
 
@@ -459,7 +458,7 @@ class VersionEntry:
     change_type: str       # create | edit | add_negative_example | retire | restore
     summary: str
     previous_snapshot: dict
-    author: str            # human | autonomous | system
+    author: str            # human | system
     reason: str
 ```
 
@@ -879,6 +878,7 @@ class DecisionTrace:
     unknown_policy_applied: str | None
     budget: dict                        # {limit_ms, elapsed_ms, projections, max_projections, exhausted, budget_exhausted}
     fail_safe: dict                     # {invoked, hook, result, message}
+    discrepancy_ids: list[str]          # discrepancies raised during this decision
     weights: dict                       # salience and cost weights
     plugin_versions: dict
     # Extended traceable summaries (supplemental, not required):
@@ -916,7 +916,7 @@ The trace is stored in `traces.jsonl` and rendered as human-readable text on dem
 
 ---
 
-## 9. Block 5: Memory System, Teacher, and Learning
+## 9. Block 5: Memory System, Teacher, and Persistence
 
 ### 9.1 Episodes
 
@@ -940,13 +940,12 @@ class Episode:
     rejection_reason: str | None
     concept_versions: dict               # {concept_name: version}
     decision_trace_id: str
-    learning_weight: float               # default 1.0
 ```
 
 Rules:
 
 - Every decision creates an episode, including `no_op` and `fail_safe`.
-- Failure episodes are stored with the same weight as successes. The learner uses the `outcome` label; it does not silently downweight failures.
+- Failure episodes are stored with the same weight as successes. The outcome label records the result; it does not silently downweight failures.
 - `rejection_reason` must be specific enough to explain which object, rule, value, memory, or constraint caused the failure.
 - Episodes are append-only. Corrections create a new episode with `supersedes` metadata; history is never rewritten.
 
@@ -1039,7 +1038,7 @@ class UnknownCluster:
     first_seen: float
     last_seen: float
     sample_ids: list[str]
-    status: str          # collecting | ready | proposed | taught | archived
+    status: str          # collecting | ready | taught | archived
 ```
 
 Parameters:
@@ -1047,16 +1046,14 @@ Parameters:
 - `radius = 0.2` (configurable).
 - `max_clusters = 100`.
 - `ready_for_teaching = 3`.
-- `auto_propose = 50` with `variance < 0.05`.
 - Split uses deterministic 2-means with initial centers at the two farthest samples.
 
 Lifecycle:
 
 1. `collecting`: new items arrive.
 2. `ready`: at least `ready_for_teaching` (default 3) items; surfaced to the human.
-3. `proposed`: at least `auto_propose` (default 50) items with variance below 0.05; an autonomously induced concept is proposed.
-4. `taught`: a boolean flag set when a human explanation or accepted proposal creates a concept; the cluster then transitions directly to `archived`. (`taught` is not a separate status value.)
-5. `archived`: retained for history, not matched.
+3. `taught`: a boolean flag set when a human explanation creates a concept; the cluster then transitions directly to `archived`. (`taught` is not a separate status value.)
+4. `archived`: retained for history, not matched.
 
 One explanation of any member teaches the whole cluster and every future object within the concept threshold. This is the one-shot generalization requirement.
 
@@ -1138,10 +1135,10 @@ Statuses:
 
 Transitions:
 
-- `provisional → active`: validation passes and a human confirms, or the domain allows automatic promotion.
+- `provisional → active`: validation passes and a human confirms.
 - `active → disputed`: three misclassifications in 50 episodes, or a human correction, or a second concept within `0.05` confidence.
 - `disputed → active`: human resolves or a new version passes validation.
-- `active → retired`: human deletes, or autonomous revalidation fails twice.
+- `active → retired`: human deletes.
 - `retired → active`: human restores a prior version.
 
 Conflict resolution order:
@@ -1152,37 +1149,46 @@ Conflict resolution order:
 
 If the top two remain within `0.05`, the object stays `DISPUTED` and the trace lists both concepts. The system does not silently pick one.
 
-### 9.7 Autonomous learning loop
+### 9.7 Discrepancy log and human retraining
 
-Trigger: every `K = 100` episodes, or on demand.
+The autonomous learning loop is removed in v1. ANYA stores episodes and DecisionTraces, but does not autonomously mine them for patterns or promote concepts. Domain behavior changes only through human edits to domain code (constraints, actions, reader, modes) and human-taught concepts.
 
-Mining:
+Instead, ANYA logs discrepancies so a human can review them and retrain the system explicitly. A discrepancy is any case where ANYA's output disagreed with observed reality or human expectation:
 
-1. Build feature tuples from episodes: `(concept_set, relation_pattern, action_schema_sequence, outcome)`.
-2. Group identical or near-identical tuples (relation pattern exact; concept set by name).
-3. Keep groups with support `>= 10`.
-4. Compare the group's success rate with the baseline success rate. If the absolute difference is `>= 0.2`, it is a candidate pattern.
-5. For an object pattern, the signature template is the **medoid** of the member signatures: the member whose per-channel weighted distance to all other members is minimal, computed with the `signature_distance` function in Section 9.4. Using the medoid (not the mean) prevents invalid or outlier signatures from corrupting the template.
-6. For a symbolic relation pattern (chess/Go), the hypothesis rule is the mined relation pattern, compiled into a predicate recognizer; no signature template is required.
-7. For an action pattern, the hypothesis is a named action sequence.
-8. Failure-correlated patterns become `hazard` concepts or warning constraints, not object classes.
+- a misclassified or disputed object, or an Unknown Bucket cluster that a human later teaches;
+- an agent or self-model prediction that did not match the observed action;
+- a teacher rule rejected because it failed a positive example or matched a negative example;
+- a constraint contradiction, constraint override, projection error, or entered fail-safe;
+- a degraded reader frame or reader plugin failure;
+- a decision a human flags as wrong (action, mode, goal, or classification).
 
-Validation:
+```python
+class Discrepancy:
+    id: str
+    schema_version: int
+    timestamp: float
+    domain: str
+    kind: str                  # misclassification | unknown_object | prediction_error | teacher_rejection | constraint_contradiction | constraint_override | projection_error | fail_safe | reader_failure | human_flag
+    severity: str              # info | warning | critical
+    episode_id: str | None
+    decision_trace_id: str | None
+    expected: dict | None      # expected class, action, outcome, or rule result
+    actual: dict | None        # what ANYA produced instead
+    context: dict              # state_hash, object snapshot, concept versions, mode, candidates considered
+    status: str = "open"       # open | reviewed | resolved | dismissed
+    resolution: dict | None    # {kind: teacher_rule | concept_edit | constraint_edit | domain_code_edit | no_action, ref, note}
+    reviewed_at: float | None
+    reviewed_by: str | None
+```
 
-- Chronological split: first 80% of episodes for mining, last 20% for validation. No random split, to avoid leakage.
-- Precision `>= 0.7`.
-- Recall `>= 0.6`.
-- Support `>= 10` in the validation set. If the validation set has fewer than 10 episodes, wait for more data instead of lowering the threshold.
-- If any threshold fails, reject the hypothesis.
+Rules:
 
-Promotion:
-
-- Valid hypotheses become `provisional` concepts with `source = autonomously_induced`.
-- Human confirmation is optional and domain-configured: on for AV, off for chess/Go by default.
-- A promoted concept is revalidated every 100 episodes or 30 days.
-- A rejected hypothesis is stored in `rejected_hypotheses.json` with a hash of its defining tuple. It is retried only if support increases by at least 50%.
-
-The loop uses counting, grouping, medoids, and explicit thresholds. It does not use gradients, neural networks, or LLMs.
+- The log is append-only at `data/discrepancies.jsonl`, using the same JSONL envelope, atomic append, and corruption handling as episodes and traces.
+- Logging never changes behavior. ANYA does not mine the log, promote concepts, or update weights from it.
+- The human reviews open discrepancies, fixes the cause by editing domain code or teaching a concept with the Teacher (`compile_rule`), and marks the entry `resolved` with the resolution reference (concept version, constraint id, or code change).
+- Equivalent repeated discrepancies are deduplicated or rate-limited and the log is bounded in size; full context is retrieved through the linked episode and DecisionTrace.
+- Each DecisionTrace records the ids of any discrepancies it raised, so a human can jump from a trace to the log.
+- The human retraining loop is: log → review → edit domain code or teach → replay the linked episode/trace → mark resolved or dismissed.
 
 ### 9.8 Persistence
 
@@ -1196,7 +1202,7 @@ data/
 ├── modes.json                 # mode graph and definitions
 ├── episodes.jsonl             # append-only episodes
 ├── traces.jsonl               # append-only DecisionTraces
-├── rejected_hypotheses.json   # autonomous learning rejections
+├── discrepancies.jsonl        # append-only discrepancies for human retraining
 └── corruption.log             # quarantined records
 ```
 
@@ -1208,7 +1214,7 @@ Rules:
 - Before a schema migration, copy the file to `<name>.bak`.
 - On load, validate schema version, record type, required fields, and value ranges.
 - A malformed line is skipped, written to `corruption.log`, and counted. The system continues with valid records.
-- If a critical file (`concepts.json`, `constraints.json`, `modes.json`) cannot be loaded, the system enters `SAFE_MODE`: no learned concepts, no actions except the fail-safe, and a human must acknowledge.
+- If a critical file (`concepts.json`, `constraints.json`, `modes.json`) cannot be loaded, the system enters `SAFE_MODE`: no concepts loaded, no actions except the fail-safe, and a human must acknowledge.
 - If a newer schema version is found, refuse to load and report the version; never guess.
 - The Associative Index is rebuilt from episodes at startup and its episode count is verified.
 
@@ -1222,6 +1228,7 @@ SQLite is **not** used in v1. JSON and JSONL are sufficient, human-readable, and
 AnyaError
 ├── PerceptionError
 ├── ConceptError
+│   └── TeacherError   # defined in core/teacher.py
 ├── PersistenceError
 ├── ProjectionError
 ├── PluginError
@@ -1232,7 +1239,7 @@ AnyaError
 |---|---|
 | `PerceptionError` | Mark the frame degraded; record the error; after 3 consecutive failures, call the fail-safe. |
 | `PluginError` | Disable the plugin for the session; record it; enter `SAFE_MODE` if no other reader covers the modality. |
-| `ConceptError` | Reject the teacher edit or autonomous promotion; keep the previous version; report line/column or failing predicate. |
+| `ConceptError` | Reject the teacher edit; keep the previous version; report line/column or failing predicate. |
 | `PersistenceError` | Quarantine the unreadable record/file; continue with valid state; `SAFE_MODE` if critical. |
 | `ProjectionError` | Reject the candidate; record the exception type and step; continue with other candidates. |
 | `FailSafeRequired` | Invoke the domain fail-safe hook (Section 19.5); record the reason and result. |
@@ -1655,7 +1662,7 @@ class Constraint:
     weight: float             # 0.0 - 1.0
     hard: bool
     enabled: bool
-    source: str               # human | learned | context_feed
+    source: str               # domain | human | context_feed
     description: str
     applies_to: list[str]     # object classes, agent ids, modes, or route tags
     created_at: float
@@ -1711,7 +1718,6 @@ A contradictory constraint set is a configuration error that must be surfaced, n
 
 - `human`: created or edited by a human; versioned; can be hard or soft.
 - `context_feed`: created by a context rule; valid only while the fact is valid.
-- `learned`: created by the autonomous learning loop from failure-correlated patterns; always `provisional`, soft by default, and revalidated with the concept.
 
 Constraints can be added, edited, disabled, or deleted. Every change creates a version entry and is recorded in the trace of the next decision.
 
@@ -1914,8 +1920,7 @@ The full decision loop:
 9.  If an alternative mode has a feasible candidate, switch mode and re-project.
 10. If no mode has a feasible candidate, call the domain fail-safe hook.
 11. Store the full thought chain as an episode; update agent and self models.
-12. Every K episodes, run the Autonomous Learning Loop.
-13. Emit the structured DecisionTrace, including no-op and fail-safe decisions.
+12. Emit the structured DecisionTrace, including no-op and fail-safe decisions.
 ```
 
 Progression is discrete for chess and Go, continuous for AV, and event-ordered for event domains. "All agents advance" means every independent actor advances on its own trajectory or policy during projection, not just the ego.
@@ -2126,13 +2131,18 @@ The hook receives the full world snapshot, the trace so far, and a reason string
 - Inheritance: sphere inherits circle roundness and adds 3D symmetry; cylinder inherits circle roundness and adds parallel sides and two faces.
 - Thinking about a sphere invokes the `revolve` operation from memory; thinking about a cylinder invokes `extrude`.
 
-### Example E — Autonomous concept discovery
+### Example E — One-shot teaching: knight fork
 
-- After 200 games, a recurring pattern appears: a knight attacks two high-value pieces simultaneously, and material gain follows in 85% of cases.
-- The learner mines the episodes, builds a medoid signature and the relation rule `attacks(queen) AND attacks(rook)`, and validates on the held-out 20%.
-- Precision `0.88`, recall `0.74`, support `42` — all above thresholds.
-- The concept `knight_fork` is promoted as `provisional`, source `autonomously_induced`.
-- Future search invokes it automatically; the trace states the pattern, the support, and the validation numbers.
+- A human shows a position where a knight attacks queen and rook simultaneously, and writes the rule:
+  ```text
+  concept knight_fork:
+    when attacks(queen) AND attacks(rook)
+    actions [move]
+    threshold 0.3
+  ```
+- The teacher compiles and validates the rule against the current position; positive examples match, negative examples do not.
+- The concept `knight_fork` is created with `source = human_taught`.
+- Future positions are checked by the interpreter against this rule, not by a learned model.
 
 ### Example F — One-shot teaching from the Unknown Bucket
 
@@ -2168,10 +2178,9 @@ anya/
 │   ├── goal.py              # Goal, GoalStack, conflict resolution
 │   ├── constraint.py        # Constraint, hard/soft, weighted evaluation
 │   ├── mode.py              # Mode, mode graph, mode_switch
-│   ├── memory.py            # Block 5 episodes, associative index, self model
-│   ├── learner.py           # autonomous learning loop
+│   ├── memory.py            # Block 5 episodes, associative index, self model, discrepancy log
 │   ├── teacher.py           # rule parser/compiler, one-shot teaching
-│   ├── persistence.py       # JSON/JSONL, migrations, corruption handling
+│   ├── persistence.py       # JSON/JSONL, migrations, corruption handling, discrepancy log storage
 │   └── errors.py            # error hierarchy
 ├── domains/
 │   ├── chess/
@@ -2194,7 +2203,6 @@ anya/
 │   ├── test_engine.py
 │   ├── test_policy.py
 │   ├── test_teacher.py
-│   ├── test_learning.py
 │   ├── test_persistence.py
 │   └── domains/
 ├── config/
@@ -2232,8 +2240,10 @@ Each phase has an exit criterion before the next begins.
    Exit: same core blocks; capture, ko, pass, and a full game without domain-specific core edits.
 10. **AV domain.**
     Exit: classical shape/movement/acceleration recognition, multi-agent traffic, context/protest/personal constraints, drive → transit abandonment, controlled-stop fail-safe.
-11. **Autonomous Learning Loop.**
-    Exit: seeds a pattern from at least 100 episodes, validates on a chronological split, promotes or rejects with a trace, and stores rejected hypotheses. It can be developed in parallel after phase 7, but it activates only when the episode corpus is large enough.
+11. **Human teaching (one-shot).**
+    Exit: the teacher compiles a structured rule, tests positive and negative examples, rejects invalid rules with line/column, and adds the concept to the Object Book. No autonomous mining or promotion occurs.
+12. **Discrepancy log and human retraining.**
+    Exit: misclassifications, prediction errors, rejected rules, and fail-safes append structured discrepancies with episode and trace links; a human can review them, teach or edit domain code, and mark them resolved. Logging changes no behavior.
 
 ---
 
@@ -2278,9 +2288,9 @@ Each phase has an exit criterion before the next begins.
 
 - [ ] One-shot teaching compiles a structured rule, tests positive and negative examples, and rejects invalid rules with line/column.
 - [ ] One explanation of one bucket item classifies the cluster and a new instance.
-- [ ] Autonomous learning mines episodes, validates on a chronological split, and promotes or rejects with a trace.
-- [ ] Failure-correlated patterns become hazards/warnings, not object classes.
 - [ ] Concept revision preserves versions and handles disputes and contradictions.
+- [ ] Discrepancies are appended to `discrepancies.jsonl` with episode and trace links; logging never changes behavior, and resolution is recorded only by human action.
+- [ ] No autonomous learning loop exists; behavior changes only through human edits to domain code.
 
 ### Safety, persistence, and constraints
 
@@ -2306,7 +2316,7 @@ Each phase has an exit criterion before the next begins.
 | Opaque statistical models | Auditable counts and lookups attached to specific memories and predictions. |
 | Shared-memory hacks | Python objects copied into a Thought Copy. |
 | "Resonance" as thought | Copy → project → validate → trace. |
-| Learning from 10,000 examples | One human explanation plus autonomous pattern mining. |
+| Learning from 10,000 examples | One human explanation plus explicit domain edits; discrepancies are logged for human review. |
 | Domain-specific core | The same five blocks for chess, Go, and vehicles. |
 | Isolated action testing | Associative chaining + multi-agent projection + active remembering + context + abandonment. |
 | Single-opponent assumption | Multi-agent world with many independent actors. |
@@ -2339,10 +2349,10 @@ Each phase has an exit criterion before the next begins.
 | Plan abandonment (drive → tube) | Sections 8.7, Example B |
 | Multi-agent world | Sections 2, 8.4, 8.5, 18 |
 | One-shot human teaching | Sections 9.5, 20F |
+| Discrepancy log for human retraining | Section 9.7 |
 | Unknown Bucket | Section 9.4 |
 | Every decision explainable | Section 8.13 |
 | Python implementation | Sections 1.2, 21 |
-| Autonomous learning | Section 9.7 |
 | Concept composition (circle → sphere → cylinder) | Section 12, 20D |
 | Persistence | Section 9.8 |
 | Build sequence | Section 22 |
@@ -2381,7 +2391,7 @@ Each phase has an exit criterion before the next begins.
 | 23 | SQLite vs JSONL was contradictory | JSON + JSONL chosen; no SQLite in v1 | 9.8 |
 | 24 | Time synchronization was unspecified | Control cycle, snapshot age, plan age, defaults | 15.4–15.5 |
 | 25 | Partially unknown scenes were unspecified | Unknown fraction, critical unknown, policy | 8.11 |
-| 26 | Failed episodes in learning were unspecified | Failures stored and mined; hazard concepts | 9.1, 9.7 |
+| 26 | Failed episodes in learning were unspecified | Failures stored with outcome label; discrepancies logged for human retraining | 9.1, 9.7 |
 | 27 | Concept validity duration was unspecified | Revalidation schedule and retirement | 6.2, 9.6 |
 | 28 | `scale` in chess/Go was meaningless | Domain primitive subsets; unsupported is an error | 10.5 |
 | 29 | `attach`/`detach` semantics were undefined | Attachment record and rigid-body behavior | 10.2, 16.7 |
@@ -2425,7 +2435,6 @@ These are defaults chosen to close the gaps. They are easy to change before codi
 | AV fail-safe | Controlled stop + handover after 10 s | Safety-first. |
 | AV modes | `drive`, `transit`, `walk` | Covers the drive → tube example. |
 | Unknown policy | Chess `strict`, Go `permissive`, AV `cautious` | Matches risk in each domain. |
-| Autonomous promotion | AV requires human confirmation; chess/Go may auto-promote provisionally | Safety versus learning speed. |
 | Projection | Beam width 4; horizon chess 4, Go 2, AV 5 s | Bounded, deterministic, explainable. |
 | Audio plugin | Interface and binding record now; implementation later | Reserves the hook without expanding v1. |
 

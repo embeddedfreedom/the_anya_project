@@ -55,7 +55,7 @@ class RuleAST:
 
 
 class TeacherError(ConceptError):
-    """Reject a teacher edit or autonomous promotion; keep previous version."""
+    """Reject a teacher edit; keep previous version."""
 
 
 PREDICATE_ARITY: dict[str, tuple[int, int | None]] = {
@@ -634,7 +634,17 @@ def _object_signature(obj: Any) -> dict[str, list[float]]:
     }
 
 
-def compile_rule(
+def _safe_log_teacher_discrepancy(memory: Any, **kwargs: Any) -> None:
+    """Log a teacher discrepancy without ever masking the teacher result."""
+    if memory is None:
+        return
+    try:
+        memory.log_discrepancy(**kwargs)
+    except Exception:
+        pass
+
+
+def _compile_rule(
     rule_text: str,
     book: Any,
     bucket_members: list[dict[str, Any]] | None = None,
@@ -643,15 +653,8 @@ def compile_rule(
     bucket: Any = None,
     cluster_id: str | None = None,
     memory: Any = None,
+    domain: str = "teacher",
 ) -> Any:
-    """Compile a teaching rule into an active Concept and add it to the Book.
-
-    Syntax and predicate validation always runs.  Positive/negative examples
-    are evaluated when supplied; a failed positive or a matching negative
-    rejects the rule with ``TeacherError``.  Bucket members supply the
-    signature template (their averaged signatures) or fall back to the
-    positive example's signature.
-    """
     ast = parse_rule(rule_text)
 
     if book is not None and ast.concept_name in book.concepts:
@@ -786,14 +789,97 @@ def compile_rule(
     if memory is not None:
         from core.memory import Episode
 
+        teach_episode_id = f"teach_{ast.concept_name}"
         episode = Episode(
-            id=f"teach_{ast.concept_name}",
+            id=teach_episode_id,
             timestamp=now,
+            domain=domain or "teacher",
             mode="teacher",
             context_tags=[f"taught:{ast.concept_name}"],
             outcome="success",
             thought_chain=[{"rule_ast": rule_to_spec(ast)}],
         )
         memory.add_episode(episode)
+        if bucket is not None and cluster_id is not None:
+            _safe_log_teacher_discrepancy(
+                memory,
+                domain=domain or "teacher",
+                kind="unknown_object",
+                severity="info",
+                episode_id=teach_episode_id,
+                decision_trace_id=None,
+                expected={"object_state": "known"},
+                actual={
+                    "taught_concept": concept.name,
+                    "cluster_id": cluster_id,
+                    "concept_version": concept.version,
+                },
+                context={
+                    "concept_name": concept.name,
+                    "cluster_id": cluster_id,
+                    "bucket_member_count": len(bucket_members or []),
+                    "rule": rule_text,
+                },
+            )
 
     return concept
+
+
+def compile_rule(
+    rule_text: str,
+    book: Any,
+    bucket_members: list[dict[str, Any]] | None = None,
+    positive_example: Any = None,
+    negative_examples: list[Any] | None = None,
+    bucket: Any = None,
+    cluster_id: str | None = None,
+    memory: Any = None,
+    domain: str = "teacher",
+) -> Any:
+    """Compile a teaching rule into an active Concept and add it to the Book.
+
+    Syntax and predicate validation always runs.  Positive/negative examples
+    are evaluated when supplied; a failed positive or a matching negative
+    rejects the rule with ``TeacherError``.  Bucket members supply the
+    signature template (their averaged signatures) or fall back to the
+    positive example's signature.
+
+    When ``memory`` is supplied, rejected rules log a ``teacher_rejection``
+    discrepancy and teaching a bucket cluster logs an ``unknown_object``
+    discrepancy.  Logging never changes the returned concept or raised error.
+    """
+    try:
+        return _compile_rule(
+            rule_text,
+            book,
+            bucket_members=bucket_members,
+            positive_example=positive_example,
+            negative_examples=negative_examples,
+            bucket=bucket,
+            cluster_id=cluster_id,
+            memory=memory,
+            domain=domain,
+        )
+    except TeacherError as exc:
+        if memory is not None:
+            _safe_log_teacher_discrepancy(
+                memory,
+                domain=domain or "teacher",
+                kind="teacher_rejection",
+                severity="warning",
+                expected={"rule_accepted": True},
+                actual={
+                    "rule_accepted": False,
+                    "error": str(exc),
+                    "exception_type": type(exc).__name__,
+                },
+                context={
+                    "rule": rule_text,
+                    "has_positive_example": positive_example is not None,
+                    "negative_example_count": len(negative_examples or []),
+                    "has_bucket_members": bool(bucket_members),
+                    "bucket": bucket is not None,
+                    "cluster_id": cluster_id,
+                },
+            )
+        raise

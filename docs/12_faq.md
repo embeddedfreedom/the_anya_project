@@ -58,7 +58,7 @@ action was chosen. Learned weights would make that impossible.
 4. **Thought Engine** — generates candidates, projects them, evaluates
    constraints, picks the best.
 5. **Memory & Teaching** — stores episodes, clusters unknowns, supports
-   one-shot teaching and autonomous learning.
+   one-shot teaching.
 
 See `02_architecture.md` for the full tour.
 
@@ -164,9 +164,19 @@ negative examples, creates a `Concept`, and adds it to the Object Book. No
 
 ### Q: Can ANYA learn on its own?
 
-Yes — `core/learner.py` (`AutonomousLearner`) finds recurring patterns in
-episodes and proposes new concepts autonomously, using classical (not
-neural) pattern matching.
+No — no autonomous learning loop runs in the engine. ANYA does not find
+recurring patterns in episodes and does not promote new concepts
+autonomously. Every behavior change requires you to manually edit domain code
+or teach a concept.
+
+### Q: How does ANYA improve if it does not learn?
+
+ANYA logs discrepancies — misclassifications, wrong predictions, rejected
+teacher rules, fail-safes, and human-flagged decisions — to
+`data/discrepancies.jsonl`, linked to the episode and DecisionTrace. A human
+reviews the log, fixes the cause by editing domain code or teaching a concept
+with `compile_rule()`, and marks the discrepancy resolved. Logging itself never
+changes behavior.
 
 ---
 

@@ -278,7 +278,7 @@ class Concept:
     name: str
     version: int = 1
     status: str = "active"          # active | provisional | disputed | retired
-    source: str = "human_taught"    # human_taught | autonomously_induced | composed
+    source: str = "human_taught"    # human_taught | composed
     class_type: str = "object"      # object | agent | context_fact | hazard
 
     signature_templates: dict = field(default_factory=dict)
@@ -346,7 +346,7 @@ class ObjectBook:
 ### Concept lifecycle
 
 - `status`: `active`, `provisional`, `disputed`, `retired`.
-- `source`: `human_taught`, `autonomously_induced`, `composed`.
+- `source`: `human_taught`, `composed`.
 - `record_version(...)` — append a full snapshot and increment the version.
 - `restore(...)` — restore a previous snapshot.
 - `is_expired(now)` — True if `valid_until` is set and has passed.
@@ -537,6 +537,7 @@ class DecisionTrace:
     unknown_policy_applied: str | None = None
     budget: dict[str, Any] = field(default_factory=dict)
     fail_safe: dict[str, Any] = field(default_factory=dict)
+    discrepancy_ids: list[str] = field(default_factory=list)
     weights: dict[str, Any] = field(default_factory=dict)
     plugin_versions: dict[str, Any] = field(default_factory=dict)
     final_mode: str = ""
@@ -878,7 +879,7 @@ class UnknownCluster:
     count: int
     mean_signature: dict
     variance: float
-    status: str     # collecting | ready | proposed | taught | archived
+    status: str     # collecting | ready | taught | archived
     sample_ids: list = field(default_factory=list)
     first_seen: float = 0.0
     last_seen: float = 0.0
@@ -889,28 +890,29 @@ class UnknownCluster:
 ```python
 class UnknownBucket:
     def __init__(self, radius=0.2, max_clusters=100,
-                 ready_for_teaching=3, auto_propose=50)
+                 ready_for_teaching=3)
     def add(self, item) -> str              # leader clustering; returns cluster id
     def mark_taught(self, cluster_id) -> UnknownCluster | None
     def cluster_members(self, cluster_id) -> list
     def ready_clusters(self) -> list
-    def proposed_clusters(self) -> list
 ```
 
 Leader clustering: each item's signature is compared to cluster means by
 `signature_distance`; within `radius` it joins, otherwise a new cluster is
-created. Clusters become `ready` at `ready_for_teaching` members, `proposed`
-at `auto_propose` with low variance. `mark_taught` archives a taught cluster.
+created. Clusters become `ready` at `ready_for_teaching` members.
+`mark_taught` archives a taught cluster.
 
 ### Key class: `MemorySystem`
 
 ```python
 class MemorySystem:
-    def __init__(self, max_episodes=100000, max_episode_age_seconds=None)
+    def __init__(self, max_episodes=100000, max_episode_age_seconds=None,
+                 discrepancy_log_path=None, max_discrepancies=10000)
     def add_episode(self, episode) -> None
     def add_episodes(self, episodes) -> None
     def observe(self, agent_id, state_hash, action, outcome,
-                pattern_key=None, step=None, episode_id="") -> None
+                pattern_key=None, step=None, episode_id="",
+                domain="", decision_trace_id=None) -> None
     def predict_action(self, agent_id, state_hash, step=None,
                        fallback=None, fallback_predictor=None,
                        pattern_key=None) -> str | None
@@ -918,7 +920,68 @@ class MemorySystem:
     def add_to_bucket(self, item) -> str
     def get_agent_model(self, agent_id) -> AgentModel
     def stats(self) -> dict
+    # Discrepancy log (Section 9.7)
+    def log_discrepancy(self, domain, kind, severity="warning",
+                        episode_id=None, decision_trace_id=None,
+                        expected=None, actual=None, context=None) -> Discrepancy
+    def flag_discrepancy(self, domain, episode_id=None,
+                         decision_trace_id=None, expected=None,
+                         actual=None, context=None,
+                         severity="warning") -> Discrepancy
+    def get_discrepancy(self, discrepancy_id) -> Discrepancy | None
+    def open_discrepancies(self) -> list[Discrepancy]
+    def review_discrepancy(self, discrepancy_id, reviewed_by="human",
+                           note=None) -> Discrepancy | None
+    def resolve_discrepancy(self, discrepancy_id, resolution,
+                            reviewed_by=None) -> Discrepancy | None
+    def dismiss_discrepancy(self, discrepancy_id, note="",
+                            reviewed_by=None) -> Discrepancy | None
 ```
+
+### Key class: `Discrepancy` / `DiscrepancyLog`
+
+```python
+@dataclass
+class Discrepancy:
+    id: str
+    schema_version: int = 1
+    timestamp: float = 0.0
+    domain: str = ""
+    kind: str = "human_flag"
+    severity: str = "warning"  # info | warning | critical
+    episode_id: str | None = None
+    decision_trace_id: str | None = None
+    expected: dict[str, Any] | None = None
+    actual: dict[str, Any] | None = None
+    context: dict[str, Any] = field(default_factory=dict)
+    status: str = "open"  # open | reviewed | resolved | dismissed
+    resolution: dict[str, Any] | None = None
+    reviewed_at: float | None = None
+    reviewed_by: str | None = None
+
+class DiscrepancyLog:
+    def log(self, domain, kind, severity="warning", episode_id=None,
+            decision_trace_id=None, expected=None, actual=None,
+            context=None, timestamp=None) -> Discrepancy
+    def mark_reviewed(self, discrepancy_id, reviewed_by="human", note=None)
+    def resolve(self, discrepancy_id, resolution, reviewed_by=None)
+    def dismiss(self, discrepancy_id, note="", reviewed_by=None)
+    def get(self, discrepancy_id) -> Discrepancy | None
+    def all(self) -> list[Discrepancy]
+    def open_discrepancies(self) -> list[Discrepancy]
+    def stats(self) -> dict
+```
+
+Kinds: `misclassification`, `unknown_object`, `prediction_error`,
+`teacher_rejection`, `constraint_contradiction`, `constraint_override`,
+`projection_error`, `fail_safe`, `reader_failure`, `human_flag`.
+Resolution kinds: `teacher_rule`, `concept_edit`, `constraint_edit`,
+`domain_code_edit`, `no_action`. Logging is append-only and never changes
+decisions; equivalent open/reviewed entries deduplicate within a bounded
+window, and the log is capped (default 10000 entries). When
+`discrepancy_log_path` is set, snapshots append to JSONL (latest snapshot per
+id wins on load) and persistence errors are counted without affecting
+behavior.
 
 `max_episodes = 100000` (hardening cap). On eviction, the associative index
 is rebuilt so postings never retain evicted episodes.
@@ -969,7 +1032,8 @@ def compile_rule(rule_text: str, book: Any,
                  negative_examples: list[Any] | None = None,
                  bucket: Any = None,
                  cluster_id: str | None = None,
-                 memory: Any = None) -> Concept
+                 memory: Any = None,
+                 domain: str = "teacher") -> Concept
 ```
 
 1. Parse `rule_text` into a `RuleAST` (`parse_rule`).
@@ -980,6 +1044,9 @@ def compile_rule(rule_text: str, book: Any,
 5. Validate: positive example must match; negative examples must not match.
    Failure raises `TeacherError`.
 6. Create and return a `Concept`, added to `book`.
+7. When `memory` is supplied, rejected rules log a `teacher_rejection`
+   discrepancy; teaching a bucket cluster logs an `unknown_object`
+   discrepancy linked to the teach episode. Logging never masks errors.
 
 ### Supported predicates
 
@@ -1003,31 +1070,6 @@ concept mountain:
 
 ---
 
-## core/learner.py — Block 5: Autonomous learning
-
-### What it does
-
-Mines the episode corpus with classical counting and grouping. No gradients,
-neural networks, embeddings, or LLMs.
-
-### How it works
-
-Feature tuples are `(concept_set, relation_pattern, action_schema_sequence,
-outcome)`. Groups must meet a support threshold and differ from the baseline
-success rate by at least 0.2. Candidate patterns are validated on a
-chronological 80/20 split (precision, recall, support). Promoted to
-provisional concepts or warning constraints. Failure-correlated patterns
-become hazards/warnings — never object classes.
-
-### Bounds
-
-`MAX_PATTERNS = 10000`, `MAX_REJECTED_HYPOTHESES = 10000`,
-`MAX_EPISODES_MINED = 100000`, `MAX_SUPPORTING_EPISODES = 100000`,
-`MAX_VALIDATION_EPISODES = 100000`, `MAX_PROMOTED_CONCEPTS = 10000`,
-`MAX_LEARNER_RULES = 4096`.
-
----
-
 ## core/persistence.py — Block 5: Persistence
 
 ### What it does
@@ -1047,12 +1089,12 @@ def append_trace(path: str, trace: dict) -> None
 def load_traces(path: str) -> list
 def append_episode(path: str, episode: dict) -> None
 def load_episodes(path: str) -> list
+def append_discrepancy(path: str, discrepancy: dict) -> None
+def load_discrepancies(path: str) -> list
 def save_agents(models: Any, path: str) -> None
 def load_agents(path: str) -> dict
 def save_unknown_bucket(bucket: Any, path: str) -> None
 def load_unknown_bucket(path: str) -> Any
-def save_rejected_hypotheses(hypotheses: list, path: str) -> None
-def load_rejected_hypotheses(path: str) -> list
 def backup(path: str) -> str
 def restore_backup(path: str) -> None
 def migrate_file(...) -> None
@@ -1065,8 +1107,10 @@ Serialization helpers: `_serialize_object`, `_deserialize_object`,
 
 ### JSONL record types
 
-Books, worlds, episodes, traces, agents, unknown buckets, rejected hypotheses
-are all stored as JSONL envelopes with headers for type safety.
+Concepts, worlds, agents, and unknown buckets use JSON envelopes; episodes,
+traces, and discrepancies use append-only JSONL files with headers for type
+safety. Discrepancy snapshots sharing an id fold to the latest snapshot on
+load.
 
 ---
 
@@ -1081,16 +1125,14 @@ failures are traceable to a specific rule, line, or value.
 
 | Error | Meaning |
 |-------|---------|
-| `ANYAError` | Base exception |
-| `ConceptError` | Concept-related failure (base for TeacherError) |
-| `TeacherError` | Reject a teacher edit or autonomous promotion |
+| `AnyaError` | Base exception |
 | `PerceptionError` | Reader/perception failure |
+| `ConceptError` | Concept-related failure |
+| `TeacherError` (defined in `core/teacher.py`) | Reject a teacher edit (subclass of ConceptError) |
+| `PersistenceError` | Save/load failure |
+| `ProjectionError` | Thought Copy projection failure |
 | `PluginError` | Plugin registration/selection failure |
 | `FailSafeRequired` | Three consecutive reader failures; fail-safe needed |
-| `ProjectionError` | Thought Copy projection failure |
-| `EngineError` | Decision engine failure |
-| `PersistenceError` | Save/load failure |
-| `CorruptionError` | Corrupt persisted data |
 
 ---
 
@@ -1648,15 +1690,6 @@ Low-level building blocks for signature extraction:
 - `extract_partial_contour_signature` handles partially visible (open) contours
   by closing them with a chord before extracting the shape channel.
 
-### `core/learner.py` — medoid signature
-
-```python
-def medoid_signature(signatures: list[dict[str, list[float]]]) -> dict[str, list[float]]
-```
-
-Compute the medoid (most central) signature from a list of signature dicts.
-Used by the autonomous learner to find representative patterns.
-
 ### `core/persistence.py` — serialization helpers
 
 ```python
@@ -1702,7 +1735,6 @@ when the same agent already has an action projected in this step. Defined in
 | `policy.py` | `AgentObservation`, `StrategyShift`, `AgentModel` | ✅ prediction flow | `StrategyShift` accessors, `AgentModel` additional methods |
 | `memory.py` | `Episode`, `UnknownCluster`, `UnknownBucket`, `MemorySystem`, `AssociativeIndex` | ✅ | `signature_distance` |
 | `teacher.py` | `Predicate`, `RuleAST`, `TeacherError` | ✅ `compile_rule` | `parse_rule`, `predicate_to_spec/from_spec`, `rule_to_spec/from_spec`, `match_rule_against_object`, `match_rule_spec` |
-| `learner.py` | `Pattern`, `LearningResult`, `AutonomousLearner` | ✅ conceptual | `medoid_signature` (Appendix B) |
 | `persistence.py` | — | ✅ save/load functions | `enter_safe_mode`, `acknowledge_safe_mode`, `is_safe_mode`, `serialize_callable`, `is_registry_descriptor` (Appendix A/B) |
 | `errors.py` | All exception classes | ✅ | `AnyaError` (Appendix B) |
 

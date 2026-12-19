@@ -32,7 +32,6 @@ class EpisodeTests(unittest.TestCase):
         ep = Episode(id="ep1", domain="chess", mode="normal", outcome="success")
         self.assertEqual(ep.id, "ep1")
         self.assertEqual(ep.schema_version, 1)
-        self.assertEqual(ep.learning_weight, 1.0)
         self.assertEqual(ep.supersedes, None)
 
 
@@ -260,7 +259,7 @@ class ExtendedMemoryTests(unittest.TestCase):
 
     def test_unknown_bucket_teach_split_and_merge(self) -> None:
         bucket = UnknownBucket(
-            radius=0.1, max_clusters=2, ready_for_teaching=3, auto_propose=5
+            radius=0.1, max_clusters=2, ready_for_teaching=3
         )
         c1 = bucket.add({"id": "a1", "signature": {"shape": [0.0, 0.0]}})
         bucket.add({"id": "a2", "signature": {"shape": [0.01, 0.0]}})

@@ -83,12 +83,12 @@ implementations** — not hardened production systems.
                               ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │  BLOCK 5 — MEMORY & TEACHING  (core/memory.py, core/teacher.py,     │
-│                                core/learner.py, core/persistence.py)│
+│                                core/persistence.py)                 │
 │                                                                     │
 │  add_episode(episode)          → store decision                     │
 │  query_memory(seeds)           → spread activation search           │
 │  compile_rule(rule_text)       → one-shot human teaching            │
-│  learn()                       → autonomous pattern discovery       │
+│  log_discrepancy(record)       → human review / retraining log      │
 │  save_book/load_book           → persist concepts                   │
 └─────────────────────────────────────────────────────────────────────┘
                               │  Episode stored
@@ -334,7 +334,6 @@ core/object.py     ← Object record (used by everything)
       │
       └── core/memory.py          Block 5 — memory
             ├── core/teacher.py    one-shot teaching
-            ├── core/learner.py    autonomous learning
             └── core/persistence.py save/load, safe mode
 
 core/errors.py    ← error hierarchy (used by all blocks)
@@ -554,6 +553,7 @@ DecisionTrace (emitted for every decision)
 ├── unknown:        unknown_objects, unknown_policy_applied
 ├── budget:         projections, elapsed_ms, exhausted, budget_exhausted
 ├── fail_safe:      invoked, hook, result, message, reason
+├── discrepancy_ids: ids of discrepancies raised by this decision
 ├── context:        context_injections, context_injection_details
 ├── diagnostics:    configuration_hash, weights, plugin_versions
 └── extended:       candidate_generation, mode_attempts, intentions

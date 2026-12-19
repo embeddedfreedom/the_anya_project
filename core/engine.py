@@ -357,6 +357,7 @@ class DecisionTrace:
     unknown_policy_applied: str | None = None
     budget: dict[str, Any] = field(default_factory=dict)
     fail_safe: dict[str, Any] = field(default_factory=dict)
+    discrepancy_ids: list[str] = field(default_factory=list)
     weights: dict[str, Any] = field(default_factory=dict)
     plugin_versions: dict[str, Any] = field(default_factory=dict)
     # Extended traceable summaries (do not replace required fields).
@@ -397,6 +398,7 @@ class DecisionTrace:
             "budget": self.budget,
             "budget_exhausted": self.budget_exhausted,
             "fail_safe": self.fail_safe,
+            "discrepancy_ids": self.discrepancy_ids,
             "weights": self.weights,
             "plugin_versions": self.plugin_versions,
             "configuration_hash": self.configuration_hash,
@@ -1902,6 +1904,81 @@ class ThoughtEngine:
             (world.context or {}).get("snapshot_id")
             or f"{world.world_id}:{before_hash[:16]}"
         )
+        episode_id = f"ep_{len(self.memory.episodes) + 1:06d}"
+        discrepancy_ids: list[str] = []
+
+        def log_discrepancy(
+            kind: str,
+            severity: str = "warning",
+            expected: dict[str, Any] | None = None,
+            actual: dict[str, Any] | None = None,
+            context: dict[str, Any] | None = None,
+        ) -> str | None:
+            try:
+                record = self.memory.log_discrepancy(
+                    domain=world.domain,
+                    kind=kind,
+                    severity=severity,
+                    episode_id=episode_id,
+                    decision_trace_id=trace_id,
+                    expected=expected,
+                    actual=actual,
+                    context=context,
+                )
+            except Exception:
+                return None
+            record_id = getattr(record, "id", None)
+            if record_id and record_id not in discrepancy_ids:
+                discrepancy_ids.append(record_id)
+            return record_id
+
+        reader_errors = (world.context or {}).get("reader_errors")
+        if isinstance(reader_errors, (list, tuple)) and reader_errors:
+            log_discrepancy(
+                "reader_failure",
+                "warning",
+                expected={"reader_errors": []},
+                actual={"reader_errors": list(reader_errors)},
+                context={
+                    "state_hash": before_hash,
+                    "mode": world.mode,
+                    "source": "world_context",
+                },
+            )
+        elif isinstance(reader_errors, str) and reader_errors:
+            log_discrepancy(
+                "reader_failure",
+                "warning",
+                expected={"reader_errors": []},
+                actual={"reader_errors": [reader_errors]},
+                context={
+                    "state_hash": before_hash,
+                    "mode": world.mode,
+                    "source": "world_context",
+                },
+            )
+        disputed_objects = [
+            {
+                "id": oid,
+                "class_name": getattr(world.objects[oid], "class_name", ""),
+            }
+            for oid in sorted(world.objects)
+            if getattr(world.objects[oid], "state", "KNOWN") == "DISPUTED"
+        ]
+        if disputed_objects:
+            log_discrepancy(
+                "misclassification",
+                "warning",
+                expected={"status": "KNOWN"},
+                actual={"status": "DISPUTED", "objects": disputed_objects},
+                context={
+                    "state_hash": before_hash,
+                    "mode": world.mode,
+                    "object_ids": [
+                        item["id"] for item in disputed_objects
+                    ],
+                },
+            )
         salience_weights = self._salience_weights(profile)
         cost_weights = self._cost_weights(profile)
         policy = self._unknown_policy(profile)
@@ -2110,6 +2187,60 @@ class ThoughtEngine:
             )
             break
 
+        # Log projection/conflict-resolver/prediction-hook errors per mode.
+        seen_projection_events: set[tuple[Any, ...]] = set()
+        for attempt in mode_attempts:
+            for cand_record in attempt.get("candidates", []) or []:
+                for step_record in cand_record.get("projection", []) or []:
+                    for event in step_record.get("events", []) or []:
+                        event_type = str(event.get("type", ""))
+                        if event_type not in (
+                            "projection_error",
+                            "conflict_resolver_error",
+                            "prediction_error",
+                        ):
+                            continue
+                        event_key = (
+                            attempt.get("mode"),
+                            cand_record.get("action_id"),
+                            step_record.get("step"),
+                            event_type,
+                            event.get("exception_type"),
+                            event.get("message"),
+                            event.get("rule"),
+                            event.get("reason"),
+                        )
+                        if event_key in seen_projection_events:
+                            continue
+                        seen_projection_events.add(event_key)
+                        log_discrepancy(
+                            "projection_error",
+                            "warning",
+                            expected={"projection": "success"},
+                            actual={
+                                "event_type": event_type,
+                                "mode": attempt.get("mode"),
+                                "action_id": cand_record.get("action_id"),
+                                "step": step_record.get("step"),
+                                "exception_type": event.get(
+                                    "exception_type"
+                                ),
+                                "message": event.get("message"),
+                                "rule": event.get("rule"),
+                                "reason": event.get("reason"),
+                            },
+                            context={
+                                "state_hash": before_hash,
+                                "mode": attempt.get("mode"),
+                                "action_id": cand_record.get("action_id"),
+                                "step": step_record.get("step"),
+                                "event_type": event_type,
+                                "world_state_hash": step_record.get(
+                                    "world_state_hash", ""
+                                ),
+                            },
+                        )
+
         # 8. Fail-safe if nothing works.
         if selected is None:
             if not reason:
@@ -2134,6 +2265,75 @@ class ThoughtEngine:
                 reason = (
                     f"{reason}; fail-safe: {fail_safe_result['message']}"
                 )
+            log_discrepancy(
+                "fail_safe",
+                "critical",
+                expected={"selected_action": True},
+                actual={
+                    "selected": None,
+                    "reason": reason,
+                    "budget_exhausted": budget_exhausted,
+                    "fail_safe": copy.deepcopy(fail_safe_result),
+                },
+                context={
+                    "state_hash": before_hash,
+                    "mode": world.mode,
+                    "final_mode": final_mode,
+                    "modes_tried": list(modes_to_try),
+                    "candidate_count": len(final_attempt_candidates),
+                },
+            )
+            hard_conflicts: list[dict[str, Any]] = []
+            seen_hard_conflicts: set[tuple[Any, ...]] = set()
+            for attempt in mode_attempts:
+                for cand_record in attempt.get("candidates", []) or []:
+                    for constraint in (
+                        cand_record.get("constraints", []) or []
+                    ):
+                        if not constraint.get("hard"):
+                            continue
+                        try:
+                            violation = float(
+                                constraint.get("violation", 0.0) or 0.0
+                            )
+                        except (TypeError, ValueError):
+                            violation = 1.0
+                        if violation <= 0.0:
+                            continue
+                        key = (
+                            attempt.get("mode"),
+                            cand_record.get("action_id"),
+                            constraint.get("id"),
+                            constraint.get("detail"),
+                        )
+                        if key in seen_hard_conflicts:
+                            continue
+                        seen_hard_conflicts.add(key)
+                        hard_conflicts.append(
+                            {
+                                "mode": attempt.get("mode"),
+                                "action_id": cand_record.get("action_id"),
+                                "constraint_id": constraint.get("id"),
+                                "category": constraint.get("category"),
+                                "detail": constraint.get("detail"),
+                            }
+                        )
+            if hard_conflicts:
+                log_discrepancy(
+                    "constraint_contradiction",
+                    "critical",
+                    expected={"feasible_candidate": True},
+                    actual={
+                        "selected": None,
+                        "reason": reason,
+                        "hard_violations": hard_conflicts,
+                    },
+                    context={
+                        "state_hash": before_hash,
+                        "mode": world.mode,
+                        "modes_tried": list(modes_to_try),
+                    },
+                )
 
         # 9. Build trace.
         elapsed = time.monotonic() - monotonic_start
@@ -2156,6 +2356,25 @@ class ThoughtEngine:
                     if cid and cid not in constraints_overridden:
                         constraints_overridden.append(cid)
         constraints_overridden.sort()
+        if selected is not None and constraints_overridden:
+            log_discrepancy(
+                "constraint_override",
+                "info",
+                expected={"selected_soft_constraints_satisfied": True},
+                actual={
+                    "selected": selected.action_id,
+                    "constraints_overridden": list(constraints_overridden),
+                    "total_violation": round(
+                        float(selected.total_violation), 6
+                    ),
+                    "cost": round(float(selected.cost), 6),
+                },
+                context={
+                    "state_hash": before_hash,
+                    "mode": final_mode,
+                    "action_id": selected.action_id,
+                },
+            )
 
         plugin_versions = {
             str(k): v
@@ -2215,6 +2434,7 @@ class ThoughtEngine:
             },
             budget_exhausted=budget_exhausted,
             fail_safe=fail_safe_result,
+            discrepancy_ids=list(discrepancy_ids),
             weights={
                 "salience": salience_weights,
                 "cost": cost_weights,
@@ -2356,7 +2576,6 @@ class ThoughtEngine:
                 str(k): int(v) for k, v in raw_versions.items()
             }
 
-        episode_id = f"ep_{len(self.memory.episodes) + 1:06d}"
         episode = Episode(
             id=episode_id,
             schema_version=1,
@@ -2376,7 +2595,6 @@ class ThoughtEngine:
             ),
             concept_versions=concept_versions,
             decision_trace_id=trace_id,
-            learning_weight=1.0,
         )
         self.memory.add_episode(episode)
 

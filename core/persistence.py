@@ -58,7 +58,7 @@ UNKNOWN_RECORD_TYPE = "unknown_bucket"
 GOAL_RECORD_TYPE = "goal"
 CONSTRAINT_RECORD_TYPE = "constraint"
 MODE_RECORD_TYPE = "mode"
-REJECTED_HYPOTHESIS_RECORD_TYPE = "rejected_hypothesis"
+DISCREPANCY_RECORD_TYPE = "discrepancy"
 
 # Critical files (Section 9.8): failing to load these means SAFE_MODE.
 CRITICAL_FILES = frozenset({"concepts.json", "constraints.json", "modes.json"})
@@ -469,7 +469,7 @@ def _validate_concept_record(data: Any) -> str | None:
     if status not in ("active", "provisional", "disputed", "retired"):
         return f"invalid concept status {status!r}"
     source = data.get("source", "human_taught")
-    if source not in ("human_taught", "autonomously_induced", "composed"):
+    if source not in ("human_taught", "composed"):
         return f"invalid concept source {source!r}"
     class_type = data.get("class_type", "object")
     if class_type not in ("object", "agent", "context_fact", "hazard"):
@@ -688,6 +688,7 @@ def _load_jsonl_records(
     required_fields: tuple[str, ...] = (),
     corruption_log: str | None = None,
     stats: dict[str, Any] | None = None,
+    validator: Callable[[dict[str, Any]], str | None] | None = None,
 ) -> list[dict[str, Any]]:
     if not os.path.exists(path):
         if stats is not None:
@@ -788,6 +789,18 @@ def _load_jsonl_records(
                     corruption_log=corruption_log,
                 )
                 continue
+            if validator is not None:
+                validation_error = validator(record)
+                if validation_error:
+                    corrupted += 1
+                    _quarantine(
+                        path,
+                        f"line {line_number}: {validation_error}",
+                        line=line_number,
+                        raw=line,
+                        corruption_log=corruption_log,
+                    )
+                    continue
             if len(records) >= MAX_RECORDS_PER_FILE:
                 corrupted += 1
                 _quarantine(
@@ -856,8 +869,103 @@ def load_traces(
     )
 
 
+def _validate_discrepancy_record(data: Any) -> str | None:
+    """Validate a discrepancy record's schema and enum values (Section 9.7)."""
+    from core.memory import (
+        DISCREPANCY_KINDS,
+        DISCREPANCY_RESOLUTION_KINDS,
+        DISCREPANCY_SEVERITIES,
+        DISCREPANCY_STATUSES,
+    )
+
+    if not isinstance(data, dict):
+        return "discrepancy record is not an object"
+    discrepancy_id = data.get("id")
+    if not isinstance(discrepancy_id, str) or not discrepancy_id:
+        return "discrepancy record missing non-empty 'id'"
+    domain = data.get("domain")
+    if not isinstance(domain, str) or not domain:
+        return "discrepancy record missing non-empty 'domain'"
+    kind = data.get("kind")
+    if kind not in DISCREPANCY_KINDS:
+        return f"invalid discrepancy kind {kind!r}"
+    severity = data.get("severity", "warning")
+    if severity not in DISCREPANCY_SEVERITIES:
+        return f"invalid discrepancy severity {severity!r}"
+    status = data.get("status", "open")
+    if status not in DISCREPANCY_STATUSES:
+        return f"invalid discrepancy status {status!r}"
+    version = data.get("schema_version", SCHEMA_VERSION)
+    if not isinstance(version, int) or version < 1:
+        return f"invalid discrepancy schema version {version!r}"
+    if version > SCHEMA_VERSION:
+        return (
+            f"discrepancy schema version {version} is newer than "
+            f"supported {SCHEMA_VERSION}"
+        )
+    for field_name in ("expected", "actual", "context"):
+        value = data.get(field_name)
+        if value is not None and not isinstance(value, dict):
+            return f"discrepancy {field_name!r} must be an object or null"
+    resolution = data.get("resolution")
+    if resolution is not None:
+        if not isinstance(resolution, dict):
+            return "discrepancy 'resolution' must be an object or null"
+        resolution_kind = resolution.get("kind")
+        if resolution_kind not in DISCREPANCY_RESOLUTION_KINDS:
+            return f"invalid discrepancy resolution kind {resolution_kind!r}"
+    return None
+
+
+def append_discrepancy(path: str, discrepancy: dict[str, Any]) -> None:
+    """Append one discrepancy snapshot to a JSONL file (Section 9.7).
+
+    The log is append-only. Status/resolution changes append a new full
+    snapshot carrying the same ``id``; loaders fold by id (latest wins).
+    """
+    if not isinstance(discrepancy, dict):
+        raise PersistenceError(
+            "discrepancy record must be a JSON object", path=path
+        )
+    record = dict(discrepancy)
+    record.setdefault("schema_version", SCHEMA_VERSION)
+    record.setdefault("severity", "warning")
+    record.setdefault("status", "open")
+    validation_error = _validate_discrepancy_record(record)
+    if validation_error:
+        raise PersistenceError(validation_error, path=path)
+    _append_jsonl_record(path, DISCREPANCY_RECORD_TYPE, record)
+
+
+def load_discrepancies(
+    path: str,
+    corruption_log: str | None = None,
+    stats: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Load discrepancies, folding repeated ids to the latest snapshot."""
+    raw_records = _load_jsonl_records(
+        path,
+        DISCREPANCY_RECORD_TYPE,
+        required_fields=("id", "domain", "kind"),
+        corruption_log=corruption_log,
+        stats=stats,
+        validator=_validate_discrepancy_record,
+    )
+    latest: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for record in raw_records:
+        record_id = str(record.get("id", ""))
+        if record_id not in latest:
+            order.append(record_id)
+        latest[record_id] = record
+    folded = [latest[record_id] for record_id in order]
+    if stats is not None:
+        stats["loaded"] = len(folded)
+    return folded
+
+
 # ---------------------------------------------------------------------------
-# Agents / Unknown Bucket / rejected hypotheses
+# Agents / Unknown Bucket
 # ---------------------------------------------------------------------------
 
 
@@ -1042,20 +1150,6 @@ def load_unknown_bucket(path: str) -> Any:
         for k, v in (record.get("items", {}) or {}).items()
     }
     return bucket
-
-
-def save_rejected_hypotheses(hypotheses: list[dict[str, Any]], path: str) -> None:
-    _write_json(
-        path,
-        _json_envelope(REJECTED_HYPOTHESIS_RECORD_TYPE, list(hypotheses)),
-    )
-
-
-def load_rejected_hypotheses(path: str) -> list[dict[str, Any]]:
-    payload = _load_json_object(path, critical=False)
-    return _extract_envelope_records(
-        payload, path, REJECTED_HYPOTHESIS_RECORD_TYPE, critical=False
-    )
 
 
 # ---------------------------------------------------------------------------

@@ -99,12 +99,13 @@ RAW WORLD INPUT
           │ Selected action + DecisionTrace
           ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│ BLOCK 5 — MEMORY & TEACHING   core/memory.py · core/teacher.py ·   │
-│                             core/learner.py · core/persistence.py   │
+│ BLOCK 5 — MEMORY & TEACHING   core/memory.py · core/teacher.py ·    │
+│                               core/persistence.py                   │
+│                                                                     │
 │  add_episode(episode)          → store decision                     │
 │  query_memory(seeds)           → spread activation search           │
 │  compile_rule(rule_text)       → one-shot human teaching            │
-│  learn()                       → autonomous pattern discovery       │
+│  log_discrepancy(record)       → human review / retraining log      │
 │  save_book/load_book           → persist concepts                   │
 └─────────────────────────────────────────────────────────────────────┘
           │ Episode stored
@@ -357,7 +358,6 @@ anya/
 │   ├── engine.py        Block 4 — Thought Engine
 │   ├── memory.py        Block 5 — memory + episodes
 │   ├── teacher.py       one-shot human teaching
-│   ├── learner.py       autonomous pattern discovery
 │   ├── persistence.py   save/load, safe mode
 │   ├── constraint.py    hard/soft constraint evaluation
 │   ├── mode.py          mode graph
