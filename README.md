@@ -104,7 +104,7 @@ Documentation lives under [`docs/`](docs/README.md):
 │   └── log.py            # DecisionTrace renderer
 ├── config/
 │   └── settings.py       # framework defaults
-├── tests/                # unit tests (168 tests)
+├── tests/                # unit tests (172 tests)
 └── ANYA_FOUNDATION.md    # design specification and rationale
 ```
 
@@ -167,4 +167,4 @@ See [`docs/09_quick_start.md`](docs/09_quick_start.md) for running `ThoughtEngin
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 168 tests pass on `master`.
+All 172 tests pass on `master`.

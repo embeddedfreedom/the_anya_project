@@ -89,12 +89,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    # Build the initial world. AV accepts an optional vehicles list; everything
-    # else takes no arguments.
-    if args.domain == "av":
-        world = make_world(vehicles=[{"id": "ego", "role": "ego"}])
-    else:
-        world = make_world()
+    world = make_world()
 
     engine = ThoughtEngine(
         profile,

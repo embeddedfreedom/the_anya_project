@@ -53,7 +53,7 @@
                     <ul>
                         <li>A showcase of the five-block ANYA architecture: Reader, Object Book, Thought Copy, Thought Engine, and Memory &amp; Teaching.</li>
                         <li>A deterministic sandbox with explicit object state, multi-step projection, constraints, goals, modes, and fail-safe handling.</li>
-                        <li>Four reference domains: <code>chess</code>, <code>maze</code>, <code>av</code>, and <code>tictactoe</code>.</li>
+                        <li>Four spatial reference domains: <code>chess</code>, <code>maze</code>, <code>av</code>, and <code>tictactoe</code>, plus a terrain shape-learning teaching demo.</li>
                         <li>A teaching and portfolio codebase: Python standard library first, with optional visualisers.</li>
                     </ul>
                 </div>
@@ -73,10 +73,10 @@
             <h2 class="section-title">Architecture — the five blocks</h2>
             <div class="flow">Reader → Object Book → Thought Copy → Thought Engine → DecisionTrace</div>
             <ol class="block-list">
-                <li><strong>Object Reader</strong> — turns structured or visual input into explicit objects with <code>domain_state</code>, signatures, and kinematics.</li>
+                <li><strong>Object Reader</strong> — turns structured or visual input into explicit objects with <code>domain_state</code>, signatures, <code>space</code>, and kinematics.</li>
                 <li><strong>Object Book</strong> — classical concept matching with explicit <code>MATCH</code>, <code>UNKNOWN</code>, and <code>DISPUTED</code> outcomes.</li>
                 <li><strong>Thought Copy</strong> — clones the world and projects candidate actions forward; reality is never mutated before commit.</li>
-                <li><strong>Thought Engine</strong> — evaluates goals, constraints, modes, and multi-agent projections, then selects an action, switches mode, or invokes fail-safe.</li>
+                <li><strong>Thought Engine</strong> — evaluates goals, constraints, modes, and multi-agent projections (<code>active_agent_ids()</code> / <code>predict_agent_action()</code> hooks), then selects an action, switches mode, or invokes fail-safe.</li>
                 <li><strong>Memory &amp; Teaching</strong> — episodes, one-shot rule teaching, Unknown Bucket clustering, and an append-only discrepancy log for human review.</li>
             </ol>
         </section>
@@ -111,7 +111,7 @@
                         <tr>
                             <td><strong>Qualitative spatial &amp; temporal reasoning</strong><br>RCC-8, Allen interval algebra</td>
                             <td>Spatial relations and temporal ordering.</td>
-                            <td>Implements concrete relations and temporal state progression inside the decision loop rather than solving a standalone CSP/SMT calculus.</td>
+                            <td>Implements domain-local spatial geometry, spatial constraints, and temporal state progression inside the decision loop; no standalone CSP/SMT calculus or general spatial reasoner.</td>
                         </tr>
                         <tr>
                             <td><strong>Model-predictive control</strong><br>AV and robotics stacks</td>
@@ -130,33 +130,213 @@
 
         <section class="glass-card">
             <h2 class="section-title">Reference domains</h2>
+            <p class="output-note">
+                Each card embeds a trimmed excerpt from an actual local run — a small proof
+                of the Thought Copy projection and DecisionTrace behind the selected action.
+                Each run executes a single <code>decide()</code> call from one initial state:
+                all candidates for that decision are evaluated (with horizon projections where
+                noted, e.g. chess two plies) and one action is selected. These are
+                single-decision traces, not full games or multi-turn sequences. Four domains
+                exercise spatial state or spatial relations; Terrain is static contour-shape
+                recognition and teaching, not spatial reasoning.
+            </p>
             <div class="domain-grid">
-                <div class="domain-card">
+                <div class="domain-card domain-card--wide domain-card--chess">
                     <span class="tag">full showcase</span>
                     <h3>Chess</h3>
-                    <p>FEN reader, piece objects, legal move generation, hard/soft constraints, and a <code>game_over</code> fail-safe.</p>
+                    <p>FEN reader, piece objects, explicit 8×8 board geometry (sliding rays, blocking, attack maps, check/checkmate, castling), 20 legal moves, two-ply Thought Copy projection with predicted opponent reply, hard/soft constraints, and a <code>game_over</code> fail-safe. Detailed demo: <code>domains/chess/run.py</code>.</p>
+                    <pre class="domain-output"><code>$ python3 domains/chess/run.py
+CHESS DETAIL  position, candidate ranking, and Thought Copy projection
+Starting position
+  FEN: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
+  side_to_move=white  material: white=4000 black=4000 balance=+0
+    a b c d e f g h
+  8 r n b q k b n r
+  7 p p p p p p p p
+  6 . . . . . . . .
+  5 . . . . . . . .
+  4 . . . . . . . .
+  3 . . . . . . . .
+  2 P P P P P P P P
+  1 R N B Q K B N R
+
+Candidate generation
+  generated=20 pruned=0 capped=0 retained=20
+  top 5 by (feasible, violation, cost, action_id):
+    move(b1 -&gt; c3)    cost=0.360  check=+0.050 material=+0.000 safety=-0.050 positional=-0.140
+    move(d2 -&gt; d4)    cost=0.360  check=+0.050 material=+0.000 safety=-0.050 positional=-0.140
+    move(g1 -&gt; f3)    cost=0.360  check=+0.050 material=+0.000 safety=-0.050 positional=-0.140
+    move(e2 -&gt; e4)    cost=0.380  check=+0.050 material=+0.000 safety=-0.050 positional=-0.120
+    move(b1 -&gt; a3)    cost=0.400  check=+0.050 material=+0.000 safety=-0.050 positional=-0.100
+  tie at best cost=0.360 (3 candidates); action_id tie-break -&gt; move(b1 -&gt; c3)
+
+Selected candidate
+<span class="trace-selected">  action_id: move(b1 -&gt; c3)  piece=N color=white from=b1 to=c3</span>
+  feasible=True  violation=0.000000  cost=0.360000
+  cost components: check=+0.050 material=+0.000 safety=-0.050 positional=-0.140
+  selection_key: (0, 0.0, 0.36, 'move(b1 -&gt; c3)')
+
+Thought Copy projection  steps=2  budget_projections=20
+  step 1  agent_white  move(b1 -&gt; c3)    basis=self           confidence=1.00
+          world_state_hash=b11f65543ebed461
+  step 2  agent_black  move(a7 -&gt; a5)    basis=domain_policy  confidence=0.90
+          world_state_hash=5f5b576ad1c97926
+
+Projected position after 2 plies (side_to_move=white, fullmove=2)
+    a b c d e f g h
+  8 r n b q k b n r
+  7 . p p p p p p p
+  6 . . . . . . . .
+  5 p . . . . . . .
+  4 . . . . . . . .
+  3 . . N . . . . .
+  2 P P P P P P P P
+  1 R . B Q K B N R
+  FEN: rnbqkbnr/1ppppppp/8/p7/8/2N5/PPPPPPPP/R1BQKBNR w KQkq a6 0 2</code></pre>
                 </div>
                 <div class="domain-card">
                     <span class="tag">full showcase</span>
                     <h3>Maze</h3>
-                    <p>Grid reader, wall/exit/agent objects, BFS path distance, <code>explore</code> mode, and a <code>freeze_at_position</code> fail-safe.</p>
+                    <p>Grid reader, wall/exit/agent objects, spatial topology and BFS distance to the exit evaluated on each projected move, <code>explore</code> mode, and a <code>freeze_at_position</code> fail-safe.</p>
+                    <pre class="domain-output"><code>$ python3 run_domain.py maze
+Goal: reach the exit
+Working memory (7): wall_0_0, wall_0_1, wall_1_0, wall_0_2, wall_2_0, wall_2_2, agent_0
+Snapshot: maze_0:863362c55fd59b90
+Unknown policy: strict
+
+Candidates in explore mode:
+  move_down  FEASIBLE  soft: navigation: shortest-path distance to exit = 14; soft: navigation: step cost cost=0.111
+  move_left  FEASIBLE  soft: navigation: shortest-path distance to exit = 16; soft: navigation: step cost cost=0.123
+  stop       FEASIBLE  soft: navigation: shortest-path distance to exit = 15; soft: navigation: step cost cost=0.117
+
+<span class="trace-selected">SELECTED: move_down  (mode=explore)</span>
+  reason: selected move_down in explore mode (violation=0.053926, cost=0.110992)
+Budget: projections=3 elapsed_ms=12.432 exhausted=False
+Final mode: explore</code></pre>
                 </div>
                 <div class="domain-card">
                     <span class="tag">reference profile</span>
                     <h3>Autonomous Vehicle</h3>
-                    <p>Simple ego-vehicle scene with collision, speed-limit, traffic-light, and comfort constraints.</p>
+                    <p>2D scene with ego, moving lead vehicle, pedestrian, red light, and destination; collision, speed-limit, traffic-light, and goal-distance constraints evaluated on projected ego and predicted lead positions.</p>
+                    <pre class="domain-output"><code>$ python3 run_domain.py av
+Goal: reach destination safely
+Working memory (4): ego, lead, ped_1, tl_1
+Snapshot: world_0:316871fce939cd3e
+Unknown policy: cautious
+
+Candidates in normal mode:
+  continue(ego)              REJECTED  safety: collision with lead at distance 1.90m (margin 2.0m); safety: red traffic light tl_1 at distance 3.70m (must stop) cost=0.738
+  mode_switch(ego-&gt;cautious) FEASIBLE  soft: navigation: goal distance 20.00m cost=0.768
+  rotate_left(ego)           FEASIBLE  soft: navigation: goal distance 20.00m cost=0.768
+  rotate_right(ego)          FEASIBLE  soft: navigation: goal distance 20.00m cost=0.768
+  stop(ego)                  FEASIBLE  soft: navigation: goal distance 20.00m cost=0.750
+
+<span class="trace-selected">SELECTED: stop(ego)  (mode=normal)</span>
+  reason: selected stop(ego) in normal mode (violation=0.000000, cost=0.750000)
+Budget: projections=5 elapsed_ms=2.584 exhausted=False
+Final mode: normal</code></pre>
                 </div>
                 <div class="domain-card">
                     <span class="tag">reference profile</span>
                     <h3>Tic-Tac-Toe</h3>
-                    <p>Lightweight turn-based profile demonstrating the same core blocks in a minimal game domain.</p>
+                    <p>Minimal spatial layout — 3×3 cell positions and winning-line patterns — demonstrating the same core blocks in a lightweight turn-based profile.</p>
+                    <pre class="domain-output"><code>$ python3 run_domain.py tictactoe
+Goal: get three marks in a row
+Working memory (7): cell_1, cell_2, cell_3, cell_4, cell_5, cell_6, cell_7
+Snapshot: world_0:bf955cfa545a4bc7
+Unknown policy: strict
+
+Candidates in normal mode:
+  move(X -&gt; 1)  FEASIBLE  ok cost=0.200
+  move(X -&gt; 2)  FEASIBLE  ok cost=0.300
+  move(X -&gt; 3)  FEASIBLE  ok cost=0.200
+  move(X -&gt; 4)  FEASIBLE  ok cost=0.300
+  move(X -&gt; 5)  FEASIBLE  ok cost=0.100
+  move(X -&gt; 6)  FEASIBLE  ok cost=0.300
+  move(X -&gt; 7)  FEASIBLE  ok cost=0.200
+  move(X -&gt; 8)  FEASIBLE  ok cost=0.300
+  move(X -&gt; 9)  FEASIBLE  ok cost=0.200
+
+<span class="trace-selected">SELECTED: move(X -&gt; 5)  (mode=normal)</span>
+  reason: selected move(X -&gt; 5) in normal mode (violation=0.000000, cost=0.100000)
+Budget: projections=9 elapsed_ms=7.729 exhausted=False
+Final mode: normal</code></pre>
+                </div>
+                <div class="domain-card domain-card--wide">
+                    <span class="tag">teaching demo</span>
+                    <h3>Terrain</h3>
+                    <p>Static contour-shape recognition (not spatial reasoning): classical shape signatures, Unknown Bucket clustering, and one-shot human teaching (<code>demos/terrain_bucket_demo.py</code>). One mountain example becomes a reusable concept.</p>
+                    <pre class="domain-output"><code>$ python3 demos/terrain_bucket_demo.py
+Step 1 — Extract classical shape signatures
+    mountain   type=mountain aspect=1.286 shape_valid=True
+    hill       type=hill     aspect=0.095 shape_valid=True
+    plain      type=plain    aspect=0.067 shape_valid=True
+    sea        type=sea      aspect=0.017 shape_valid=True
+
+Step 2 — Classify against empty Object Book
+    mountain   -&gt; UNKNOWN
+    hill       -&gt; UNKNOWN
+    plain      -&gt; UNKNOWN
+    sea        -&gt; UNKNOWN
+  All UNKNOWN -&gt; enter Unknown Bucket.
+
+Step 3 — Unknown Bucket clustering
+    mountain   -&gt; cluster cluster_0001 (count=1, status=collecting)
+    hill       -&gt; cluster cluster_0001 (count=2, status=collecting)
+    plain      -&gt; cluster cluster_0001 (count=3, status=ready)
+    sea        -&gt; cluster cluster_0001 (count=4, status=ready)
+  Active clusters:
+    Cluster cluster_0001: count=4, variance=0.0102, types=['mountain', 'hill', 'plain', 'sea']
+
+Step 4 — One-shot teaching: create 'mountain' concept
+    concept mountain:
+      when has_property(terrain_type, mountain)
+  Concept 'mountain' created (status=active, version=1)
+
+Step 5 — Recognition: does ANYA spot a mountain?
+    hill       type=hill     -&gt; UNKNOWN    None       conf=0.0000
+    mountain   type=mountain -&gt; MATCH      mountain   conf=1.0000 &gt;&gt;&gt; MOUNTAIN
+    plain      type=plain    -&gt; UNKNOWN    None       conf=0.0000
+    sea        type=sea      -&gt; UNKNOWN    None       conf=0.0000
+
+Step 6 — Generalization: new drawings never seen before
+    new_mountain   type=mountain -&gt; MATCH      mountain   conf=0.8502 &gt;&gt;&gt; RECOGNIZED AS MOUNTAIN
+    new_hill       type=hill     -&gt; UNKNOWN    None       conf=0.0000
+    new_plain      type=plain    -&gt; UNKNOWN    None       conf=0.0000
+    new_sea        type=sea      -&gt; UNKNOWN    None       conf=0.0000
+
+<span class="trace-selected">Summary: one teaching rule generalizes to unseen mountain drawings.</span></code></pre>
                 </div>
             </div>
+        </section>
+
+        <section class="glass-card">
+            <h2 class="section-title">Spatial reasoning scope</h2>
             <p>
-                The terrain demo (<code>demos/terrain_bucket_demo.py</code>) shows classical shape
-                signatures, Unknown Bucket clustering, and one-shot human teaching: one mountain
-                example becomes a reusable concept that recognizes new mountain shapes.
+                Spatial reasoning in ANYA is concrete and domain-local. Spatial state lives in
+                <code>Object.space</code> and <code>Object.kinematics</code>; each profile supplies
+                its own geometry, candidate generation, and constraints over projected Thought
+                Copies. There is no core geometry kernel, pathfinder, or general spatial calculus.
             </p>
+            <div class="split">
+                <div>
+                    <h3>Demonstrated in reference domains</h3>
+                    <ul>
+                        <li><strong>Chess</strong> — board coordinates, sliding rays, blocking, attack maps, check/checkmate, castling and en-passant geometry.</li>
+                        <li><strong>Maze</strong> — grid positions, walls, bounds, and BFS distance to the exit evaluated on each projected move.</li>
+                        <li><strong>AV</strong> — projected ego and predicted moving lead positions, collision distance, red-light stop zone, and goal distance.</li>
+                        <li><strong>Tic-Tac-Toe</strong> — minimal 3×3 cell layout and winning-line pattern geometry.</li>
+                    </ul>
+                </div>
+                <div>
+                    <h3>Core primitives and limits</h3>
+                    <ul>
+                        <li><strong>Used</strong> — deep-copied world state with time metadata, forward projection of candidate actions, <code>active_agent_ids()</code> / <code>predict_agent_action()</code> hooks, and classical contour/movement signature extraction.</li>
+                        <li><strong>Present but not wired</strong> — <code>derive_relations()</code> spatial relation predicates, <code>Tracker</code> tracking, and generic kinematic projection helpers; not yet called by the engine or reference runs.</li>
+                        <li><strong>Not spatial reasoning</strong> — Terrain extracts contour shape signatures for classification and teaching; it does not reason about object relations, navigation, or motion.</li>
+                    </ul>
+                </div>
+            </div>
         </section>
 
         <section class="glass-card">
@@ -193,7 +373,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
 # One-shot terrain teaching demo
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/terrain_bucket_demo.py
 
-# Full unit test suite (168 tests)
+# Full unit test suite (172 tests)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t . -q</code></pre>
             <p class="source-line">
                 Source &amp; docs:

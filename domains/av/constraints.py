@@ -68,86 +68,119 @@ def evaluate_candidate(
     candidate: dict[str, Any],
     mode: str,
 ) -> dict[str, Any]:
-    """Check a post-move projected state against AV constraints."""
+    """Check a post-move projected state against AV constraints.
+
+    Spatial checks use projected positions: the ego after its candidate
+    action and other moving vehicles after their predicted step.  Stopping
+    near a red light is allowed; proceeding through its stop zone is not.
+    """
     hard: list[str] = []
     soft: list[str] = []
-    soft_score = 0.0
 
     # --- Identify ego vehicle ---
-    ego_id = projected.context.get("ego_id", "ego")
+    ctx = projected.context or {}
+    ego_id = ctx.get("ego_id", "ego")
     ego = projected.objects.get(ego_id)
     if ego is None:
         hard.append("safety: ego vehicle not found")
         return {"feasible": False, "hard_violations": hard,
-                "soft_violations": soft, "soft_score": soft_score}
+                "soft_violations": soft, "total_violation": 1.0,
+                "cost": 1.0}
 
     ego_pos = ego.space.get("position") if ego.space else None
     if ego_pos is None:
         hard.append("safety: ego position unknown")
         return {"feasible": False, "hard_violations": hard,
-                "soft_violations": soft, "soft_score": soft_score}
+                "soft_violations": soft, "total_violation": 1.0,
+                "cost": 1.0}
+    ego_xy = (float(ego_pos[0]), float(ego_pos[1]))
+
+    ego_speed = 0.0
+    if ego.kinematics:
+        ego_speed = speed_magnitude(
+            ego.kinematics.get("velocity", (0.0, 0.0))
+        )
 
     # --- Speed limit check ---
-    speed_limit = ego.domain_state.get("speed_limit", 30.0)
-    if ego.kinematics:
-        speed = speed_magnitude(ego.kinematics.get("velocity", (0.0, 0.0)))
-        if speed > speed_limit:
-            hard.append(
-                f"safety: speed {speed:.1f} exceeds limit {speed_limit:.1f}"
-            )
+    speed_limit = float(ego.domain_state.get("speed_limit", 30.0) or 30.0)
+    if ego_speed > speed_limit:
+        hard.append(
+            f"safety: speed {ego_speed:.1f} exceeds limit {speed_limit:.1f}"
+        )
 
-    # --- Collision avoidance: ego vs other objects ---
-    for oid, obj in projected.objects.items():
+    # --- Collision avoidance: ego vs other objects (projected positions) ---
+    for oid in sorted(projected.objects):
         if oid == ego_id:
             continue
+        obj = projected.objects[oid]
         pos = obj.space.get("position") if obj.space else None
         if pos is None:
             continue
-        dist = distance_between(ego_pos, pos)
+        obj_xy = (float(pos[0]), float(pos[1]))
+        dist = distance_between(ego_xy, obj_xy)
         if dist < COLLISION_MARGIN:
             hard.append(
                 f"safety: collision with {oid} at distance {dist:.2f}m "
                 f"(margin {COLLISION_MARGIN}m)"
             )
 
-    # --- Traffic light: must stop at red ---
-    # A traffic light applies if the ego is within 5m of it.
+    # --- Traffic light: proceeding through a red light zone is forbidden.
+    # A stopped or in-place candidate inside the zone remains feasible.
+    action = str(candidate.get("action", ""))
     TRAFFIC_LIGHT_RADIUS = 5.0
-    for oid, obj in projected.objects.items():
+    for oid in sorted(projected.objects):
+        obj = projected.objects[oid]
         if obj.class_name != "traffic_light":
             continue
         light_pos = obj.space.get("position") if obj.space else None
         if light_pos is None:
             continue
-        dist = distance_between(ego_pos, light_pos)
-        if dist < TRAFFIC_LIGHT_RADIUS:
-            light_state = obj.domain_state.get("state", "red")
-            if light_state == "red":
-                hard.append(
-                    f"safety: red traffic light {oid} at distance {dist:.2f}m"
-                )
-            elif light_state == "yellow":
-                soft.append(
-                    f"comfort: yellow traffic light {oid} at distance {dist:.2f}m"
-                )
-                soft_score += 0.2
+        light_xy = (float(light_pos[0]), float(light_pos[1]))
+        dist = distance_between(ego_xy, light_xy)
+        if dist >= TRAFFIC_LIGHT_RADIUS:
+            continue
+        light_state = obj.domain_state.get("state", "red")
+        if light_state == "red" and action == "move" and ego_speed > 1e-9:
+            hard.append(
+                f"safety: red traffic light {oid} at distance {dist:.2f}m "
+                f"(must stop)"
+            )
+        elif light_state == "yellow" and action == "move" and ego_speed > 1e-9:
+            soft.append(
+                f"comfort: yellow traffic light {oid} at distance {dist:.2f}m"
+            )
 
-    # --- Comfort: penalize high acceleration / lateral movement ---
-    if ego.kinematics:
-        speed = speed_magnitude(ego.kinematics.get("velocity", (0.0, 0.0)))
-        # Comfort penalty scales with speed squared (kinetic energy proxy).
-        comfort_penalty = min(1.0, (speed / speed_limit) ** 2) * 0.3
-        if comfort_penalty > 0.05:
-            soft.append(f"comfort: high speed {speed:.1f}m/s")
-            soft_score += comfort_penalty
+    # --- Goal progress: distance from projected ego position to destination ---
+    progress_ratio = 0.0
+    destination = ctx.get("destination")
+    if isinstance(destination, (list, tuple)) and len(destination) >= 2:
+        dest_xy = (float(destination[0]), float(destination[1]))
+        remaining = distance_between(ego_xy, dest_xy)
+        initial = float(ctx.get("initial_goal_distance", 20.0) or 20.0)
+        progress_ratio = max(0.0, min(1.0, remaining / max(initial, 1.0)))
+        soft.append(f"navigation: goal distance {remaining:.2f}m")
+
+    # --- Comfort: kinetic-energy proxy based on projected speed ---
+    comfort_ratio = 0.0
+    if speed_limit > 0.0:
+        comfort_ratio = max(0.0, min(1.0, (ego_speed / speed_limit) ** 2))
+    if comfort_ratio > 0.25:
+        soft.append(f"comfort: high speed {ego_speed:.1f}m/s")
+
+    progress_cost = 0.75 * progress_ratio
+    comfort_cost = 0.25 * comfort_ratio
+    cost = round(min(1.0, progress_cost + comfort_cost), 6)
 
     feasible = len(hard) == 0
     return {
         "feasible": feasible,
         "hard_violations": hard,
         "soft_violations": soft,
-        "soft_score": min(1.0, soft_score),
+        "soft_score": cost,
         "total_violation": 0.0 if feasible else 1.0,
-        "cost": round(min(1.0, soft_score), 6),
-        "cost_breakdown": {"comfort": round(min(1.0, soft_score), 6)},
+        "cost": cost,
+        "cost_breakdown": {
+            "goal_distance": round(progress_cost, 6),
+            "comfort": round(comfort_cost, 6),
+        },
     }

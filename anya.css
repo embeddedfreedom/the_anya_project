@@ -270,6 +270,40 @@ td strong { color: #000; }
 
 .domain-card code { font-size: 0.8rem; }
 
+.domain-card--wide { grid-column: 1 / -1; }
+
+.output-note {
+    font-size: 0.85rem;
+    font-style: italic;
+    color: #475569;
+    margin: 0 0 4px;
+}
+
+.domain-card .domain-output {
+    margin: 14px 0 0;
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-size: 0.7rem;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.domain-card .domain-output code {
+    font-size: inherit;
+    white-space: inherit;
+}
+
+.trace-selected {
+    color: #7fd3ea;
+    font-weight: 700;
+}
+
+.domain-card--chess .domain-output {
+    font-size: 0.78rem;
+    line-height: 1.6;
+}
+
 /* Code */
 
 code {

@@ -42,25 +42,9 @@ from trace.log import print_trace
 
 
 def main() -> None:
-    # Default scene: ego vehicle approaching an intersection with a red
-    # light, a lead vehicle ahead, and a pedestrian near the curb.
-    world = make_world(
-        vehicles=[
-            {"id": "ego", "role": "ego", "position": [0.0, 0.0],
-             "velocity": [12.0, 0.0], "speed_limit": 30.0},
-            {"id": "lead", "role": "vehicle", "position": [8.0, 0.0],
-             "velocity": [10.0, 0.0], "speed_limit": 30.0},
-            {"id": "ped_1", "role": "pedestrian", "position": [6.0, 3.0],
-             "velocity": [0.0, 0.0]},
-        ],
-        pedestrians=[
-            {"id": "ped_1", "position": [6.0, 3.0]},
-        ],
-        traffic_lights=[
-            {"id": "tl_1", "position": [10.0, 0.0], "state": "red"},
-        ],
-        ego_id="ego",
-    )
+    # Default scene: ego approaching a red light behind a moving lead
+    # vehicle, with a pedestrian near the curb and a destination ahead.
+    world = make_world()
     engine = ThoughtEngine(
         PROFILE, MemorySystem(), EngineConfig(horizon=2, max_projections=200)
     )

@@ -668,4 +668,4 @@ by walls (fail-safe freezes it).
 
 - Code: `domains/maze/` on `master` (pulled from the `maze` branch).
 - Optional visualizer: `visualize_maze.py` (PySide6 + PyGame GUI).
-- Tests: `tests/domains/test_maze.py` and `tests/test_maze.py` (168 total tests pass on `master`).
+- Tests: `tests/domains/test_maze.py` and `tests/test_maze.py` (172 total tests pass on `master`).

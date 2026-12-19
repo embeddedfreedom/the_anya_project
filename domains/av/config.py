@@ -25,7 +25,11 @@ from core.book import ObjectBook
 from core.copy import WorldState
 from core.goal import Goal
 from core.profile import ActionSchema, DomainProfile, SignatureChannel
-from domains.av.actions import apply_candidate, generate_candidates
+from domains.av.actions import (
+    apply_candidate,
+    distance_between,
+    generate_candidates,
+)
 from domains.av.constraints import CONSTRAINTS, evaluate_candidate
 from domains.av.fail_safe import controlled_stop
 from domains.av.modes import MODES, fallback_modes
@@ -42,23 +46,26 @@ def make_world(
     pedestrians: list[dict[str, Any]] | None = None,
     traffic_lights: list[dict[str, Any]] | None = None,
     ego_id: str = "ego",
+    destination: list[float] | None = None,
 ) -> WorldState:
     reader = AVReader()
     # Provide a sensible default scene when no arguments are given:
-    # ego vehicle approaching an intersection with a red light,
-    # a lead vehicle ahead, and a pedestrian near the curb.
+    # ego approaching a red light behind a slower lead vehicle, with a
+    # pedestrian near the curb and a destination 20 m ahead.  The default
+    # step (dt = 0.1 s) projects the ego into the lead vehicle's future
+    # position and inside the red-light stop zone.
     if vehicles is None and pedestrians is None and traffic_lights is None:
         vehicles = [
             {"id": "ego", "role": "ego", "position": [0.0, 0.0],
-             "velocity": [12.0, 0.0], "speed_limit": 30.0},
-            {"id": "lead", "role": "vehicle", "position": [8.0, 0.0],
-             "velocity": [10.0, 0.0], "speed_limit": 30.0},
+             "velocity": [8.0, 0.0], "speed_limit": 30.0},
+            {"id": "lead", "role": "vehicle", "position": [2.3, 0.0],
+             "velocity": [4.0, 0.0], "speed_limit": 30.0},
         ]
         pedestrians = [
-            {"id": "ped_1", "position": [6.0, 3.0]},
+            {"id": "ped_1", "position": [4.0, 3.0]},
         ]
         traffic_lights = [
-            {"id": "tl_1", "position": [10.0, 0.0], "state": "red"},
+            {"id": "tl_1", "position": [4.5, 0.0], "state": "red"},
         ]
         raw_input = {
             "vehicles": vehicles,
@@ -75,6 +82,26 @@ def make_world(
             }
     result = reader.read(raw_input, {})
     objects = {obj.id: obj for obj in result.objects}
+    dest = (
+        [float(destination[0]), float(destination[1])]
+        if destination is not None
+        else [20.0, 0.0]
+    )
+    ego_object = objects.get(ego_id)
+    initial_goal_distance = 20.0
+    if (
+        ego_object is not None
+        and ego_object.space
+        and ego_object.space.get("position") is not None
+    ):
+        ego_pos = ego_object.space["position"]
+        initial_goal_distance = max(
+            1.0,
+            distance_between(
+                (float(ego_pos[0]), float(ego_pos[1])),
+                (dest[0], dest[1]),
+            ),
+        )
     return WorldState(
         world_id="world_0",
         parent_world_id=None,
@@ -88,7 +115,10 @@ def make_world(
         agents={},
         context={
             "ego_id": ego_id,
+            "agent_id": f"agent_{ego_id}",
             "speed_limit": 30.0,
+            "destination": dest,
+            "initial_goal_distance": initial_goal_distance,
             "reader_errors": result.errors,
         },
         goals=[
@@ -220,6 +250,67 @@ class AVProfile(DomainProfile):
 
     def apply_candidate(self, world: WorldState, candidate: dict[str, Any]) -> None:
         apply_candidate(world, candidate)
+
+    def active_agent_ids(self, world: WorldState) -> list[str]:
+        """Ego plus other moving vehicles for the next projected step."""
+        ego_id = (world.context or {}).get("ego_id", "ego")
+        active: list[str] = []
+        ego = world.objects.get(ego_id)
+        if ego is not None and ego.agent_id:
+            active.append(ego.agent_id)
+        for oid in sorted(world.objects):
+            if oid == ego_id:
+                continue
+            obj = world.objects[oid]
+            if obj.class_name != "vehicle":
+                continue
+            velocity = (obj.kinematics or {}).get("velocity", (0.0, 0.0))
+            try:
+                moving = (
+                    abs(float(velocity[0])) > 1e-9
+                    or abs(float(velocity[1])) > 1e-9
+                )
+            except (TypeError, ValueError, IndexError):
+                moving = False
+            if not moving:
+                continue
+            agent = obj.agent_id or f"agent_{oid}"
+            if agent not in active:
+                active.append(agent)
+        return active
+
+    def predict_agent_action(
+        self, world: WorldState, agent_id: str
+    ) -> dict[str, Any] | None:
+        """Project a moving non-ego vehicle forward at constant velocity."""
+        ego_id = (world.context or {}).get("ego_id", "ego")
+        for oid in sorted(world.objects):
+            if oid == ego_id:
+                continue
+            obj = world.objects[oid]
+            if obj.class_name != "vehicle":
+                continue
+            if (obj.agent_id or f"agent_{oid}") != agent_id:
+                continue
+            velocity = (obj.kinematics or {}).get("velocity", (0.0, 0.0))
+            try:
+                moving = (
+                    abs(float(velocity[0])) > 1e-9
+                    or abs(float(velocity[1])) > 1e-9
+                )
+            except (TypeError, ValueError, IndexError):
+                moving = False
+            if not moving:
+                return None
+            return {
+                "action_id": f"continue({oid})",
+                "action": "move",
+                "vehicle_id": oid,
+                "agent_id": agent_id,
+                "basis": "constant_velocity",
+                "confidence": 0.85,
+            }
+        return None
 
     def invoke_fail_safe(self, world: WorldState) -> dict[str, Any]:
         return controlled_stop(world)
