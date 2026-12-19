@@ -351,6 +351,42 @@ pre code {
 
 .source-line a { color: #7fd3ea; }
 
+/* XP Style Deep Green 3D Square Button */
+
+.github-btn {
+    display: inline-block;
+    padding: 8px 16px;
+    margin-top: 30px;
+    font-family: 'Inter', sans-serif;
+    font-weight: 800;
+    font-size: 0.85rem;
+    color: #ffffff;
+    text-decoration: none;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    border-radius: 4px;
+    border: 1px solid #1a5a1a;
+    background: linear-gradient(to bottom, #4db54d 0%, #389c38 10%, #2d832d 45%, #1e6b1e 50%, #145a14 100%);
+    box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.6), 0 4px 6px rgba(0, 0, 0, 0.3), 0 2px 0 #0d3d0d;
+    transition: all 0.15s ease;
+    position: relative;
+    overflow: hidden;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+    box-sizing: border-box;
+}
+
+.github-btn:hover {
+    background: linear-gradient(to bottom, #5ed05e 0%, #45af45 10%, #379737 45%, #287e28 50%, #1a6b1a 100%);
+    transform: translateY(-1px);
+    box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.7), 0 6px 12px rgba(0, 0, 0, 0.4), 0 2px 0 #0d3d0d;
+}
+
+.github-btn:active {
+    transform: translateY(2px);
+    box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.5), 0 0px 0 transparent;
+    background: #145a14;
+}
+
 /* Footer */
 
 footer {
@@ -379,6 +415,7 @@ footer {
     .glass-card { padding: 20px; }
     .split { grid-template-columns: 1fr; gap: 20px; }
     .domain-grid { grid-template-columns: 1fr; }
+    .github-btn { width: 100%; text-align: center; padding: 14px 20px; }
 }
 
 @media (max-width: 640px) {
