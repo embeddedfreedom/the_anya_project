@@ -198,6 +198,26 @@ main {
 
 .block-list strong { color: #000; }
 
+/* Architecture diagram */
+
+.diagram { margin: 22px 0; }
+
+.diagram img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 12px;
+    border: 1px solid rgba(15, 23, 42, 0.1);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
+}
+
+.diagram figcaption {
+    margin-top: 8px;
+    font-size: 0.8rem;
+    color: #475569;
+    text-align: center;
+}
+
 /* Comparison table */
 
 .table-wrap { overflow-x: auto; margin: 18px 0 22px; }
