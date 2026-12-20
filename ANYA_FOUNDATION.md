@@ -3,6 +3,7 @@
 > it under the terms of the GNU General Public License as published by
 > the Free Software Foundation, either version 3 of the License, or
 > (at your option) any later version.
+
 # ANYA Foundation Specification
 
 **Version:** 2.0 — gap-closure revision  
@@ -43,34 +44,34 @@ The five core blocks never contain chess, maze, tic-tac-toe, or vehicle-specific
 
 ### 1.2 Hard constraints
 
-| Constraint | Meaning |
-|---|---|
-| **No neural networks** | No CNN, RNN, transformer, MLP, autoencoder, or any learned network. No pretrained weights. |
-| **No LLMs** | No API calls to language models. No text generation as a reasoning step. |
-| **No learned embeddings** | No vector spaces trained by gradient descent or contrastive objectives. |
-| **No gradient-based training** | No backpropagation, no reinforcement-learning policy gradients. |
-| **Classical recognition only** | Every signature channel uses declared classical transforms. The visual profile uses Fourier descriptors, moments, Hough transforms, curvature, finite differences, smoothing, and Kalman-style residuals. |
-| **Objects travel with thought** | Every thought operates on explicit object records with state, location, progression, relations, and constraints. |
-| **Spatiotemporal reasoning** | Every decision is projected through the domain's state space and progression; a static snapshot is never enough. |
-| **Multi-agent world** | Many independent actors may move at once. The system does not assume a single opponent. |
-| **One-shot teaching** | One human explanation of one instance must create a reusable concept. |
-| **Unknown Bucket** | Unrecognized objects are clustered, never discarded. One explanation generalizes to the cluster. |
-| **Explainable by default** | Every decision, rejection, abandonment, and fail-safe emits a structured trace. |
-| **Python** | The implementation language is Python for university compatibility. |
+| Constraint                      | Meaning                                                                                                                                                                                                   |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **No neural networks**          | No CNN, RNN, transformer, MLP, autoencoder, or any learned network. No pretrained weights.                                                                                                                |
+| **No LLMs**                     | No API calls to language models. No text generation as a reasoning step.                                                                                                                                  |
+| **No learned embeddings**       | No vector spaces trained by gradient descent or contrastive objectives.                                                                                                                                   |
+| **No gradient-based training**  | No backpropagation, no reinforcement-learning policy gradients.                                                                                                                                           |
+| **Classical recognition only**  | Every signature channel uses declared classical transforms. The visual profile uses Fourier descriptors, moments, Hough transforms, curvature, finite differences, smoothing, and Kalman-style residuals. |
+| **Objects travel with thought** | Every thought operates on explicit object records with state, location, progression, relations, and constraints.                                                                                          |
+| **Spatiotemporal reasoning**    | Every decision is projected through the domain's state space and progression; a static snapshot is never enough.                                                                                          |
+| **Multi-agent world**           | Many independent actors may move at once. The system does not assume a single opponent.                                                                                                                   |
+| **One-shot teaching**           | One human explanation of one instance must create a reusable concept.                                                                                                                                     |
+| **Unknown Bucket**              | Unrecognized objects are clustered, never discarded. One explanation generalizes to the cluster.                                                                                                          |
+| **Explainable by default**      | Every decision, rejection, abandonment, and fail-safe emits a structured trace.                                                                                                                           |
+| **Python**                      | The implementation language is Python for university compatibility.                                                                                                                                       |
 
 ### 1.3 Hard rule — ANYA is not traditional AI
 
 ANYA is **not** a traditional AI system and must never be implemented as one. The following are **forbidden** in any core block, domain profile, or extension:
 
-| Forbidden approach | Reason |
-|---|---|
-| **Alpha-beta search / minimax** | Brute-force game-tree search is chess-engine thinking, not ANYA thinking. The Thought Engine projects candidates onto Thought Copies and evaluates constraints; it does not exhaustively search game trees. |
-| **Transposition tables** | Position hashing for search-node deduplication is an engine optimization, not a cognitive primitive. |
-| **Null-move pruning / late move reductions** | Move-ordering heuristics from chess engines are not part of ANYA's decision cycle. |
-| **Opening books** | Precomputed move libraries are domain lookups, not recognition or reasoning. |
-| **Endgame tablebases** | Precomputed perfect-play databases are not allowed; the system must reason from objects, constraints, and goals. |
-| **Evaluation functions tuned by self-play** | Grandmaster-style positional scoring learned from millions of self-play games is forbidden. |
-| **Engine-style "think-time" search budgets** | Iterative deepening within a fixed node budget is a chess-engine paradigm. ANYA uses think-time budgets for traceability and safety, not for search-depth races. |
+| Forbidden approach                           | Reason                                                                                                                                                                                                      |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Alpha-beta search / minimax**              | Brute-force game-tree search is chess-engine thinking, not ANYA thinking. The Thought Engine projects candidates onto Thought Copies and evaluates constraints; it does not exhaustively search game trees. |
+| **Transposition tables**                     | Position hashing for search-node deduplication is an engine optimization, not a cognitive primitive.                                                                                                        |
+| **Null-move pruning / late move reductions** | Move-ordering heuristics from chess engines are not part of ANYA's decision cycle.                                                                                                                          |
+| **Opening books**                            | Precomputed move libraries are domain lookups, not recognition or reasoning.                                                                                                                                |
+| **Endgame tablebases**                       | Precomputed perfect-play databases are not allowed; the system must reason from objects, constraints, and goals.                                                                                            |
+| **Evaluation functions tuned by self-play**  | Grandmaster-style positional scoring learned from millions of self-play games is forbidden.                                                                                                                 |
+| **Engine-style "think-time" search budgets** | Iterative deepening within a fixed node budget is a chess-engine paradigm. ANYA uses think-time budgets for traceability and safety, not for search-depth races.                                            |
 
 ANYA thinks through **recognition → scene model → mental simulation on Thought Copies → constraint and goal evaluation → mode abandonment → fail-safe → explainable trace**. Any proposal to add search depth, pruning, tables, books, or learned evaluation is a violation of this architecture and must be rejected.
 
@@ -112,29 +113,29 @@ If ANYA sees something it does not recognize, the object enters the **Unknown Bu
 
 ## 3. Design Principles
 
-| Principle | Operational meaning |
-|---|---|
-| **Objects first** | The atomic unit of knowledge is an object record, not a feature vector or a token. |
-| **Explicit evidence** | Every prediction is a lookup over explicit records or a declared classical formula. Counts are evidence, not a hidden model. |
-| **Multi-agent world** | All independent actors are tracked and projected; the ego is not the only mover. |
-| **Spatiotemporal** | Every object has a location/state, signatures, a progression, and a direction of change in the domain's state space. |
-| **Copy before commit** | No action touches reality until it has been tested on a Thought Copy. |
-| **Associative and projected** | One thought invokes related memories; actions are projected N steps ahead with all agents moving. |
-| **Context changes goals** | External facts can inject constraints and goals and invalidate a plan mid-thought. |
-| **Constraints override efficiency** | A high-weight constraint can reject the fastest legal route. |
-| **Plan abandonment** | The system can discard the current plan tree and choose a different action or mode. |
-| **Explainable by default** | Every decision, rejection, abandonment, and fail-safe emits a structured trace. |
-| **One-shot teaching** | A single human explanation creates a reusable concept. |
-| **Human-in-the-loop retraining** | Mistakes are logged as discrepancies; a human reviews them and edits domain code or teaches concepts. |
-| **Bounded domain, unbounded knowledge** | The world is bounded; the concept library is not. |
-| **No black boxes** | If the reason for a decision cannot be printed, the system is wrong. |
-| **Modality-agnostic perception** | Visual, audio, symbolic, numeric, structured, graph, and event readers — all through one plugin contract. |
-| **Classical recognition only** | All channels use declared classical transforms and geometry; the visual profile covers shape, movement, and acceleration. Never neural networks. |
-| **Deterministic by default** | Equal inputs and equal configuration produce equal traces and equal choices. |
-| **Fail safe, never silent** | If no feasible action exists, a domain fail-safe hook is called and the reason is traced. |
-| **Derived state is recomputed** | Relations, collisions, and salience are derived from current records; stale copies are never trusted. |
-| **No silent mutation of shared state** | The Thought Engine mutates only the Thought Copy, never the real world or shared concept library. |
-| **Requirements traceability** | Every user requirement maps to a section and an exit criterion (Section 25). |
+| Principle                               | Operational meaning                                                                                                                              |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Objects first**                       | The atomic unit of knowledge is an object record, not a feature vector or a token.                                                               |
+| **Explicit evidence**                   | Every prediction is a lookup over explicit records or a declared classical formula. Counts are evidence, not a hidden model.                     |
+| **Multi-agent world**                   | All independent actors are tracked and projected; the ego is not the only mover.                                                                 |
+| **Spatiotemporal**                      | Every object has a location/state, signatures, a progression, and a direction of change in the domain's state space.                             |
+| **Copy before commit**                  | No action touches reality until it has been tested on a Thought Copy.                                                                            |
+| **Associative and projected**           | One thought invokes related memories; actions are projected N steps ahead with all agents moving.                                                |
+| **Context changes goals**               | External facts can inject constraints and goals and invalidate a plan mid-thought.                                                               |
+| **Constraints override efficiency**     | A high-weight constraint can reject the fastest legal route.                                                                                     |
+| **Plan abandonment**                    | The system can discard the current plan tree and choose a different action or mode.                                                              |
+| **Explainable by default**              | Every decision, rejection, abandonment, and fail-safe emits a structured trace.                                                                  |
+| **One-shot teaching**                   | A single human explanation creates a reusable concept.                                                                                           |
+| **Human-in-the-loop retraining**        | Mistakes are logged as discrepancies; a human reviews them and edits domain code or teaches concepts.                                            |
+| **Bounded domain, unbounded knowledge** | The world is bounded; the concept library is not.                                                                                                |
+| **No black boxes**                      | If the reason for a decision cannot be printed, the system is wrong.                                                                             |
+| **Modality-agnostic perception**        | Visual, audio, symbolic, numeric, structured, graph, and event readers — all through one plugin contract.                                        |
+| **Classical recognition only**          | All channels use declared classical transforms and geometry; the visual profile covers shape, movement, and acceleration. Never neural networks. |
+| **Deterministic by default**            | Equal inputs and equal configuration produce equal traces and equal choices.                                                                     |
+| **Fail safe, never silent**             | If no feasible action exists, a domain fail-safe hook is called and the reason is traced.                                                        |
+| **Derived state is recomputed**         | Relations, collisions, and salience are derived from current records; stale copies are never trusted.                                            |
+| **No silent mutation of shared state**  | The Thought Engine mutates only the Thought Copy, never the real world or shared concept library.                                                |
+| **Requirements traceability**           | Every user requirement maps to a section and an exit criterion (Section 25).                                                                     |
 
 ---
 
@@ -146,14 +147,14 @@ The foundation has **five conceptual blocks**. Support modules are owned by a bl
 
 *The five blocks and their data flow.*
 
-| Block | Responsibility | Modules |
-|---|---|---|
-| **Block 1 — Object Reader** | Raw input → objects with signatures | `core/reader.py`, `core/signature.py`, `core/tracking.py` |
-| **Block 2 — Object Book** | Named concepts, signatures, thresholds, versions | `core/book.py` |
-| **Block 3 — Thought Copy** | Independent multi-agent scratchpad world | `core/copy.py`, `core/relations.py` |
-| **Block 4 — Thought Engine** | Working memory, chaining, projection, context, constraints, abandonment | `core/engine.py`, `core/policy.py`, `core/goal.py`, `core/constraint.py`, `core/mode.py` |
-| **Block 5 — Memory, Teacher** | Episodes, associative index, agent models, bucket, teacher, persistence | `core/memory.py`, `core/teacher.py`, `core/persistence.py` |
-| **Cross-cutting** | Trace, errors, configuration | `trace/log.py`, `core/errors.py`, `config/settings.py` |
+| Block                         | Responsibility                                                          | Modules                                                                                  |
+| ----------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| **Block 1 — Object Reader**   | Raw input → objects with signatures                                     | `core/reader.py`, `core/signature.py`, `core/tracking.py`                                |
+| **Block 2 — Object Book**     | Named concepts, signatures, thresholds, versions                        | `core/book.py`                                                                           |
+| **Block 3 — Thought Copy**    | Independent multi-agent scratchpad world                                | `core/copy.py`, `core/relations.py`                                                      |
+| **Block 4 — Thought Engine**  | Working memory, chaining, projection, context, constraints, abandonment | `core/engine.py`, `core/policy.py`, `core/goal.py`, `core/constraint.py`, `core/mode.py` |
+| **Block 5 — Memory, Teacher** | Episodes, associative index, agent models, bucket, teacher, persistence | `core/memory.py`, `core/teacher.py`, `core/persistence.py`                               |
+| **Cross-cutting**             | Trace, errors, configuration                                            | `trace/log.py`, `core/errors.py`, `config/settings.py`                                   |
 
 Data flow:
 
@@ -212,11 +213,11 @@ Before ANYA applies any game rule (win condition, legal move, capture, placement
 
 The Object record carries this grounding in `space` (location/geometry) and `kinematics` (dynamics), both optional profile payloads. The core never assumes a particular ontology; each domain declares its own. Examples:
 
-| Domain | Space (physics) | Rules layered on top |
-|---|---|---|
-| Maze | Walkable cells + walls; exit position; BFS topology through open cells | Cannot enter a wall; reach the exit |
-| Chess | 64 squares; files, ranks, diagonals; knight-jump geometry; line-of-sight | Piece movement rules; checkmate; stalemate |
-| Tic-tac-toe | 3×3 grid cells; rows, columns, diagonals | Placement in empty cell; three-in-a-row |
+| Domain      | Space (physics)                                                          | Rules layered on top                       |
+| ----------- | ------------------------------------------------------------------------ | ------------------------------------------ |
+| Maze        | Walkable cells + walls; exit position; BFS topology through open cells   | Cannot enter a wall; reach the exit        |
+| Chess       | 64 squares; files, ranks, diagonals; knight-jump geometry; line-of-sight | Piece movement rules; checkmate; stalemate |
+| Tic-tac-toe | 3×3 grid cells; rows, columns, diagonals                                 | Placement in empty cell; three-in-a-row    |
 
 The engine's Thought Copy projection advances every agent through this physics first, then evaluates rules and constraints on the projected state. A candidate that is rule-legal but physically impossible (moving through a wall, jumping to a non-adjacent square with no such geometry) is rejected by the physics layer before any rule is consulted.
 
@@ -280,12 +281,12 @@ The **visual profile** instantiates this contract with classical methods:
 
 Classical methods in the visual profile:
 
-| What | Methods |
-|---|---|
-| **Shape** | Fourier descriptors of closed contours, Hu/Zernike moment invariants, Hough transform for lines/circles, curvature scale space |
-| **Movement** | Trajectory segmentation into line/arc/parabola primitives, curvature spectrum, `$1`-recognizer / Protractor-style path matching, dynamic time warping on resampled paths |
-| **Acceleration** | Finite differences of position over time, Savitzky–Golay smoothing, Kalman-filter prediction residuals, segmentation into constant-velocity / constant-acceleration / decelerating / stationary phases |
-| **Category match** | Nearest prototype in signature space, rule-based fit plus residual threshold, log-linearity tests for curves (exponential vs polynomial) |
+| What               | Methods                                                                                                                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Shape**          | Fourier descriptors of closed contours, Hu/Zernike moment invariants, Hough transform for lines/circles, curvature scale space                                                                         |
+| **Movement**       | Trajectory segmentation into line/arc/parabola primitives, curvature spectrum, `$1`-recognizer / Protractor-style path matching, dynamic time warping on resampled paths                               |
+| **Acceleration**   | Finite differences of position over time, Savitzky–Golay smoothing, Kalman-filter prediction residuals, segmentation into constant-velocity / constant-acceleration / decelerating / stationary phases |
+| **Category match** | Nearest prototype in signature space, rule-based fit plus residual threshold, log-linearity tests for curves (exponential vs polynomial)                                                               |
 
 No reader, visual or otherwise, may use a neural network, a learned embedding, or an LLM.
 
@@ -413,11 +414,11 @@ Core-required: a `properties` dict and `allowed_actions`. No physical property i
 
 ### 6.2 Source semantics
 
-| Source | Default status | Revision rule | Revalidation |
-|---|---|---|---|
-| `human_taught` | `active` | Human only. Threshold locked unless the human edits it. | None by default; human may set `valid_until`. |
-| `composed` | Inherits the minimum status of its bases | Rebuilt when a base changes. | Whenever a base concept changes. |
-| `class_type = hazard` (any source) | Same lifecycle as its source | Used as a warning or constraint, never as an object class. | Same as its source. |
+| Source                             | Default status                           | Revision rule                                              | Revalidation                                  |
+| ---------------------------------- | ---------------------------------------- | ---------------------------------------------------------- | --------------------------------------------- |
+| `human_taught`                     | `active`                                 | Human only. Threshold locked unless the human edits it.    | None by default; human may set `valid_until`. |
+| `composed`                         | Inherits the minimum status of its bases | Rebuilt when a base changes.                               | Whenever a base concept changes.              |
+| `class_type = hazard` (any source) | Same lifecycle as its source             | Used as a warning or constraint, never as an object class. | Same as its source.                           |
 
 A `provisional` concept may still be used for recognition, but its matches are marked `provisional=true` in the trace and lower the projection confidence.
 
@@ -531,15 +532,15 @@ Relations are computed by `core/relations.py` at every perception tick and every
 
 The core provides the derivation contract; the table below is the physical profile's vocabulary. A non-physical domain registers its own relations in `relation_vocabulary`.
 
-| Relation | Definition |
-|---|---|
+| Relation                           | Definition                                                                                                                       |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `left_of(a, b)` / `right_of(a, b)` | Sign of the projection of `a.position - b.position` on `b`'s left/right axis. AV uses the ego frame; board games use board axes. |
-| `ahead_of(a, b)` / `behind(a, b)` | Sign of the projection on `b`'s forward axis. |
-| `inside(a, b)` | Point-in-polygon for 2D containers; same grid cell for board games; 3D containment later. |
-| `blocking(a, b)` | The swept volume of `a` intersects `b`'s planned path within the projection horizon. |
-| `attacks(a, b)` | Domain predicate from the action schema (chess: piece movement rules). |
-| `collision_course(a, b)` | Constant-velocity extrapolation within `T_collision` predicts center distance `< r_a + r_b + margin`. |
-| `attached_to(a, b)` | An `Attachment` record exists between `a` and `b`. |
+| `ahead_of(a, b)` / `behind(a, b)`  | Sign of the projection on `b`'s forward axis.                                                                                    |
+| `inside(a, b)`                     | Point-in-polygon for 2D containers; same grid cell for board games; 3D containment later.                                        |
+| `blocking(a, b)`                   | The swept volume of `a` intersects `b`'s planned path within the projection horizon.                                             |
+| `attacks(a, b)`                    | Domain predicate from the action schema (chess: piece movement rules).                                                           |
+| `collision_course(a, b)`           | Constant-velocity extrapolation within `T_collision` predicts center distance `< r_a + r_b + margin`.                            |
+| `attached_to(a, b)`                | An `Attachment` record exists between `a` and `b`.                                                                               |
 
 A trace may snapshot relations for one step, but the snapshot is labeled as derived and is never reloaded as truth.
 
@@ -560,14 +561,14 @@ Narrow phase: separating-axis test (SAT) for OBB–OBB, circle–OBB, and circle
 
 Substeps: if displacement in one step exceeds `0.5 * min(r_a, r_b)`, subdivide `Δt` until the condition is satisfied.
 
-| Conflict | Resolution |
-|---|---|
-| **Rigid vs rigid** (physical) | Reject the ego action. Record contact point, normal, and the two object ids. |
-| **Rigid vs deformable** (physical) | If penetration `<= deformable.max_deformation`, allow and record deformation. Otherwise reject. |
-| **Same agent, two actions** (all profiles) | Only one action per agent per time step. Priority order: `salience` descending, then `cost` ascending, then `action_id` ascending. |
-| **Ego vs opponent** (all profiles) | The opponent's trajectory is generated by its policy model. A predicted conflict invalidates the ego action. |
-| **Non-ego vs non-ego** (all profiles) | Record a `predicted_event`. Reduce projection confidence. A hazard constraint may be triggered. Do not automatically invalidate the ego action unless the ego is also involved. |
-| **Attached bodies** (physical) | Attached objects move as one rigid body. Collision is checked on the combined shape. |
+| Conflict                                   | Resolution                                                                                                                                                                      |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Rigid vs rigid** (physical)              | Reject the ego action. Record contact point, normal, and the two object ids.                                                                                                    |
+| **Rigid vs deformable** (physical)         | If penetration `<= deformable.max_deformation`, allow and record deformation. Otherwise reject.                                                                                 |
+| **Same agent, two actions** (all profiles) | Only one action per agent per time step. Priority order: `salience` descending, then `cost` ascending, then `action_id` ascending.                                              |
+| **Ego vs opponent** (all profiles)         | The opponent's trajectory is generated by its policy model. A predicted conflict invalidates the ego action.                                                                    |
+| **Non-ego vs non-ego** (all profiles)      | Record a `predicted_event`. Reduce projection confidence. A hazard constraint may be triggered. Do not automatically invalidate the ego action unless the ego is also involved. |
+| **Attached bodies** (physical)             | Attached objects move as one rigid body. Collision is checked on the combined shape.                                                                                            |
 
 The resolver never guesses. Every rejection carries the object ids, the measured values, and the rule that fired.
 
@@ -799,12 +800,12 @@ salience = clamp(
 )
 ```
 
-| Component | Definition |
-|---|---|
-| `proximity` | `1 - min(1, distance / influence_radius)` where `influence_radius` is a domain-configured constant (e.g., 50 m for AV, 3 squares for chess). |
-| `relevance_to_goal` | Domain predicate in `[0, 1]`; e.g., a piece attacks a goal-relevant square. |
-| `novelty` | `1 - max_similarity_to_known_concepts`; `1.0` if no concept matches. |
-| `threat_level` | Maximum predicted collision severity or attack severity in `[0, 1]`. |
+| Component           | Definition                                                                                                                                   |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `proximity`         | `1 - min(1, distance / influence_radius)` where `influence_radius` is a domain-configured constant (e.g., 50 m for AV, 3 squares for chess). |
+| `relevance_to_goal` | Domain predicate in `[0, 1]`; e.g., a piece attacks a goal-relevant square.                                                                  |
+| `novelty`           | `1 - max_similarity_to_known_concepts`; `1.0` if no concept matches.                                                                         |
+| `threat_level`      | Maximum predicted collision severity or attack severity in `[0, 1]`.                                                                         |
 
 - Weights sum to `1.0`, are configured per domain, and are recorded in the trace.
 - Weights may be tuned by a human or by a deterministic grid search over labeled episodes. They are never learned by gradients.
@@ -814,11 +815,11 @@ salience = clamp(
 
 Confidence is not one overloaded number. Three separate values are computed and traced:
 
-| Confidence | Formula | Use |
-|---|---|---|
-| **Recognition** | `1 - min(1, distance / concept.distance_threshold)` | Object classification. Below `0.5` → `UNKNOWN`. |
-| **Feasibility** | `clamp(min_margin / limit, 0, 1)` | Physical fit, stopping distance, clearance. If no margin constraint applies, `1.0` when feasible. |
-| **Projection** | `min(recognition, agent_prediction_confidence)` along the projected path | Reliability of a future plan. Below `0.4` with high risk → fail-safe or ask the human. |
+| Confidence      | Formula                                                                  | Use                                                                                               |
+| --------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| **Recognition** | `1 - min(1, distance / concept.distance_threshold)`                      | Object classification. Below `0.5` → `UNKNOWN`.                                                   |
+| **Feasibility** | `clamp(min_margin / limit, 0, 1)`                                        | Physical fit, stopping distance, clearance. If no margin constraint applies, `1.0` when feasible. |
+| **Projection**  | `min(recognition, agent_prediction_confidence)` along the projected path | Reliability of a future plan. Below `0.4` with high risk → fail-safe or ask the human.            |
 
 If `limit == 0`, feasibility confidence is `1.0` when the candidate is feasible and `0.0` when it is not.
 
@@ -834,11 +835,11 @@ class UnknownPolicy:
     on_critical_unknown: str     # fail_safe | ask_human | stop
 ```
 
-| Mode | Behavior |
-|---|---|
-| **strict** | Any unknown object on the ego path makes the candidate infeasible. Used where the cost of guessing is unacceptable. |
-| **cautious** | Treat the unknown as a static obstacle with `inflation_radius`. Multiply projection confidence by `(1 - unknown_fraction)`. If the unknown lies within braking distance, it is critical. |
-| **permissive** | Ignore the unknown except for direct collision checks. Used only in low-risk domains. |
+| Mode           | Behavior                                                                                                                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **strict**     | Any unknown object on the ego path makes the candidate infeasible. Used where the cost of guessing is unacceptable.                                                                      |
+| **cautious**   | Treat the unknown as a static obstacle with `inflation_radius`. Multiply projection confidence by `(1 - unknown_fraction)`. If the unknown lies within braking distance, it is critical. |
+| **permissive** | Ignore the unknown except for direct collision checks. Used only in low-risk domains.                                                                                                    |
 
 - If `unknown_fraction > max_unknown_fraction`, the scene is too uncertain: follow `on_critical_unknown`.
 - If an unknown **agent** must be projected, use the fallback motion model and mark the prediction `unknown_agent`. Do not invent a policy history.
@@ -955,15 +956,15 @@ The index is an in-memory lookup rebuilt from episodes at startup. It is not a s
 
 Keys:
 
-| Key | Example |
-|---|---|
-| `concept:<name>` | `concept:knight` |
+| Key                               | Example                                                                                           |
+| --------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `concept:<name>`                  | `concept:knight`                                                                                  |
 | `signature:<channel>:<quantized>` | `signature:shape:0.12:0.44:0.08:...` (each channel vector quantized to 2 decimals, joined by `:`) |
-| `agent:<agent_id>` | `agent:opponent` |
-| `action:<schema>` | `action:move_piece` |
-| `context:<tag>` | `context:protest_zone_7` |
-| `outcome:<label>` | `outcome:failure` |
-| `mode:<id>` | `mode:drive` |
+| `agent:<agent_id>`                | `agent:opponent`                                                                                  |
+| `action:<schema>`                 | `action:move_piece`                                                                               |
+| `context:<tag>`                   | `context:protest_zone_7`                                                                          |
+| `outcome:<label>`                 | `outcome:failure`                                                                                 |
+| `mode:<id>`                       | `mode:drive`                                                                                      |
 
 Build:
 
@@ -1075,18 +1076,18 @@ concept NAME:
 
 Predicate registry (v1):
 
-| Predicate | Meaning |
-|---|---|
-| `shape_similar_to(concept, tol)` | Signature distance to a named concept is within `tol`. |
-| `has_part(concept, min_count)` | At least `min_count` parts match `concept`. |
-| `relation(a, rel, b)` | The named relation holds (`left_of`, `inside`, `attacks`, `blocking`, ...). |
-| `attacks(piece_type)` | The object attacks a piece of the given type. |
-| `in_zone(zone_id)` | The object is inside a named zone. |
-| `distance(a, b) <op> value` | Numeric distance comparison. |
-| `material(value)` | The object's material property equals `value`. |
-| `material_of(a, value)` | Object `a`'s material property equals `value`. |
-| `has_colors(color_a, color_b)` | The object contains both named colors. |
-| `agent_is(a, agent_id)` | Ownership or actor identity. |
+| Predicate                        | Meaning                                                                     |
+| -------------------------------- | --------------------------------------------------------------------------- |
+| `shape_similar_to(concept, tol)` | Signature distance to a named concept is within `tol`.                      |
+| `has_part(concept, min_count)`   | At least `min_count` parts match `concept`.                                 |
+| `relation(a, rel, b)`            | The named relation holds (`left_of`, `inside`, `attacks`, `blocking`, ...). |
+| `attacks(piece_type)`            | The object attacks a piece of the given type.                               |
+| `in_zone(zone_id)`               | The object is inside a named zone.                                          |
+| `distance(a, b) <op> value`      | Numeric distance comparison.                                                |
+| `material(value)`                | The object's material property equals `value`.                              |
+| `material_of(a, value)`          | Object `a`'s material property equals `value`.                              |
+| `has_colors(color_a, color_b)`   | The object contains both named colors.                                      |
+| `agent_is(a, agent_id)`          | Ownership or actor identity.                                                |
 
 Compilation pipeline:
 
@@ -1126,12 +1127,12 @@ Revision:
 
 Statuses:
 
-| Status | Meaning |
-|---|---|
-| `active` | Used for recognition. |
-| `provisional` | Used, but matches are flagged and confidence is reduced. |
-| `disputed` | Two concepts match, or repeated misclassification occurred; the object is not acted on until resolved. |
-| `retired` | Kept for history; not matched. |
+| Status        | Meaning                                                                                                |
+| ------------- | ------------------------------------------------------------------------------------------------------ |
+| `active`      | Used for recognition.                                                                                  |
+| `provisional` | Used, but matches are flagged and confidence is reduced.                                               |
+| `disputed`    | Two concepts match, or repeated misclassification occurred; the object is not acted on until resolved. |
+| `retired`     | Kept for history; not matched.                                                                         |
 
 Transitions:
 
@@ -1235,14 +1236,14 @@ AnyaError
 └── FailSafeRequired
 ```
 
-| Error | Behavior |
-|---|---|
-| `PerceptionError` | Mark the frame degraded; record the error; after 3 consecutive failures, call the fail-safe. |
-| `PluginError` | Disable the plugin for the session; record it; enter `SAFE_MODE` if no other reader covers the modality. |
-| `ConceptError` | Reject the teacher edit; keep the previous version; report line/column or failing predicate. |
-| `PersistenceError` | Quarantine the unreadable record/file; continue with valid state; `SAFE_MODE` if critical. |
-| `ProjectionError` | Reject the candidate; record the exception type and step; continue with other candidates. |
-| `FailSafeRequired` | Invoke the domain fail-safe hook (Section 19.5); record the reason and result. |
+| Error              | Behavior                                                                                                 |
+| ------------------ | -------------------------------------------------------------------------------------------------------- |
+| `PerceptionError`  | Mark the frame degraded; record the error; after 3 consecutive failures, call the fail-safe.             |
+| `PluginError`      | Disable the plugin for the session; record it; enter `SAFE_MODE` if no other reader covers the modality. |
+| `ConceptError`     | Reject the teacher edit; keep the previous version; report line/column or failing predicate.             |
+| `PersistenceError` | Quarantine the unreadable record/file; continue with valid state; `SAFE_MODE` if critical.               |
+| `ProjectionError`  | Reject the candidate; record the exception type and step; continue with other candidates.                |
+| `FailSafeRequired` | Invoke the domain fail-safe hook (Section 19.5); record the reason and result.                           |
 
 There is no bare `except: pass`. Every caught exception is either handled with a defined policy or re-raised.
 
@@ -1252,16 +1253,16 @@ There is no bare `except: pass`. Every caught exception is either handled with a
 
 ### 10.1 Canonical primitives
 
-| Primitive | Parameters | Meaning |
-|---|---|---|
-| `move` | object, target_state, duration | Change the object's location/state along a domain path. |
-| `rotate` | object, axis, angle | Change orientation, frame, or order. |
-| `scale` | object, factor | Change extent, granularity, or resolution. |
-| `stop` | object | End progression or hold the current state. |
-| `attach` | object_a, object_b | Form a composition or membership link. |
-| `detach` | object_a, object_b | Break a composition or membership link. |
-| `insert` | object_a, object_b | Place `object_a` inside the structure or container `object_b`. |
-| `mode_switch` | current_mode, target_mode | Change the active operational regime. |
+| Primitive     | Parameters                     | Meaning                                                        |
+| ------------- | ------------------------------ | -------------------------------------------------------------- |
+| `move`        | object, target_state, duration | Change the object's location/state along a domain path.        |
+| `rotate`      | object, axis, angle            | Change orientation, frame, or order.                           |
+| `scale`       | object, factor                 | Change extent, granularity, or resolution.                     |
+| `stop`        | object                         | End progression or hold the current state.                     |
+| `attach`      | object_a, object_b             | Form a composition or membership link.                         |
+| `detach`      | object_a, object_b             | Break a composition or membership link.                        |
+| `insert`      | object_a, object_b             | Place `object_a` inside the structure or container `object_b`. |
+| `mode_switch` | current_mode, target_mode      | Change the active operational regime.                          |
 
 These eight are the portable core vocabulary. A domain may register additional primitives; every primitive, core or custom, must declare parameters, preconditions, effects, cost, and trace fields. The core never assumes geometry. The geometric semantics in Section 10.2 are the physical/visual profile's instantiation; a non-physical domain supplies its own semantics for the primitives it supports.
 
@@ -1380,12 +1381,12 @@ cost = w_progress * (1 - goal_progress)
 
 ### 10.5 Primitive support by domain
 
-| Domain | Supported primitives | Notes |
-|---|---|---|
-| Chess | `move` | All other primitives are unsupported and rejected at schema validation. |
-| AV | `move`, `rotate`, `stop`, `mode_switch` | `attach`, `detach`, `insert`, `scale` are unsupported. |
-| Geometry / teaching | all eight | Used for composition examples and physical reasoning. |
-| Any other domain | declared subset + custom primitives | The profile supplies semantics; unsupported core primitives are rejected. |
+| Domain              | Supported primitives                    | Notes                                                                     |
+| ------------------- | --------------------------------------- | ------------------------------------------------------------------------- |
+| Chess               | `move`                                  | All other primitives are unsupported and rejected at schema validation.   |
+| AV                  | `move`, `rotate`, `stop`, `mode_switch` | `attach`, `detach`, `insert`, `scale` are unsupported.                    |
+| Geometry / teaching | all eight                               | Used for composition examples and physical reasoning.                     |
+| Any other domain    | declared subset + custom primitives     | The profile supplies semantics; unsupported core primitives are rejected. |
 
 A domain declares its supported subset in configuration. Using an unsupported primitive is a schema error, not a silent no-op. The primitives remain canonical because new domains (robotics, 3D geometry) may use the full set.
 
@@ -1409,13 +1410,13 @@ Extraction pipeline:
 6. **Curvature histogram.** Compute the turning angle between consecutive resampled segments. Bin into 16 equal bins over `[-π, π]`. Normalize counts by 128.
 7. **Aspect and fill.** Aspect ratio = `min(w, h) / max(w, h)`. Fill ratio = `contour_area / convex_hull_area`.
 
-| Component | Length | Description |
-|---|---|---|
-| Fourier descriptor magnitudes | 16 | First 16 harmonics, normalized by the first. |
-| Hu moment invariants | 7 | Log-scaled and mapped to `[0, 1]`. |
-| Curvature histogram | 16 | Distribution of turning angles. |
-| Aspect ratio, fill ratio | 2 | Bounding box and convex hull ratios. |
-| **Total** | **41** | |
+| Component                     | Length | Description                                  |
+| ----------------------------- | ------ | -------------------------------------------- |
+| Fourier descriptor magnitudes | 16     | First 16 harmonics, normalized by the first. |
+| Hu moment invariants          | 7      | Log-scaled and mapped to `[0, 1]`.           |
+| Curvature histogram           | 16     | Distribution of turning angles.              |
+| Aspect ratio, fill ratio      | 2      | Bounding box and convex hull ratios.         |
+| **Total**                     | **41** |                                              |
 
 ### 11.2 Visual movement channel (52 values)
 
@@ -1430,13 +1431,13 @@ Pipeline:
 5. **Curvature profile.** Heading change per unit arc length at 8 equal arc-length segments, normalized to `[0, 1]`.
 6. **Endpoints.** Start direction `(cos θ0, sin θ0)`, end direction `(cos θ1, sin θ1)`, and net displacement `(dx/L, dy/L)`. Four values.
 
-| Component | Length | Description |
-|---|---|---|
-| Resampled trajectory | 32 | 16 points × `(x, y)`, normalized. |
-| Velocity profile | 8 | Speed at 8 equal time segments. |
-| Curvature profile | 8 | Curvature at 8 equal arc-length segments. |
-| Start/end direction, net displacement | 4 | Direction cosines and normalized displacement. |
-| **Total** | **52** | |
+| Component                             | Length | Description                                    |
+| ------------------------------------- | ------ | ---------------------------------------------- |
+| Resampled trajectory                  | 32     | 16 points × `(x, y)`, normalized.              |
+| Velocity profile                      | 8      | Speed at 8 equal time segments.                |
+| Curvature profile                     | 8      | Curvature at 8 equal arc-length segments.      |
+| Start/end direction, net displacement | 4      | Direction cosines and normalized displacement. |
+| **Total**                             | **52** |                                                |
 
 ### 11.3 Visual acceleration channel (20 values)
 
@@ -1451,12 +1452,12 @@ Pipeline:
    - constant velocity: not stationary, not decelerating, and `|a| < ε_a`;
    - constant acceleration: all remaining samples (`|a| >= ε_a`).
 
-| Component | Length | Description |
-|---|---|---|
-| Acceleration profile | 8 | Mean acceleration magnitude per segment. |
-| Jerk profile | 8 | Mean jerk magnitude per segment. |
-| Phase fractions | 4 | Stationary, constant velocity, constant acceleration, decelerating. |
-| **Total** | **20** | |
+| Component            | Length | Description                                                         |
+| -------------------- | ------ | ------------------------------------------------------------------- |
+| Acceleration profile | 8      | Mean acceleration magnitude per segment.                            |
+| Jerk profile         | 8      | Mean jerk magnitude per segment.                                    |
+| Phase fractions      | 4      | Stationary, constant velocity, constant acceleration, decelerating. |
+| **Total**            | **20** |                                                                     |
 
 ### 11.4 Validity and normalization
 
@@ -1521,13 +1522,13 @@ Excluded from the hash: salience, recognition confidence, memory links, trace id
 
 ### 12.1 Operators
 
-| Operator | Parameters | Example | Generator semantics |
-|---|---|---|---|
-| `revolve` | base, axis, angle | circle → sphere | Revolve the base contour around the axis in `N` steps; the 2D silhouette is the base for every view. |
-| `extrude` | base, path, length | circle → cylinder | Sweep the base along a straight path; the silhouette is the base plus parallel sides. |
-| `stack` | base, count, scale_factor | circle → cone | Stack scaled copies of the base; the silhouette tapers linearly. |
-| `translate` | base, vector | line → plane | Translate the base along a vector; the result is a swept surface. |
-| `combine` | concept_a, concept_b, relation | car + lane → car_in_lane | Combine two concepts with a named relation; no new geometry is generated. |
+| Operator    | Parameters                     | Example                  | Generator semantics                                                                                  |
+| ----------- | ------------------------------ | ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `revolve`   | base, axis, angle              | circle → sphere          | Revolve the base contour around the axis in `N` steps; the 2D silhouette is the base for every view. |
+| `extrude`   | base, path, length             | circle → cylinder        | Sweep the base along a straight path; the silhouette is the base plus parallel sides.                |
+| `stack`     | base, count, scale_factor      | circle → cone            | Stack scaled copies of the base; the silhouette tapers linearly.                                     |
+| `translate` | base, vector                   | line → plane             | Translate the base along a vector; the result is a swept surface.                                    |
+| `combine`   | concept_a, concept_b, relation | car + lane → car_in_lane | Combine two concepts with a named relation; no new geometry is generated.                            |
 
 ### 12.2 Composed concept record
 
@@ -1596,7 +1597,7 @@ class Goal:
 4. **Engine decomposition.** A domain supplies decomposition rules such as:
    - "reach destination" → "take tube" → "walk to station";
    - "win game" → "achieve material advantage" or "mate the king".
-   A child goal inherits `parent_goal`, the same priority, and the current mode.
+     A child goal inherits `parent_goal`, the same priority, and the current mode.
 
 ### 13.3 Goal stack ordering
 
@@ -1721,12 +1722,12 @@ Constraints can be added, edited, disabled, or deleted. Every change creates a v
 
 ### 14.7 Examples (physical profile)
 
-| Constraint | Category | Hard | Weight | Violation |
-|---|---|---|---|---|
-| `gap_width >= vehicle_width` | physical | yes | 1.0 | `max(0, (vehicle_width - gap_width) / vehicle_width)` |
-| `not in_zone(protest_zone_7)` | contextual | yes | 1.0 | `1.0` inside, else `0.0` |
-| `not in_zone(ex_residence_zone)` | personal | no | 0.95 | `1.0` inside, else `0.0` |
-| `prefer_highway` | personal | no | 0.2 | `0.0` on highway, `0.5` otherwise |
+| Constraint                       | Category   | Hard | Weight | Violation                                             |
+| -------------------------------- | ---------- | ---- | ------ | ----------------------------------------------------- |
+| `gap_width >= vehicle_width`     | physical   | yes  | 1.0    | `max(0, (vehicle_width - gap_width) / vehicle_width)` |
+| `not in_zone(protest_zone_7)`    | contextual | yes  | 1.0    | `1.0` inside, else `0.0`                              |
+| `not in_zone(ex_residence_zone)` | personal   | no   | 0.95   | `1.0` inside, else `0.0`                              |
+| `prefer_highway`                 | personal   | no   | 0.2    | `0.0` on highway, `0.5` otherwise                     |
 
 ---
 
@@ -1928,10 +1929,10 @@ Progression is discrete for chess and tic-tac-toe, continuous for AV, and event-
 
 ### 18.1 Domain table
 
-| Domain | Time | Supported primitives | Modes | Unknown policy | Fail-safe | Policy features | Context examples |
-|---|---|---|---|---|---|---|---|
-| **Chess** | Discrete | `move` | `game` | `strict` | Flag/resign with reason | `state_hash` | Clock, rating, tournament round |
-| **AV** | Continuous | `move`, `rotate`, `stop`, `mode_switch` | `drive`, `transit`, `walk` | `cautious` | Controlled stop + handover | Quantized relative state | Date, protest, road closure, personal avoid zones |
+| Domain    | Time       | Supported primitives                    | Modes                      | Unknown policy | Fail-safe                  | Policy features          | Context examples                                  |
+| --------- | ---------- | --------------------------------------- | -------------------------- | -------------- | -------------------------- | ------------------------ | ------------------------------------------------- |
+| **Chess** | Discrete   | `move`                                  | `game`                     | `strict`       | Flag/resign with reason    | `state_hash`             | Clock, rating, tournament round                   |
+| **AV**    | Continuous | `move`, `rotate`, `stop`, `mode_switch` | `drive`, `transit`, `walk` | `cautious`     | Controlled stop + handover | Quantized relative state | Date, protest, road closure, personal avoid zones |
 
 ### 18.2 Domain contract
 
@@ -2060,11 +2061,11 @@ class FailSafeResult:
 
 Defaults:
 
-| Domain | Fail-safe behavior |
-|---|---|
-| Chess | Flag/resign with the reason and the position; no illegal move is ever emitted. |
-| AV | Controlled stop in the current lane, hazard lights, human handover after 10 s stopped. |
-| Any | If the hook itself raises: AV performs an emergency stop; board games emit no move and a trace. |
+| Domain | Fail-safe behavior                                                                              |
+| ------ | ----------------------------------------------------------------------------------------------- |
+| Chess  | Flag/resign with the reason and the position; no illegal move is ever emitted.                  |
+| AV     | Controlled stop in the current lane, hazard lights, human handover after 10 s stopped.          |
+| Any    | If the hook itself raises: AV performs an emergency stop; board games emit no move and a trace. |
 
 The hook receives the full world snapshot, the trace so far, and a reason string. It must return a result, never `None`.
 
@@ -2292,56 +2293,56 @@ Each phase has an exit criterion before the next begins.
 
 ## 24. What We Are NOT Building
 
-| Rejected idea | What we do instead |
-|---|---|
-| Neural networks | Classical transforms, geometry, and explicit object properties. |
-| LLMs | One structured human rule compiled into an AST interpreter. |
-| Learned embeddings | Explicit signatures and named concepts. |
-| End-to-end learned perception | Fourier/Hu/curvature shape features, trajectory primitives, finite-difference acceleration. |
-| Opaque statistical models | Auditable counts and lookups attached to specific memories and predictions. |
-| Shared-memory hacks | Python objects copied into a Thought Copy. |
-| "Resonance" as thought | Copy → project → validate → trace. |
-| Learning from 10,000 examples | One human explanation plus explicit domain edits; discrepancies are logged for human review. |
-| Domain-specific core | The same five blocks for chess, maze, tic-tac-toe, and vehicles. |
-| Isolated action testing | Associative chaining + multi-agent projection + active remembering + context + abandonment. |
-| Single-opponent assumption | Multi-agent world with many independent actors. |
-| Silent failure | Structured trace + fail-safe hook. |
+| Rejected idea                                  | What we do instead                                                                                                         |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Neural networks                                | Classical transforms, geometry, and explicit object properties.                                                            |
+| LLMs                                           | One structured human rule compiled into an AST interpreter.                                                                |
+| Learned embeddings                             | Explicit signatures and named concepts.                                                                                    |
+| End-to-end learned perception                  | Fourier/Hu/curvature shape features, trajectory primitives, finite-difference acceleration.                                |
+| Opaque statistical models                      | Auditable counts and lookups attached to specific memories and predictions.                                                |
+| Shared-memory hacks                            | Python objects copied into a Thought Copy.                                                                                 |
+| "Resonance" as thought                         | Copy → project → validate → trace.                                                                                         |
+| Learning from 10,000 examples                  | One human explanation plus explicit domain edits; discrepancies are logged for human review.                               |
+| Domain-specific core                           | The same five blocks for chess, maze, tic-tac-toe, and vehicles.                                                           |
+| Isolated action testing                        | Associative chaining + multi-agent projection + active remembering + context + abandonment.                                |
+| Single-opponent assumption                     | Multi-agent world with many independent actors.                                                                            |
+| Silent failure                                 | Structured trace + fail-safe hook.                                                                                         |
 | Norvig-style generic search as the whole story | Objects, associative chains, and spatiotemporal projection first; bounded beam projection is a tool, not the architecture. |
 
 ---
 
 ## 25. Requirements Traceability
 
-| Requirement | Where satisfied |
-|---|---|
-| Generic, domain-independent thinking framework | Sections 1, 4, 4.1, 18 |
-| Chess, maze, tic-tac-toe, AV as interchangeable reference profiles | Sections 4, 18, 22 |
-| Usable beyond physical, visual, and board-game domains | Sections 4.1, 10.1, 11, 18.6, 23 |
-| No neural networks, ever | Sections 1.2, 2, 24; exit criteria |
-| No LLMs, ever | Sections 1.2, 2, 24; exit criteria |
-| Classical shape recognition | Sections 5.2, 11.1 |
-| Classical movement recognition | Sections 5.2, 11.2 |
-| Classical acceleration recognition | Sections 5.2, 11.3 |
-| Objects accompany thoughts | Sections 2, 16 |
-| Spatiotemporal reasoning | Sections 15, 17 |
-| Domain physics before rules | Sections 4.2, 16.1 |
-| Working memory | Section 8.1 |
-| Associative chaining | Sections 8.2, 9.2 |
-| N-step multi-agent projection | Sections 8.4, 8.5 |
-| Active remembering during projection | Sections 8.4, 8.5, 9.1–9.3 |
-| Context injection | Sections 5.4, 8.6 |
-| Personal/contextual constraint override | Section 14 |
-| Plan abandonment (drive → tube) | Sections 8.7, Example B |
-| Multi-agent world | Sections 2, 8.4, 8.5, 18 |
-| One-shot human teaching | Sections 9.5, 20F |
-| Discrepancy log for human retraining | Section 9.7 |
-| Unknown Bucket | Section 9.4 |
-| Every decision explainable | Section 8.13 |
-| Python implementation | Sections 1.2, 21 |
-| Concept composition (circle → sphere → cylinder) | Section 12, 20D |
-| Persistence | Section 9.8 |
-| Build sequence | Section 22 |
-| No code before approval | Header, Section 27 |
+| Requirement                                                        | Where satisfied                    |
+| ------------------------------------------------------------------ | ---------------------------------- |
+| Generic, domain-independent thinking framework                     | Sections 1, 4, 4.1, 18             |
+| Chess, maze, tic-tac-toe, AV as interchangeable reference profiles | Sections 4, 18, 22                 |
+| Usable beyond physical, visual, and board-game domains             | Sections 4.1, 10.1, 11, 18.6, 23   |
+| No neural networks, ever                                           | Sections 1.2, 2, 24; exit criteria |
+| No LLMs, ever                                                      | Sections 1.2, 2, 24; exit criteria |
+| Classical shape recognition                                        | Sections 5.2, 11.1                 |
+| Classical movement recognition                                     | Sections 5.2, 11.2                 |
+| Classical acceleration recognition                                 | Sections 5.2, 11.3                 |
+| Objects accompany thoughts                                         | Sections 2, 16                     |
+| Spatiotemporal reasoning                                           | Sections 15, 17                    |
+| Domain physics before rules                                        | Sections 4.2, 16.1                 |
+| Working memory                                                     | Section 8.1                        |
+| Associative chaining                                               | Sections 8.2, 9.2                  |
+| N-step multi-agent projection                                      | Sections 8.4, 8.5                  |
+| Active remembering during projection                               | Sections 8.4, 8.5, 9.1–9.3         |
+| Context injection                                                  | Sections 5.4, 8.6                  |
+| Personal/contextual constraint override                            | Section 14                         |
+| Plan abandonment (drive → tube)                                    | Sections 8.7, Example B            |
+| Multi-agent world                                                  | Sections 2, 8.4, 8.5, 18           |
+| One-shot human teaching                                            | Sections 9.5, 20F                  |
+| Discrepancy log for human retraining                               | Section 9.7                        |
+| Unknown Bucket                                                     | Section 9.4                        |
+| Every decision explainable                                         | Section 8.13                       |
+| Python implementation                                              | Sections 1.2, 21                   |
+| Concept composition (circle → sphere → cylinder)                   | Section 12, 20D                    |
+| Persistence                                                        | Section 9.8                        |
+| Build sequence                                                     | Section 22                         |
+| No code before approval                                            | Header, Section 27                 |
 
 ---
 
@@ -2349,78 +2350,78 @@ Each phase has an exit criterion before the next begins.
 
 ### 26.1 The 45 gaps found in v1
 
-| # | Gap | Resolution | Section |
-|---|---|---|---|
-| 1 | Signature extraction from raw input was unspecified | Full classical pipelines for shape, movement, acceleration | 5.2, 11.1–11.3 |
-| 2 | `state_hash` was undefined | Canonical JSON, quantized fields, SHA-256 prefix | 11.6 |
-| 3 | Opponent policy model was undefined | AgentModel, pattern table, fallback, strategy shifts | 8.5, 9.3 |
-| 4 | Fail-safe hook was undefined | Interface, inputs, outputs, defaults | 19.5 |
-| 5 | Composed-concept recognizer was circular | Base match + parameter grid + generated family distance | 12.3 |
-| 6 | `actions_allowed` population/use was unspecified | Populated from concept + domain + mode; used by candidate generation | 16.3 |
-| 7 | `relations` computation was unspecified | Derived each tick with explicit definitions | 7.3 |
-| 8 | `agent_id` assignment was unspecified | Tracker rules and id scheme | 7.2 |
-| 9 | Intentions were missing from the object model | Derived intentions with confidence and basis | 8.5, 16.6 |
-| 10 | Action `cost` was undefined | Cost formula, normalization, breakdown | 10.4 |
-| 11 | Unknown Bucket clustering algorithm was vague | Deterministic leader clustering, merge, split | 9.4 |
-| 12 | Object Book search and multiple matches were unspecified | Matching algorithm, specificity, DISPUTED rule | 6.3 |
-| 13 | Fail-safe behavior was undefined | Per-domain defaults and error behavior | 18.4, 19.5 |
-| 14 | UNKNOWN objects in projection were vague | Strict/cautious/permissive policy | 8.11 |
-| 15 | How goals are initially set was unspecified | Domain config, human, context, engine decomposition | 13.2 |
-| 16 | Goal–constraint relationship was undefined | Hard filter, goal ranking, soft penalty | 13.6, 14.3 |
-| 17 | Goal conflict resolution was undefined | Priority, deadline, creation order, human escalation | 13.4 |
-| 18 | `memory_links` maintenance was unspecified | Append on episode store, LRU cap | 16.4 |
-| 19 | Object `constraints` maintenance was unspecified | Recompute on creation/edit/mode change/load | 16.5 |
-| 20 | Version history format was undefined | Full-snapshot `VersionEntry`, rollback | 6.4 |
-| 21 | `source` semantics were undefined | Per-source status, revision, revalidation | 6.2 |
-| 22 | Associative Index build/query was undefined | Key table, build, weighted query, activation | 9.2 |
-| 23 | SQLite vs JSONL was contradictory | JSON + JSONL chosen; no SQLite in v1 | 9.8 |
-| 24 | Time synchronization was unspecified | Control cycle, snapshot age, plan age, defaults | 15.4–15.5 |
-| 25 | Partially unknown scenes were unspecified | Unknown fraction, critical unknown, policy | 8.11 |
-| 26 | Failed episodes in learning were unspecified | Failures stored with outcome label; discrepancies logged for human retraining | 9.1, 9.7 |
-| 27 | Concept validity duration was unspecified | Revalidation schedule and retirement | 6.2, 9.6 |
-| 28 | `scale` in chess/tic-tac-toe was meaningless | Domain primitive subsets; unsupported is an error | 10.5 |
-| 29 | `attach`/`detach` semantics were undefined | Attachment record and rigid-body behavior | 10.2, 16.7 |
-| 30 | `mode_switch` semantics were undefined | Mode graph, carried state, swapped state | 10.2, 13.7, 18.3 |
-| 31 | Salience weight tuning was unspecified | Domain config, human or deterministic calibration | 8.9 |
-| 32 | Priority queue ordering was underspecified | Salience, cost, action id | 7.4, 10.4 |
-| 33 | Relation persistence was unspecified | Derived only; trace snapshots labeled derived | 7.3, 16.2 |
-| 34 | Candidate comparison function was undefined | Lexicographic key with feasibility/violation/cost | 8.8 |
-| 35 | Error handling was unspecified | Error hierarchy and per-error policy | 9.9, 19.1–19.3 |
-| 36 | Concurrency model was unspecified | Single-threaded core, immutable snapshots | 19.4 |
-| 37 | `Goal.mode` interaction was undefined | Mode ids, mode graph, goal set swap | 13.7, 18.3 |
-| 38 | Continuous vs discrete time fields conflicted | TimeModel determines field meaning | 15.2–15.3, 16.8 |
-| 39 | Audio binding data structure was missing | AudioObject, AudioBinding, assignment algorithm | 5.5 |
-| 40 | Unknown agent in projection was undefined | Fallback motion model, `unknown_agent`, critical handling | 8.11 |
-| 41 | "Five blocks" vs extra modules was contradictory | Five conceptual blocks; support modules owned by blocks | 4 |
-| 42 | SQLite contradiction | Resolved by choosing JSON/JSONL | 9.8 |
-| 43 | `confidence` was overloaded | Recognition, feasibility, projection separated | 8.10, 16.1 |
-| 44 | Time fields contradicted the time model | Discrete domains treat kinematics as optional/zero | 15.2, 16.8 |
-| 45 | Primitives were not universal across domains | Canonical vocabulary; domains declare subsets | 10.5 |
+| #   | Gap                                                      | Resolution                                                                    | Section          |
+| --- | -------------------------------------------------------- | ----------------------------------------------------------------------------- | ---------------- |
+| 1   | Signature extraction from raw input was unspecified      | Full classical pipelines for shape, movement, acceleration                    | 5.2, 11.1–11.3   |
+| 2   | `state_hash` was undefined                               | Canonical JSON, quantized fields, SHA-256 prefix                              | 11.6             |
+| 3   | Opponent policy model was undefined                      | AgentModel, pattern table, fallback, strategy shifts                          | 8.5, 9.3         |
+| 4   | Fail-safe hook was undefined                             | Interface, inputs, outputs, defaults                                          | 19.5             |
+| 5   | Composed-concept recognizer was circular                 | Base match + parameter grid + generated family distance                       | 12.3             |
+| 6   | `actions_allowed` population/use was unspecified         | Populated from concept + domain + mode; used by candidate generation          | 16.3             |
+| 7   | `relations` computation was unspecified                  | Derived each tick with explicit definitions                                   | 7.3              |
+| 8   | `agent_id` assignment was unspecified                    | Tracker rules and id scheme                                                   | 7.2              |
+| 9   | Intentions were missing from the object model            | Derived intentions with confidence and basis                                  | 8.5, 16.6        |
+| 10  | Action `cost` was undefined                              | Cost formula, normalization, breakdown                                        | 10.4             |
+| 11  | Unknown Bucket clustering algorithm was vague            | Deterministic leader clustering, merge, split                                 | 9.4              |
+| 12  | Object Book search and multiple matches were unspecified | Matching algorithm, specificity, DISPUTED rule                                | 6.3              |
+| 13  | Fail-safe behavior was undefined                         | Per-domain defaults and error behavior                                        | 18.4, 19.5       |
+| 14  | UNKNOWN objects in projection were vague                 | Strict/cautious/permissive policy                                             | 8.11             |
+| 15  | How goals are initially set was unspecified              | Domain config, human, context, engine decomposition                           | 13.2             |
+| 16  | Goal–constraint relationship was undefined               | Hard filter, goal ranking, soft penalty                                       | 13.6, 14.3       |
+| 17  | Goal conflict resolution was undefined                   | Priority, deadline, creation order, human escalation                          | 13.4             |
+| 18  | `memory_links` maintenance was unspecified               | Append on episode store, LRU cap                                              | 16.4             |
+| 19  | Object `constraints` maintenance was unspecified         | Recompute on creation/edit/mode change/load                                   | 16.5             |
+| 20  | Version history format was undefined                     | Full-snapshot `VersionEntry`, rollback                                        | 6.4              |
+| 21  | `source` semantics were undefined                        | Per-source status, revision, revalidation                                     | 6.2              |
+| 22  | Associative Index build/query was undefined              | Key table, build, weighted query, activation                                  | 9.2              |
+| 23  | SQLite vs JSONL was contradictory                        | JSON + JSONL chosen; no SQLite in v1                                          | 9.8              |
+| 24  | Time synchronization was unspecified                     | Control cycle, snapshot age, plan age, defaults                               | 15.4–15.5        |
+| 25  | Partially unknown scenes were unspecified                | Unknown fraction, critical unknown, policy                                    | 8.11             |
+| 26  | Failed episodes in learning were unspecified             | Failures stored with outcome label; discrepancies logged for human retraining | 9.1, 9.7         |
+| 27  | Concept validity duration was unspecified                | Revalidation schedule and retirement                                          | 6.2, 9.6         |
+| 28  | `scale` in chess/tic-tac-toe was meaningless             | Domain primitive subsets; unsupported is an error                             | 10.5             |
+| 29  | `attach`/`detach` semantics were undefined               | Attachment record and rigid-body behavior                                     | 10.2, 16.7       |
+| 30  | `mode_switch` semantics were undefined                   | Mode graph, carried state, swapped state                                      | 10.2, 13.7, 18.3 |
+| 31  | Salience weight tuning was unspecified                   | Domain config, human or deterministic calibration                             | 8.9              |
+| 32  | Priority queue ordering was underspecified               | Salience, cost, action id                                                     | 7.4, 10.4        |
+| 33  | Relation persistence was unspecified                     | Derived only; trace snapshots labeled derived                                 | 7.3, 16.2        |
+| 34  | Candidate comparison function was undefined              | Lexicographic key with feasibility/violation/cost                             | 8.8              |
+| 35  | Error handling was unspecified                           | Error hierarchy and per-error policy                                          | 9.9, 19.1–19.3   |
+| 36  | Concurrency model was unspecified                        | Single-threaded core, immutable snapshots                                     | 19.4             |
+| 37  | `Goal.mode` interaction was undefined                    | Mode ids, mode graph, goal set swap                                           | 13.7, 18.3       |
+| 38  | Continuous vs discrete time fields conflicted            | TimeModel determines field meaning                                            | 15.2–15.3, 16.8  |
+| 39  | Audio binding data structure was missing                 | AudioObject, AudioBinding, assignment algorithm                               | 5.5              |
+| 40  | Unknown agent in projection was undefined                | Fallback motion model, `unknown_agent`, critical handling                     | 8.11             |
+| 41  | "Five blocks" vs extra modules was contradictory         | Five conceptual blocks; support modules owned by blocks                       | 4                |
+| 42  | SQLite contradiction                                     | Resolved by choosing JSON/JSONL                                               | 9.8              |
+| 43  | `confidence` was overloaded                              | Recognition, feasibility, projection separated                                | 8.10, 16.1       |
+| 44  | Time fields contradicted the time model                  | Discrete domains treat kinematics as optional/zero                            | 15.2, 16.8       |
+| 45  | Primitives were not universal across domains             | Canonical vocabulary; domains declare subsets                                 | 10.5             |
 
 ### 26.2 Additional consistency fixes
 
-| # | Defect | Fix | Section |
-|---|---|---|---|
-| 46 | Movement table said "32 points" but counted 32 values | 16 points × `(x, y)` = 32 values | 11.2 |
-| 47 | Dangling "see Section 5.7" for audio | Audio binding now Section 5.5 | 5.5 |
-| 48 | "Does not reason with statistics" conflicted with frequency counts | "No opaque statistical models"; counts are explicit evidence | 2, 3 |
-| 49 | "See Section 4" for composition was self-referential | Composition is Section 12; concept record references it correctly | 6.1, 12 |
-| 50 | `$1/Protractor` typo | `$1`-recognizer / Protractor | 5.2 |
+| #   | Defect                                                             | Fix                                                               | Section |
+| --- | ------------------------------------------------------------------ | ----------------------------------------------------------------- | ------- |
+| 46  | Movement table said "32 points" but counted 32 values              | 16 points × `(x, y)` = 32 values                                  | 11.2    |
+| 47  | Dangling "see Section 5.7" for audio                               | Audio binding now Section 5.5                                     | 5.5     |
+| 48  | "Does not reason with statistics" conflicted with frequency counts | "No opaque statistical models"; counts are explicit evidence      | 2, 3    |
+| 49  | "See Section 4" for composition was self-referential               | Composition is Section 12; concept record references it correctly | 6.1, 12 |
+| 50  | `$1/Protractor` typo                                               | `$1`-recognizer / Protractor                                      | 5.2     |
 
 ### 26.3 Decisions made in this revision
 
 These are defaults chosen to close the gaps. They are easy to change before coding; tell me if you want different values.
 
-| Decision | Chosen default | Why |
-|---|---|---|
-| Persistence | JSON + JSONL, no SQLite | Dependency-free, human-readable, diffable, enough for v1. |
-| Concurrency | Single-threaded core | Deterministic traces and simpler reasoning. |
-| Chess fail-safe | Flag/resign with reason | Never emit an illegal or silent move. |
-| AV fail-safe | Controlled stop + handover after 10 s | Safety-first. |
-| AV modes | `drive`, `transit`, `walk` | Covers the drive → tube example. |
-| Unknown policy | Chess `strict`, AV `cautious` | Matches risk in each domain. |
-| Projection | Beam width 4; horizon chess 4, AV 5 s | Bounded, deterministic, explainable. |
-| Audio plugin | Interface and binding record now; implementation later | Reserves the hook without expanding v1. |
+| Decision        | Chosen default                                         | Why                                                       |
+| --------------- | ------------------------------------------------------ | --------------------------------------------------------- |
+| Persistence     | JSON + JSONL, no SQLite                                | Dependency-free, human-readable, diffable, enough for v1. |
+| Concurrency     | Single-threaded core                                   | Deterministic traces and simpler reasoning.               |
+| Chess fail-safe | Flag/resign with reason                                | Never emit an illegal or silent move.                     |
+| AV fail-safe    | Controlled stop + handover after 10 s                  | Safety-first.                                             |
+| AV modes        | `drive`, `transit`, `walk`                             | Covers the drive → tube example.                          |
+| Unknown policy  | Chess `strict`, AV `cautious`                          | Matches risk in each domain.                              |
+| Projection      | Beam width 4; horizon chess 4, AV 5 s                  | Bounded, deterministic, explainable.                      |
+| Audio plugin    | Interface and binding record now; implementation later | Reserves the hook without expanding v1.                   |
 
 ---
 
@@ -2436,5 +2437,3 @@ Before any code is written, confirm:
 6. [ ] Is there any remaining requirement not covered by Section 25?
 7. [ ] Is the core free of physical, visual, board-game, and single-opponent assumptions, so a new domain only supplies a reader and a DomainProfile?
 8. [ ] Do you approve phase 1 (core object record + signatures + extraction + relations + tracking) to begin?
-
-**No code will be written until you explicitly approve.** If you want changes, name the section and I will update it. If you approve, say **go ahead** and I will start with phase 1 only.
