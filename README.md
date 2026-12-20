@@ -14,6 +14,12 @@ framework specified in [ANYA_FOUNDATION.md](ANYA_FOUNDATION.md).
 > classical-symbolic agent architecture. It is not a research paper, a
 > production system, or a claim of state-of-the-art AI performance.
 
+## Architecture
+
+![ANYA architecture diagram — the five blocks: Object Reader, Object Book, Thought Copy, Thought Engine, and Memory & One-Shot Teaching](docs/anya_architecture.drawio.png)
+
+*The five blocks and their data flow. Editable source: [`docs/anya_architecture.drawio`](docs/anya_architecture.drawio).*
+
 ## What this is
 
 - A readable, domain-neutral showcase of the five-block ANYA architecture:

@@ -144,6 +144,10 @@ If ANYA sees something it does not recognize, the object enters the **Unknown Bu
 
 The foundation has **five conceptual blocks**. Support modules are owned by a block; they are not additional blocks.
 
+![ANYA architecture diagram — the five blocks and their data flow](docs/anya_architecture.drawio.png)
+
+*The five blocks and their data flow. Editable source: `docs/anya_architecture.drawio`.*
+
 | Block | Responsibility | Modules |
 |---|---|---|
 | **Block 1 — Object Reader** | Raw input → objects with signatures | `core/reader.py`, `core/signature.py`, `core/tracking.py` |

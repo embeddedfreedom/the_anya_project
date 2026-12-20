@@ -7,13 +7,22 @@
 -->
 # 14 — Architecture Diagrams
 
-ASCII diagrams of ANYA's architecture, data flow, and decision cycle. All
-diagrams are text-based so they render in any terminal or Markdown viewer.
+Architecture diagrams of ANYA's architecture, data flow, and decision cycle:
+a master architecture image followed by text-based ASCII diagrams that render
+in any terminal or Markdown viewer.
 
 **Domain maturity:** The example inputs shown in these diagrams (chess FEN,
 maze arrays, AV scenes, terrain contours) come from the **reference domain
 profiles** under `domains/<name>/`, which are **proof-of-concept
 implementations** — not hardened production systems.
+
+---
+
+## Master architecture diagram
+
+![ANYA architecture diagram — the five blocks and their data flow](anya_architecture.drawio.png)
+
+*The five blocks and their data flow. Editable source: `anya_architecture.drawio`. The ASCII diagrams below expand individual parts of this picture.*
 
 ---
 

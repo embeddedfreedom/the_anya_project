@@ -17,6 +17,12 @@ domain-neutrality. They are **not hardened production systems** — the core
 engine blocks described here are the hardened component; each domain under
 `domains/<name>/` is a proof-of-concept.
 
+## Architecture at a glance
+
+![ANYA architecture diagram — the five blocks and their data flow](anya_architecture.drawio.png)
+
+*The five blocks — Object Reader, Object Book, Thought Copy, Thought Engine, and Memory & One-Shot Teaching — and their data flow. Editable source: `anya_architecture.drawio`.*
+
 ## The big picture: end-to-end decision cycle
 
 ANYA's decision cycle works like this:
