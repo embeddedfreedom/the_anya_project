@@ -5,6 +5,7 @@
   the Free Software Foundation, either version 3 of the License, or
   (at your option) any later version.
 -->
+
 # ANYA
 
 Python 3.11+ implementation of the domain-neutral classical-recognition
@@ -16,9 +17,9 @@ framework specified in [ANYA_FOUNDATION.md](ANYA_FOUNDATION.md).
 
 ## Architecture
 
-![ANYA architecture diagram — the five blocks: Object Reader, Object Book, Thought Copy, Thought Engine, and Memory & One-Shot Teaching](docs/anya_architecture.drawio.png)
+![ANYA architecture diagram — the five blocks: Object Reader, Object Book, Thought Copy, Thought Engine, and Memory & One-Shot Teaching](docs/anya_architecture.png)
 
-*The five blocks and their data flow. Editable source: [`docs/anya_architecture.drawio`](docs/anya_architecture.drawio).*
+*The five blocks and their data flow. 
 
 ## What this is
 

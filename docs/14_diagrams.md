@@ -20,9 +20,9 @@ implementations** — not hardened production systems.
 
 ## Master architecture diagram
 
-![ANYA architecture diagram — the five blocks and their data flow](anya_architecture.drawio.png)
+![ANYA architecture diagram — the five blocks and their data flow](anya_architecture.png)
 
-*The five blocks and their data flow. Editable source: `anya_architecture.drawio`. The ASCII diagrams below expand individual parts of this picture.*
+*The five blocks and their data flow. The ASCII diagrams below expand individual parts of this picture.*
 
 ---
 

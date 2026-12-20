@@ -12,9 +12,9 @@ assuming no prior AI or machine-learning knowledge. Every concept is
 explained with plain language, worked examples, diagrams, and references to
 the actual code.
 
-![ANYA architecture diagram — the five blocks and their data flow](anya_architecture.drawio.png)
+![ANYA architecture diagram — the five blocks and their data flow](anya_architecture.png)
 
-*The five blocks and their data flow. Editable source: `anya_architecture.drawio`.*
+*The five blocks and their data flow.*
 
 ## How to read this documentation
 

@@ -187,9 +187,9 @@ ANYA's core is split into five numbered blocks. Every block lives under
 `core/`. Each block is described in detail in `02_architecture.md` and
 referenced in `03_core_reference.md`.
 
-![ANYA architecture diagram — the five blocks and their data flow](anya_architecture.drawio.png)
+![ANYA architecture diagram — the five blocks and their data flow](anya_architecture.png)
 
-*The five blocks and their data flow. Editable source: `anya_architecture.drawio`.*
+*The five blocks and their data flow.*
 
 | Block | Name | What it does | Key modules |
 |-------|------|--------------|-------------|
