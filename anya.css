@@ -1,6 +1,6 @@
 /* ANYA — embeddedfreedom.dev
    Matches the MDCS index visual style: dark fixed backdrop, translucent
-   glass panels, single blue accent. Self-contained for /anya/. */
+   glass panels, single blue accent. Self-contained for anya.embeddedfreedom.dev. */
 
 :root {
     --ef-blue: #087ea4;
@@ -423,7 +423,6 @@ footer {
     .brand-terminal { font-size: 0.68rem; margin-right: 4px; }
     .nav-logo { width: 20px; height: 20px; margin-right: 5px; }
     .nav-link { margin-left: 4px; padding: 4px 8px; font-size: 0.62rem; }
-    .nav-notes { display: none; }
 }
 
 @media (max-width: 480px) {
