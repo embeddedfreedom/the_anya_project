@@ -131,7 +131,7 @@ in `MemorySystem`.
 | Scenario | Recommendation |
 |----------|----------------|
 | Real-time robotics (10 Hz control) | `horizon=1`, `budget_ms=50`, `candidate_cap=32` |
-| Turn-based games (chess, Go) | `horizon=2`, `candidate_cap=64`, no budget |
+| Turn-based games (chess, tic-tac-toe) | `horizon=2`, `candidate_cap=64`, no budget |
 | Continuous control (AV) | `horizon=1`, `budget_ms=50`, `candidate_cap=32` |
 | Many objects (>1000) | Reduce `working_memory_capacity`, rely on salience to admit only relevant objects |
 | Many candidates (>200) | Rely on static precondition pruning in `generate_candidates` to cut candidates before projection |

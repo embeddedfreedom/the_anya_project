@@ -12,7 +12,7 @@
 **Language:** Python 3.11+ (standard library first; optional NumPy/OpenCV only for classical array and image math in the AV perception layer).  
 **Hard rule:** No neural networks. No LLMs. No learned embeddings. No gradient-based training. Ever.
 
-**Purpose:** A domain-independent thinking framework. Chess, Go, and autonomous vehicles are reference profiles; the same five core blocks support any domain that supplies a reader and a DomainProfile.
+**Purpose:** A domain-independent thinking framework. Chess, maze, tic-tac-toe, and autonomous vehicles are reference profiles; the same five core blocks support any domain that supplies a reader and a DomainProfile.
 
 **Domain maturity:** All domain profiles (chess, maze, AV, tic-tac-toe) are **reference implementations** created to prove ANYA's domain-neutrality — they are **not hardened production systems**. The core engine (`core/`) is the hardened, domain-neutral component; each `domains/<name>/` is a proof-of-concept showing how the same five blocks apply to a different problem area.
 
@@ -41,7 +41,7 @@ A domain layer supplies only:
 4. constraint definitions;
 5. mode definitions and a fail-safe hook.
 
-The five core blocks never contain chess, Go, or vehicle-specific logic.
+The five core blocks never contain chess, maze, tic-tac-toe, or vehicle-specific logic.
 
 ### 1.2 Hard constraints
 
@@ -92,7 +92,7 @@ These are explicitly deferred, not forgotten:
 
 ANYA does not reason through opaque statistical models, learned embeddings, or neural approximations. It reasons over explicit object records. Counts and frequencies may appear only as auditable evidence attached to a specific memory or prediction; they are never an uninterpretable model.
 
-Every thing ANYA knows about — a chess pawn, a Go stone, a circle, a car, a pedestrian, a scheduled job, a proof step — is an **object** with properties: identity, state, location in the domain's state space, signatures, optional geometry and dynamics, relations, allowed actions, and constraints.
+Every thing ANYA knows about — a chess pawn, a maze wall, a tic-tac-toe mark, a circle, a car, a pedestrian, a proof step — is an **object** with properties: identity, state, location in the domain's state space, signatures, optional geometry and dynamics, relations, allowed actions, and constraints.
 
 Every independent actor — an opponent, another driver, a pedestrian, a competing process — is also an object, with an `agent_id`, a policy model, observed history, and predicted intentions.
 
@@ -172,7 +172,7 @@ The domain layer plugs into Block 1 (reader) and supplies schemas to Blocks 3–
 The core knows only these concepts:
 
 - **Object** — an entity with identity, a domain-defined location/state, optional geometry, signatures, relations, allowed actions, and constraints.
-- **State space** — a domain-defined structured location. It may be physical 2D/3D coordinates, a board grid, a graph node, a schedule slot, a symbolic tuple, or any other addressable position.
+- **State space** — a domain-defined structured location. It may be physical 2D/3D coordinates, a board grid, a graph node, a maze cell, a symbolic tuple, or any other addressable position.
 - **Progression** — a domain-defined ordered sequence of states. It may be continuous seconds, discrete steps, event order, or turn order. The core never assumes meters or seconds.
 - **Signature channel** — a named vector with a domain-provided extractor, metric, and weight. The visual profile uses shape/movement/acceleration; other domains may use symbolic, acoustic, numeric, or graph channels.
 - **Action primitive** — one of the eight canonical operations in Section 10.
@@ -185,7 +185,7 @@ Every domain supplies a `DomainProfile`:
 class DomainProfile:
     name: str
     state_schema: dict             # fields and canonicalizer for state_hash
-    state_space: str               # metric | grid | graph | symbolic | schedule | ...
+    state_space: str               # metric | grid | graph | symbolic | ...
     time_kind: str                 # continuous | discrete | event
     signature_channels: dict       # name -> SignatureChannel
     relation_vocabulary: dict      # name -> predicate
@@ -200,7 +200,7 @@ class DomainProfile:
     configuration: dict
 ```
 
-The five blocks never contain chess, Go, vehicle, or any other domain's logic. Chess, Go, and AV are **reference profiles** used to prove the contracts; they are not the definition of the framework. A logistics, proof-construction, music-analysis, chemistry, or puzzle domain can be added by supplying a `DomainProfile` and a reader plugin, with no core edits.
+The five blocks never contain chess, maze, tic-tac-toe, vehicle, or any other domain's logic. Chess, maze, tic-tac-toe, and AV are **reference profiles** used to prove the contracts; they are not the definition of the framework. A logistics, proof-construction, music-analysis, chemistry, or puzzle domain can be added by supplying a `DomainProfile` and a reader plugin, with no core edits.
 
 Physical geometry is optional. A domain that has no geometry leaves `geometry` and `dynamics` empty and uses its own state fields. A domain that has no notion of force or material leaves `physical` empty. The core reasons over object records and transitions, not over a fixed physical ontology.
 
@@ -214,9 +214,7 @@ The Object record carries this grounding in `space` (location/geometry) and `kin
 |---|---|---|
 | Maze | Walkable cells + walls; exit position; BFS topology through open cells | Cannot enter a wall; reach the exit |
 | Chess | 64 squares; files, ranks, diagonals; knight-jump geometry; line-of-sight | Piece movement rules; checkmate; stalemate |
-| Go | 19×19 intersections; liberties; connected groups | Placement; capture; ko; eyes |
 | Tic-tac-toe | 3×3 grid cells; rows, columns, diagonals | Placement in empty cell; three-in-a-row |
-| Scheduling | Time slots + resources; dependency edges | No double-booking; deadlines; dependency order |
 
 The engine's Thought Copy projection advances every agent through this physics first, then evaluates rules and constraints on the projected state. A candidate that is rule-legal but physically impossible (moving through a wall, jumping to a non-adjacent square with no such geometry) is rejected by the physics layer before any rule is consulted.
 
@@ -260,7 +258,7 @@ Rules:
 Every reader follows the same contract:
 
 1. **Acquire.** Assign `frame_id` and a timestamp or progression index.
-2. **Normalize/parse.** Convert raw input into the domain's canonical representation: pixels for vision, a board array for chess/Go, an event log, a numeric table for telemetry.
+2. **Normalize/parse.** Convert raw input into the domain's canonical representation: pixels for vision, a board array for chess/tic-tac-toe, an event log, a numeric table for telemetry.
 3. **Segment/associate.** Split the representation into candidate entities (contours, cells, records) and associate them with existing tracks.
 4. **Extract signatures.** Fill the domain's declared channels (Section 11).
 5. **Classify.** Match against the Object Book (Section 6.3).
@@ -291,14 +289,14 @@ No reader, visual or otherwise, may use a neural network, a learned embedding, o
 
 ### 5.3 Structured and symbolic readers
 
-Structured domains do not need image processing. Chess and Go are the reference examples:
+Structured domains do not need image processing. Chess and tic-tac-toe are the reference examples:
 
 - The board or grid is read directly.
-- Each piece, stone, or record becomes an object with a known class, position, and agent ownership.
+- Each piece, mark, or record becomes an object with a known class, position, and agent ownership.
 - Signature channels that do not apply are absent (`None`); classification uses the symbolic matching path (Section 6.3) with confidence `1.0` when the reader emits an exact symbol.
-- Tactical patterns (fork, pin, ladder, eye) are predicate concepts evaluated against the domain state, not signature matches.
+- Tactical patterns (fork, pin, double attack) are predicate concepts evaluated against the domain state, not signature matches.
 - Relations (`attacks`, `blocking`, `left_of`, etc.) are computed from domain rules.
-- Agent ids are domain-defined; chess and Go use `ego` and `opponent`.
+- Agent ids are domain-defined; chess and tic-tac-toe use `ego` and `opponent`.
 
 ### 5.4 Context feed
 
@@ -520,7 +518,7 @@ Association rules:
 - A track with `missed_frames > max_missed_frames` (default 5) becomes `LOST`. Its `memory_links` are retained. If it reappears, re-identify by signature and `domain_state` (position in physical profiles); the new object gets a new `object_id` and `previous_id` points to the old one.
 - `agent_id` assignment:
   - ego is always `ego`;
-  - chess and Go use `ego` and `opponent`;
+  - chess and tic-tac-toe use `ego` and `opponent`;
   - AV tracks for independent actors get `agent_<counter>`;
   - the AgentModel persists by `agent_id`, so the same physical actor keeps its history across frames.
 - `object_id` is stable while the track is alive.
@@ -667,7 +665,7 @@ def project(candidate, world, horizon, beam_width=4, time_step=None, ego_id="ego
 Turn order:
 
 - `simultaneous`: all agents advance every step (AV).
-- `alternating`: only the side to move acts each step (chess, Go); the other side is projected by policy when its turn arrives.
+- `alternating`: only the side to move acts each step (chess, tic-tac-toe); the other side is projected by policy when its turn arrives.
 - `event`: agents act when their triggering event occurs; order by event time, then `agent_id`.
 - `custom`: the DomainProfile supplies a deterministic ordering function.
 
@@ -698,12 +696,12 @@ class AgentModel:
     last_seen: float
 ```
 
-Policy features are domain-defined (Section 18). A profile may key on an exact `state_hash`, a quantized feature tuple, a symbolic token, or a graph neighborhood. Reference examples: chess and Go use exact `state_hash`; AV uses quantized `(relative_lane, relative_speed, relative_distance, ego_last_action)`.
+Policy features are domain-defined (Section 18). A profile may key on an exact `state_hash`, a quantized feature tuple, a symbolic token, or a graph neighborhood. Reference examples: chess and tic-tac-toe use exact `state_hash`; AV uses quantized `(relative_lane, relative_speed, relative_distance, ego_last_action)`.
 
 Prediction:
 
 1. **Exact pattern:** if `pattern_key` has at least two observations, return the most frequent action. Confidence = `count / total`. Ties break lexicographically by action id.
-2. **Near pattern:** if no exact key and the profile declares a quantized metric (AV), use the nearest key within the declared distance limit; confidence is multiplied by `0.8`. Exact/hash keys (chess/Go) are exact-match only.
+2. **Near pattern:** if no exact key and the profile declares a quantized metric (AV), use the nearest key within the declared distance limit; confidence is multiplied by `0.8`. Exact/hash keys (chess/tic-tac-toe) are exact-match only.
 3. **Fallback:** the DomainProfile declares one deterministic fallback per agent kind: physical profiles use constant velocity; board profiles repeat the last action or `pass`; other profiles hold state.
 4. **Exploration:** if `exploration_until > step`, use the fallback and mark confidence low.
 5. Record the prediction basis in the trace: `exact_pattern`, `near_pattern`, `fallback`, or `exploration`.
@@ -720,7 +718,7 @@ Intentions are derived, not stored as truth:
 intentions: list[dict]  # {goal_hint, predicted_action, confidence, basis}
 ```
 
-`goal_hint` comes from domain inference rules (e.g., turn signal plus lane position → "turning right"; a taught chess pattern → "kingside attack"; a job's dependency edge → "waiting on build"). If no rule applies, the list is empty. Intentions influence salience and the trace; they never override domain feasibility checks.
+`goal_hint` comes from domain inference rules (e.g., turn signal plus lane position → "turning right"; a taught chess pattern → "kingside attack"; a taught tic-tac-toe pattern → "block the fork"). If no rule applies, the list is empty. Intentions influence salience and the trace; they never override domain feasibility checks.
 
 ### 8.6 Context injection
 
@@ -846,7 +844,7 @@ class UnknownPolicy:
 
 ### 8.12 Think-time budget
 
-- Each domain sets `budget_ms` (chess 1000 ms, Go 1000 ms, AV 50 ms by default).
+- Each domain sets `budget_ms` (chess 1000 ms, tic-tac-toe 1000 ms, AV 50 ms by default).
 - The engine checks `time.monotonic()` after each projection. If the budget is exhausted, it stops and returns the best feasible candidate found so far with `budget_exhausted = true`.
 - If no feasible candidate was found, it returns `None` and the caller invokes the fail-safe hook.
 - For deterministic tests, `max_projections` is an alternative stop condition. Both the wall-clock result and the projection count are traced.
@@ -1383,9 +1381,7 @@ cost = w_progress * (1 - goal_progress)
 | Domain | Supported primitives | Notes |
 |---|---|---|
 | Chess | `move` | All other primitives are unsupported and rejected at schema validation. |
-| Go | `move` | Placement is a `move` to an empty intersection. |
 | AV | `move`, `rotate`, `stop`, `mode_switch` | `attach`, `detach`, `insert`, `scale` are unsupported. |
-| Scheduling | `move`, `stop`, `mode_switch` | `move` reassigns a slot; `stop` holds; `mode_switch` changes policy. |
 | Geometry / teaching | all eight | Used for composition examples and physical reasoning. |
 | Any other domain | declared subset + custom primitives | The profile supplies semantics; unsupported core primitives are rejected. |
 
@@ -1514,7 +1510,7 @@ Excluded from the hash: salience, recognition confidence, memory links, trace id
 
 `pattern_key` is domain-defined:
 
-- chess and Go: `state_hash`;
+- chess and tic-tac-toe: `state_hash`;
 - AV: a quantized string `(relative_lane, relative_speed, relative_distance, ego_last_action)`.
 
 ---
@@ -1592,7 +1588,7 @@ class Goal:
 
 ### 13.2 How goals are set
 
-1. **Domain configuration.** Each domain declares its initial goals (e.g., chess: win; Go: maximize score; AV: reach destination).
+1. **Domain configuration.** Each domain declares its initial goals (e.g., chess: win; tic-tac-toe: win; AV: reach destination).
 2. **Human input.** A human can push, edit, or cancel a goal at any time.
 3. **Context rules.** A context fact may inject a goal (e.g., `arrive_by = 18:00`).
 4. **Engine decomposition.** A domain supplies decomposition rules such as:
@@ -1751,9 +1747,8 @@ class TimeModel:
 
 ### 15.2 Discrete and event domains
 
-- A discrete domain advances by one action or tick; chess and Go are reference examples.
+- A discrete domain advances by one action or tick; chess and tic-tac-toe are reference examples.
 - Chess: one ply = one step; horizon default 4 plies.
-- Go: one move = one step; horizon default 2 moves.
 - An event domain advances when a declared event occurs; `step` is the event index and ordering is event time, then event id.
 - `duration` is measured in progression units.
 - Positions snap to the domain's discrete coordinates.
@@ -1790,7 +1785,7 @@ AV is the reference continuous profile.
 - `snapshot_age = now - snapshot.timestamp`.
 - `plan_age = now - plan.created_at`.
 - AV defaults: `perception_hz = 20`, `decision_hz = 20`, `actuation_hz = 50`, `max_snapshot_age = 0.1 s`, `max_plan_age = 0.1 s`, `budget_ms = 50`.
-- Chess/Go: event-driven, `max_snapshot_age = ∞` for the turn, `budget_ms = 1000`.
+- Chess/tic-tac-toe: event-driven, `max_snapshot_age = ∞` for the turn, `budget_ms = 1000`.
 - If three consecutive snapshots are stale, call the fail-safe hook.
 - A plan that references a stale `snapshot_id` is never executed.
 
@@ -1880,7 +1875,7 @@ Derived each tick or each projection step: `relations`, `intentions`. `salience`
 ### 16.8 Kinematics in non-continuous domains
 
 - `kinematics` is optional.
-- For chess/Go, velocity and acceleration are zero unless the domain derives them from consecutive positions.
+- For chess/tic-tac-toe, velocity and acceleration are zero unless the domain derives them from consecutive positions.
 - The `TimeModel.kind` determines which fields are meaningful. A non-continuous domain never reads continuous velocity as authoritative.
 
 ### 16.9 Object lifecycle
@@ -1923,7 +1918,7 @@ The full decision loop:
 12. Emit the structured DecisionTrace, including no-op and fail-safe decisions.
 ```
 
-Progression is discrete for chess and Go, continuous for AV, and event-ordered for event domains. "All agents advance" means every independent actor advances on its own trajectory or policy during projection, not just the ego.
+Progression is discrete for chess and tic-tac-toe, continuous for AV, and event-ordered for event domains. "All agents advance" means every independent actor advances on its own trajectory or policy during projection, not just the ego.
 
 ---
 
@@ -1934,7 +1929,6 @@ Progression is discrete for chess and Go, continuous for AV, and event-ordered f
 | Domain | Time | Supported primitives | Modes | Unknown policy | Fail-safe | Policy features | Context examples |
 |---|---|---|---|---|---|---|---|
 | **Chess** | Discrete | `move` | `game` | `strict` | Flag/resign with reason | `state_hash` | Clock, rating, tournament round |
-| **Go** | Discrete | `move` | `game` | `permissive` | `pass` | `state_hash` | Komi, handicap |
 | **AV** | Continuous | `move`, `rotate`, `stop`, `mode_switch` | `drive`, `transit`, `walk` | `cautious` | Controlled stop + handover | Quantized relative state | Date, protest, road closure, personal avoid zones |
 
 ### 18.2 Domain contract
@@ -1980,7 +1974,7 @@ A `mode_switch` is valid only along `allowed_transitions`. State carried over is
 
 ### 18.4 Domain specifics
 
-**Domain maturity:** The domain profiles described here (chess, Go, AV) are
+**Domain maturity:** The domain profiles described here (chess, AV) are
 **reference implementations** created to prove ANYA's domain-neutrality. They
 are **not hardened production systems** — they demonstrate how the same five
 core blocks can be applied to different problem areas.
@@ -1992,14 +1986,6 @@ core blocks can be applied to different problem areas.
 - Action schema: `move_piece`; preconditions include path clear, king safety, turn ownership.
 - Opponent model: exact `state_hash` patterns; strategy shifts logged when the opponent deviates twice.
 - Fail-safe: if no legal move, flag/resign with the reason and the checked king.
-
-**Go**
-
-- Reader: grid array → stone objects; empty intersections are potential positions, not objects.
-- Object Book: stone, group, eye, ladder, ko threat.
-- Action schema: `move` to an empty intersection; capture and ko rules as preconditions/effects.
-- Opponent model: `state_hash` patterns; Go's branching factor makes beam width and horizon domain-configured (default beam 4, horizon 2).
-- Fail-safe: `pass` when no beneficial move is found; never crash on a full board.
 
 **AV**
 
@@ -2075,7 +2061,6 @@ Defaults:
 | Domain | Fail-safe behavior |
 |---|---|
 | Chess | Flag/resign with the reason and the position; no illegal move is ever emitted. |
-| Go | `pass`; if passing is illegal, resign. |
 | AV | Controlled stop in the current lane, hazard lights, human handover after 10 s stopped. |
 | Any | If the hook itself raises: AV performs an emergency stop; board games emit no move and a trace. |
 
@@ -2216,7 +2201,7 @@ Dependencies: Python standard library only. Optional NumPy/OpenCV for classical 
 
 ## 22. Build Sequence
 
-Phases 1–5 are domain-neutral. Phases 6–10 are reference profiles that prove the contracts; passing them is evidence, not the definition of the framework.
+Phases 1–5 are domain-neutral. Phases 6–9 are reference profiles that prove the contracts; passing them is evidence, not the definition of the framework.
 
 Each phase has an exit criterion before the next begins.
 
@@ -2236,13 +2221,11 @@ Each phase has an exit criterion before the next begins.
    Exit: legal move generation, opponent modeling, Sicilian adaptation scenario, fail-safe, and explainable rejection.
 8. **Unknown Bucket + Teacher.**
    Exit: one explanation of one bucket item classifies the whole cluster and a new, different-looking instance; invalid rules are rejected with line/column.
-9. **Go domain.**
-   Exit: same core blocks; capture, ko, pass, and a full game without domain-specific core edits.
-10. **AV domain.**
+9. **AV domain.**
     Exit: classical shape/movement/acceleration recognition, multi-agent traffic, context/protest/personal constraints, drive → transit abandonment, controlled-stop fail-safe.
-11. **Human teaching (one-shot).**
+10. **Human teaching (one-shot).**
     Exit: the teacher compiles a structured rule, tests positive and negative examples, rejects invalid rules with line/column, and adds the concept to the Object Book. No autonomous mining or promotion occurs.
-12. **Discrepancy log and human retraining.**
+11. **Discrepancy log and human retraining.**
     Exit: misclassifications, prediction errors, rejected rules, and fail-safes append structured discrepancies with episode and trace links; a human can review them, teach or edit domain code, and mark them resolved. Logging changes no behavior.
 
 ---
@@ -2317,7 +2300,7 @@ Each phase has an exit criterion before the next begins.
 | Shared-memory hacks | Python objects copied into a Thought Copy. |
 | "Resonance" as thought | Copy → project → validate → trace. |
 | Learning from 10,000 examples | One human explanation plus explicit domain edits; discrepancies are logged for human review. |
-| Domain-specific core | The same five blocks for chess, Go, and vehicles. |
+| Domain-specific core | The same five blocks for chess, maze, tic-tac-toe, and vehicles. |
 | Isolated action testing | Associative chaining + multi-agent projection + active remembering + context + abandonment. |
 | Single-opponent assumption | Multi-agent world with many independent actors. |
 | Silent failure | Structured trace + fail-safe hook. |
@@ -2330,7 +2313,7 @@ Each phase has an exit criterion before the next begins.
 | Requirement | Where satisfied |
 |---|---|
 | Generic, domain-independent thinking framework | Sections 1, 4, 4.1, 18 |
-| Chess, Go, AV as interchangeable reference profiles | Sections 4, 18, 22 |
+| Chess, maze, tic-tac-toe, AV as interchangeable reference profiles | Sections 4, 18, 22 |
 | Usable beyond physical, visual, and board-game domains | Sections 4.1, 10.1, 11, 18.6, 23 |
 | No neural networks, ever | Sections 1.2, 2, 24; exit criteria |
 | No LLMs, ever | Sections 1.2, 2, 24; exit criteria |
@@ -2393,7 +2376,7 @@ Each phase has an exit criterion before the next begins.
 | 25 | Partially unknown scenes were unspecified | Unknown fraction, critical unknown, policy | 8.11 |
 | 26 | Failed episodes in learning were unspecified | Failures stored with outcome label; discrepancies logged for human retraining | 9.1, 9.7 |
 | 27 | Concept validity duration was unspecified | Revalidation schedule and retirement | 6.2, 9.6 |
-| 28 | `scale` in chess/Go was meaningless | Domain primitive subsets; unsupported is an error | 10.5 |
+| 28 | `scale` in chess/tic-tac-toe was meaningless | Domain primitive subsets; unsupported is an error | 10.5 |
 | 29 | `attach`/`detach` semantics were undefined | Attachment record and rigid-body behavior | 10.2, 16.7 |
 | 30 | `mode_switch` semantics were undefined | Mode graph, carried state, swapped state | 10.2, 13.7, 18.3 |
 | 31 | Salience weight tuning was unspecified | Domain config, human or deterministic calibration | 8.9 |
@@ -2431,11 +2414,10 @@ These are defaults chosen to close the gaps. They are easy to change before codi
 | Persistence | JSON + JSONL, no SQLite | Dependency-free, human-readable, diffable, enough for v1. |
 | Concurrency | Single-threaded core | Deterministic traces and simpler reasoning. |
 | Chess fail-safe | Flag/resign with reason | Never emit an illegal or silent move. |
-| Go fail-safe | `pass` | Legal and safe. |
 | AV fail-safe | Controlled stop + handover after 10 s | Safety-first. |
 | AV modes | `drive`, `transit`, `walk` | Covers the drive → tube example. |
-| Unknown policy | Chess `strict`, Go `permissive`, AV `cautious` | Matches risk in each domain. |
-| Projection | Beam width 4; horizon chess 4, Go 2, AV 5 s | Bounded, deterministic, explainable. |
+| Unknown policy | Chess `strict`, AV `cautious` | Matches risk in each domain. |
+| Projection | Beam width 4; horizon chess 4, AV 5 s | Bounded, deterministic, explainable. |
 | Audio plugin | Interface and binding record now; implementation later | Reserves the hook without expanding v1. |
 
 ---

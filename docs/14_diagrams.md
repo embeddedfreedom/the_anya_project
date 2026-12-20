@@ -391,7 +391,7 @@ isolated WorldState timeline with explicit time_step progression.
 
 ```
 RAW INPUT
-   (FEN / maze array / AV scene / job list / terrain contour)
+   (FEN / maze array / AV scene / terrain contour)
           │
           ▼
 ┌─────────────────────┐

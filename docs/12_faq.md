@@ -37,7 +37,7 @@ dependency.
 ### Q: Is ANYA a chess engine?
 
 No. Chess is one reference domain among several. ANYA's core is
-domain-neutral; chess, AV, Go, tic-tac-toe are all just
+domain-neutral; chess, maze, AV, tic-tac-toe are all just
 `DomainProfile` extensions of the same engine.
 
 ### Q: Why no neural networks / LLMs / embeddings?

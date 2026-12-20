@@ -27,7 +27,7 @@ raw input
    ▼
 ┌─────────────────┐
 │ Block 1: Reader │  turns raw input (FEN, maze grid, contours,
-│ PerceptionPlugin│  job table) into Object records
+│ PerceptionPlugin│  terrain contour) into Object records
 └─────────┬───────┘
           │ Object records
           ▼
@@ -72,7 +72,7 @@ Every domain plugs in through a single extension point: the `DomainProfile`
 ### Purpose
 
 Convert whatever the domain receives (a FEN string, a 2D maze array, camera
-contours, a job table) into `Object` records. The reader never mutates the
+contours, a terrain contour) into `Object` records. The reader never mutates the
 world or the book — it only produces objects.
 
 ### Data flow: raw input → Object records
@@ -83,7 +83,7 @@ world or the book — it only produces objects.
 │  (FEN string,   │────▶│   context) → PerceptionResult       │
 │  maze grid,     │     │                                       │
 │  contours,      │     │  PerceptionResult {                 │
-│  job table}     │     │    frame_id, timestamp,             │
+│  terrain}       │     │    frame_id, timestamp,             │
 └─────────────────┘     │    objects: [Object, Object, ...],  │
                         │    degraded: bool,                  │
                         │    errors: [str, ...]               │
@@ -153,7 +153,7 @@ class Object:
     last_accessed: float = 0.0             # Timestamp of last working-memory access
 
     # --- Hardening fields (real-world / physical domains) ---
-    semantic_class: str | None = None      # e.g. "pedestrian", "vehicle", "job"
+    semantic_class: str | None = None      # e.g. "pedestrian", "vehicle", "obstacle"
     affordances: list[str] = field(default_factory=list)  # e.g. "can_move", "can_collide"
     # Capped at MAX_AFFORDANCES_PER_OBJECT = 64
     threat_level: float = 0.0              # 0.0 harmless … 1.0 critical (clamped to [0,1])

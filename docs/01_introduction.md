@@ -18,7 +18,7 @@ you can read Python and follow a flowchart, you can understand ANYA.
 ## What ANYA is
 
 ANYA is a Python framework for making decisions in "domains" — concrete
-problem areas such as chess, mazes, self-driving cars, tic-tac-toe, Go,
+problem areas such as chess, mazes, self-driving cars, tic-tac-toe,
 and terrain recognition. A domain is any setting in which an
 agent must choose among possible actions to achieve a goal.
 

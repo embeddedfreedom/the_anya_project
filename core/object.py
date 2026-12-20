@@ -75,7 +75,7 @@ class Object:
     # Block 1 hardening: semantic classes and affordances for real-world domains
     # (e.g., autonomous driving, robotics). These are generic — any domain may
     # use them or leave them empty.
-    semantic_class: str | None = None  # e.g., "pedestrian", "vehicle", "obstacle", "job", "resource"
+    semantic_class: str | None = None  # e.g., "pedestrian", "vehicle", "obstacle", "resource"
     affordances: list[str] = field(default_factory=list)  # e.g., "can_move", "can_collide", "can_block"
     threat_level: float = 0.0  # 0.0 = harmless, 1.0 = critical
     predictability: float = 1.0  # 1.0 = fully predictable, 0.0 = completely erratic

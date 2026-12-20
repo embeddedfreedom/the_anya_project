@@ -46,7 +46,7 @@ git checkout master
 git pull
 ```
 
-Work on `master` — it contains the core, all domains (chess, maze, AV, Go, and tic-tac-toe), the terrain bucket demo (`demos/terrain_bucket_demo.py`), `visualize_maze.py`, and all documentation.
+Work on `master` — it contains the core, all domains (chess, maze, AV, and tic-tac-toe), the terrain bucket demo (`demos/terrain_bucket_demo.py`), `domains/maze/visualiser/visualize_maze.py`, and all documentation.
 
 ---
 

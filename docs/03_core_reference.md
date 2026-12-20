@@ -67,7 +67,7 @@ class Object:
     last_accessed: float = 0.0
 
     # Hardening fields (real-world / physical domains):
-    semantic_class: str | None = None     # e.g. "pedestrian", "vehicle", "job"
+    semantic_class: str | None = None     # e.g. "pedestrian", "vehicle", "obstacle"
     affordances: list[str] = field(default_factory=list)  # e.g. "can_move"
     threat_level: float = 0.0             # 0.0 harmless .. 1.0 critical
     predictability: float = 1.0           # 1.0 predictable .. 0.0 erratic

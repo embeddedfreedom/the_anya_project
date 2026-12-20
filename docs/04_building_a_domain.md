@@ -62,10 +62,10 @@ Optional but common:
 
 Answer these questions before writing code:
 
-1. **Space:** What is the world made of? (squares, grid cells, lanes, slots)
-2. **Connectivity:** How do things relate? (attacks, blocks, depends on)
-3. **Goal:** What are we trying to achieve? (checkmate, reach exit, finish jobs)
-4. **Rules:** What may or may not be done? (no walls, no own pieces, no deadlines)
+1. **Space:** What is the world made of? (board squares, maze cells, road lanes)
+2. **Connectivity:** How do things relate? (legal moves, adjacent cells, lanes)
+3. **Goal:** What are we trying to achieve? (checkmate, reach the exit, win the game)
+4. **Rules:** What may or may not be done? (no walls, no own pieces, no illegal moves)
 
 ---
 
@@ -762,4 +762,4 @@ Before considering a domain done:
 - Chess: `domains/chess/` — walkthrough in `05_chess_example.md`
 - Maze: `domains/maze/` — walkthrough in `06_maze_example.md`
 - Terrain: `demos/terrain_bucket_demo.py` — walkthrough in `07_terrain_example.md`
-- AV / Tic-Tac-Toe / Go / Scheduling: reference profiles under `domains/`.
+- AV / Tic-Tac-Toe: reference profiles under `domains/`.

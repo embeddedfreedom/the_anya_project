@@ -16,7 +16,7 @@ the module where it's defined.
 ## A–E (Terms starting with A through E)
 
 **Action schema** — A description of one thing a domain can do (e.g. "move a
-piece", "stop a vehicle", "reassign a job"). It names the action, its
+piece", "stop a vehicle", "place a mark"). It names the action, its
 parameters, preconditions, effects, and cost. Defined in `core/profile.py`
 (`ActionSchema`).
 
@@ -86,7 +86,7 @@ discrepancies linked to episodes and DecisionTraces, so a human can retrain
 the system by editing domain code or teaching concepts.
 
 **Domain** — A problem area ANYA can operate in: chess, maze, AV, tic-tac-toe,
-Go, terrain.
+terrain.
 
 **Domain profile** (`DomainProfile`) — The single extension point for a domain.
 It tells the core the domain's name, state space, time kind, actions,
@@ -276,6 +276,5 @@ actively reasoning about in a decision cycle. Defined in `core/engine.py`
 ## Branch terms
 
 **`master`** — The main branch. Contains core, docs, all domains
-(chess, maze, tic-tac-toe), `demos/terrain_bucket_demo.py`,
-and `visualize_maze.py`. The `av` and `go` reference profiles are also on
-`master` as lightweight profiles without dedicated test suites.
+(chess, maze, AV, tic-tac-toe), `demos/terrain_bucket_demo.py`,
+and `domains/maze/visualiser/visualize_maze.py`.
