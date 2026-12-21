@@ -242,7 +242,6 @@ main {
     border-radius: 8px;
     background: #000;
     display: block;
-    pointer-events: none;
 }
 
 .media-placeholder strong { color: #0f172a; font-size: 1.05rem; }
