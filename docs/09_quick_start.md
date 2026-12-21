@@ -26,7 +26,10 @@ problem area.
 - A terminal
 - About five minutes
 
-No packages to install for the core engine, domain models, or terrain demo — ANYA uses only the Python standard library. (Only the optional GUI visualizer `visualize_maze.py` requires `pygame` and `PySide6`.)
+No packages to install for the core engine, domain models, terrain demo, or
+corridor pipeline demo — ANYA uses only the Python standard library. (The
+optional GUI visualizers, such as `visualize_maze.py` and
+`visualize_corridor.py`, require `pygame` and `PySide6`.)
 
 ---
 
@@ -147,15 +150,41 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/terrain_bucket_demo.py
 
 Demonstrates classical shape signatures (Fourier + Hu + curvature), Unknown Bucket clustering, and one-shot rule teaching for `mountain`.
 
-### 2. Maze GUI visualizer (optional)
-
-Requires `pygame` and `PySide6`:
+### 2. Corridor end-to-end pipeline demo (full five-block loop)
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 visualize_maze.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/corridor_pipeline_demo.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/corridor_pipeline_demo.py --scenario overtaking
 ```
 
-### 3. Run any domain model directly (`chess`, `maze`, `tictactoe`, `av`)
+Runs a small corridor fixture through the complete loop: reader → Object Book
+classification → tracker → ThoughtEngine decision → action applied → agents
+and world time advanced → next frame. Selectable presets are `baseline`,
+`intersection`, `blocked_lane`, `overtaking`, and `unavoidable`; reachable
+scenarios run until the ego reaches its destination (x=80m). It is a teaching
+fixture, not a fifth reference domain. Signal precedence: a red signal
+controlling ANYA is always a hard stop, even if crossing traffic runs its own
+red light; cross-traffic signals never override the ego signal.
+
+### 3. GUI visualizers (optional)
+
+Requires `pygame` and `PySide6`.
+
+Corridor pipeline visualizer (live classification, candidates, scenario
+selector, intersections / lane changes / collision risk / fail-safe, and
+unknown objects):
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_corridor.py --scenario intersection
+```
+
+Maze visualizer:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 domains/maze/visualiser/visualize_maze.py
+```
+
+### 4. Run any domain model directly (`chess`, `maze`, `tictactoe`, `av`)
 
 Every domain exposes `PROFILE` and `make_world()` so you can run a decision cycle directly through `ThoughtEngine`:
 
@@ -174,7 +203,7 @@ print_trace(trace)
 
 For the continuous autonomous-vehicle profile (`domains.av`), pass a scene to `make_world(vehicles=[...])` with an `"ego"` vehicle dictionary (see `domains/av/config.py`).
 
-### 4. Run any domain with `run_domain.py` (simpler alternative)
+### 5. Run any domain with `run_domain.py` (simpler alternative)
 
 Instead of the inline Python above, use the `run_domain.py` entry point — one command per domain:
 
@@ -213,6 +242,7 @@ You can also run an individual domain's tests:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_chess -v
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_maze tests.test_maze -v
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_tictactoe -v
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.test_e2e_pipeline -v
 ```
 
 ---

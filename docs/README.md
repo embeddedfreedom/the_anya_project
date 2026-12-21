@@ -40,6 +40,9 @@ the actual code.
 - **Maze** (`06_maze_example.md`) documents `domains/maze/`,
   `tests/domains/test_maze.py`, `tests/test_maze.py`, and `visualize_maze.py`.
 - **Terrain** (`07_terrain_example.md`) documents `demos/terrain_bucket_demo.py`.
+- **Corridor pipeline** documents the scenario presets in
+  `demos/corridor_pipeline_demo.py`, the scenario-selectable
+  `demos/visualize_corridor.py`, and `tests/test_e2e_pipeline.py`.
 
 ## Testing
 
@@ -49,5 +52,5 @@ Run the full test suite from the repository root:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 172 tests pass on `master`.
+All 186 tests pass on `master`.
 

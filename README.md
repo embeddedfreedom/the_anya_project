@@ -27,7 +27,8 @@ framework specified in [ANYA_FOUNDATION.md](ANYA_FOUNDATION.md).
   multi-step projection on copied worlds, constraints, goals, modes, fail-safe
   handling, and structured `DecisionTrace` output.
 - Four reference domain profiles (`chess`, `maze`, `av`, `tictactoe`), a
-  terrain one-shot teaching demo, optional visualisers, and unit tests.
+  terrain one-shot teaching demo, a corridor end-to-end pipeline demo and
+  visualiser, optional visualisers, and unit tests.
 - A teaching and portfolio codebase: the core uses the Python standard library
   first, with optional PySide6 + pygame visualisers.
 
@@ -103,13 +104,15 @@ Documentation lives under [`docs/`](docs/README.md):
 │   │   └── visualiser/visualize_av.py     # optional PySide6 + pygame visualiser
 │   └── tictactoe/        # lightweight stub / reference profile
 ├── demos/
-│   └── terrain_bucket_demo.py  # Unknown Bucket + one-shot teaching demo
+│   ├── corridor_pipeline_demo.py  # scenario presets; runs to destination (headless)
+│   ├── visualize_corridor.py      # optional PySide6 + pygame corridor visualiser
+│   └── terrain_bucket_demo.py     # Unknown Bucket + one-shot teaching demo
 ├── docs/                 # documentation (see list above)
 ├── trace/
 │   └── log.py            # DecisionTrace renderer
 ├── config/
 │   └── settings.py       # framework defaults
-├── tests/                # unit tests (172 tests)
+├── tests/                # unit tests (186 tests)
 └── ANYA_FOUNDATION.md    # design specification and rationale
 ```
 
@@ -136,6 +139,15 @@ Documentation lives under [`docs/`](docs/README.md):
 - **Terrain bucket demo** — `demos/terrain_bucket_demo.py`:
   classical shape signatures (Fourier + Hu + curvature) + Unknown Bucket
   clustering + one-shot teacher rule for terrain shapes.
+- **Corridor pipeline demo** — `demos/corridor_pipeline_demo.py`:
+  compact fixture that runs the full five-block loop (reader → Object Book
+  classification → tracker → ThoughtEngine → world update → next frame)
+  with selectable presets (`baseline`, `intersection`, `blocked_lane`,
+  `overtaking`, `unavoidable`). Reachable scenarios run until the ego reaches
+  its destination; `unavoidable` demonstrates the controlled-stop fail-safe.
+  Optional PySide6 + pygame visualiser in `demos/visualize_corridor.py` with
+  a scenario selector, and integration tests in
+  `tests/test_e2e_pipeline.py`. **Teaching fixture, not a reference domain.**
 - **Reference profiles** — AV (`domains/av/`), tic-tac-toe (`domains/tictactoe/`): lightweight stubs with reader, objects, actions, constraints, modes, fail-safe, and `DomainProfile`. AV includes working collision avoidance, speed limit, traffic light, and comfort constraints. Minimal compared to the full showcases (`chess`, `maze`). Tic-tac-toe has a walkthrough in `docs/15_ttt_example.md`.
   **Reference implementations — demonstrate domain-neutrality, not production systems.**
 
@@ -158,6 +170,27 @@ Terrain bucket one-shot teaching demo:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/terrain_bucket_demo.py
 ```
 
+Corridor end-to-end pipeline demo (full five-block loop):
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/corridor_pipeline_demo.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/corridor_pipeline_demo.py --scenario overtaking
+```
+
+Scenarios: `baseline`, `intersection`, `blocked_lane`, `overtaking`,
+`unavoidable`. Reachable scenarios run until the ego reaches x=80m.
+Signal precedence: a red signal controlling ANYA is always a hard stop, even
+if cross traffic is running its own red light; cross-traffic signals never
+override the ego signal.
+
+Corridor pipeline visualizer (optional; requires `pygame` and `PySide6`;
+choose the scenario in the Scenario box or pass `--scenario`):
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_corridor.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_corridor.py --scenario intersection
+```
+
 Maze visualizer (optional; requires `pygame` and `PySide6`):
 
 ```bash
@@ -172,4 +205,4 @@ See [`docs/09_quick_start.md`](docs/09_quick_start.md) for running `ThoughtEngin
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 172 tests pass on `master`.
+All 186 tests pass on `master`.

@@ -608,8 +608,8 @@ domains/*/     → one self-contained folder per domain model
                  ├── fail_safe.py  domain fail-safe hook
                  ├── run.py        standalone entry point
                  └── visualiser/   pygame + OpenGL 3D renderer (chess, maze)
-demos/         → one-shot demos (terrain bucket)
-tests/         → 172 unit tests, all passing
+demos/         → teaching demos/fixtures (terrain bucket, corridor pipeline)
+tests/         → 186 tests, all passing
 trace/         → DecisionTrace rendering (print_trace)
 core/          → domain-neutral five blocks (Reader, Object Book,
                  Thought Copy, Thought Engine, Memory & Teaching)

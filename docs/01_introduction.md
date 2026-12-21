@@ -333,7 +333,7 @@ Run the full test suite from the repository root:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 172 tests pass on `master`.
+All 186 tests pass on `master`.
 
 ---
 

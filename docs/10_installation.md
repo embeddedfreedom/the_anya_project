@@ -25,7 +25,7 @@ hardened component, and each `domains/<name>/` is a proof-of-concept.
 | Disk | ~20 MB | Repository checkout only |
 | Network | None | No downloads or pip installs required |
 
-ANYA's core engine, domain profiles, and terrain demo are dependency-free: they import only the Python standard library. (Only the optional GUI maze visualizer `visualize_maze.py` requires `pygame` and `PySide6`.)
+ANYA's core engine, domain profiles, terrain demo, and corridor pipeline demo are dependency-free: they import only the Python standard library. (Only the optional GUI visualizers `visualize_maze.py` and `visualize_corridor.py` require `pygame` and `PySide6`.)
 
 ---
 
@@ -44,7 +44,7 @@ git checkout master
 git pull
 ```
 
-Work on `master` — it contains the core, all domains (chess, maze, AV, and tic-tac-toe), the terrain bucket demo (`demos/terrain_bucket_demo.py`), `domains/maze/visualiser/visualize_maze.py`, and all documentation.
+Work on `master` — it contains the core, all domains (chess, maze, AV, and tic-tac-toe), the terrain bucket demo (`demos/terrain_bucket_demo.py`), the corridor pipeline demo (`demos/corridor_pipeline_demo.py`), the optional visualizers (`demos/visualize_corridor.py`, `domains/maze/visualiser/visualize_maze.py`), and all documentation.
 
 ---
 
@@ -91,8 +91,8 @@ If you see a traceback or an error, see `11_troubleshooting.md`.
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-Success prints `Ran 172 tests in X.XXXs` followed by `OK`.
-All 172 tests pass on `master`. If any test fails, see
+Success prints `Ran 186 tests in X.XXXs` followed by `OK`.
+All 186 tests pass on `master`. If any test fails, see
 `11_troubleshooting.md`.
 
 ---

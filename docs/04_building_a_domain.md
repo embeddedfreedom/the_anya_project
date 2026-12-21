@@ -588,6 +588,91 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t 
 
 ---
 
+## Wiring the loop (caller responsibilities)
+
+`ThoughtEngine.decide()` operates on a `WorldState`; it does not own
+perception, tracking, or real-world advancement. A live domain loop wires the
+blocks in this order:
+
+```python
+perception = registry.read(domain, raw_frame, context={...}, modality=...)
+
+# 1. Classify detections BEFORE tracking so tracks store recognised labels.
+for obj in perception.objects:
+    result = book.classify(
+        obj, memory=memory, domain=domain, episode_id=perception.frame_id
+    )
+    # apply result: class_name, state, recognition_confidence, actions_allowed
+
+tracked = tracker.update(perception.objects, perception.timestamp)
+
+# 2. Put tracked objects into the world; record unknowns by tracked id.
+world.objects = {obj.id: obj for obj in tracked}
+for obj in tracked:
+    if obj.state == "UNKNOWN":
+        memory.add_to_bucket({
+            "id": obj.id,
+            "signature": obj.signature,
+            "domain_state": obj.domain_state,
+            "timestamp": perception.timestamp,
+        })
+
+trace = engine.decide(world, profile, trace_id=f"tick_{tick}")
+
+# 3. Apply the selected action yourself, advance other agents and time,
+#    update time-varying facts, then render the next raw frame.
+profile.apply_candidate(world, selected_action)
+```
+
+Caller rules that are easy to miss:
+
+- **Classify before `Tracker.update()`.** The tracker stores deep copies of
+  the objects it receives. Classifying afterwards leaves those stored copies
+  unlabeled, and re-acquisition compares unlabeled signatures.
+- **Feed UnknownBucket with stable tracked ids.** Using per-frame raw
+  detection ids creates duplicate bucket observations for one physical
+  object.
+- **The caller owns real-world advancement.** `decide()` projects on Thought
+  Copies and does not mutate the input `WorldState`, move other agents, update
+  `world.step` or `world.timestamp`, or run the next perception frame.
+- **Budget is engine config.** Pass `EngineConfig(budget_ms=...)`. A
+  `budget_ms` key in `DomainProfile.configuration` is not read by the engine.
+- **Keep unknowns.** Unknown objects remain in `trace["unknown_objects"]`
+  and the UnknownBucket; do not drop them from the world view.
+
+See `demos/corridor_pipeline_demo.py` for a complete steppable loop with five
+selectable presets: `baseline` (red/green signal + unknown debris),
+`intersection` (ego green, cross traffic red-light runner; ego yields and
+resumes),
+`blocked_lane` (stationary blocker stops traffic, pulls clear, resumes),
+`overtaking` (two-lane road; changes lane, passes a slower lead, returns),
+and `unavoidable` (obstacle inside the collision margin; controlled-stop
+fail-safe). Reachable presets run until the ego reaches its destination
+(x=80m) rather than stopping at a fixed tick count; otherwise the scenario
+ends on fail-safe or the safety tick cap. See
+`demos/visualize_corridor.py` for a live PySide6 + pygame view with a scenario
+selector, and `tests/test_e2e_pipeline.py` for the integration assertions.
+
+Signal precedence clause for the corridor fixture:
+
+- A signal with `controls="ego"` or `controls="all"` governs ANYA. While it
+  is red, moving forward is a hard safety violation: ANYA must stop and must
+  not proceed, even if crossing traffic is running its own red light.
+- A signal with `controls="cross"` is context for other traffic only and
+  must never apply or relax the ego red-light constraint. A red-light runner
+  adds a defensive yield rule at the intersection; it does not give ANYA
+  permission to proceed on its own red signal.
+- Current preset coverage: `intersection` exercises ego green with a
+  red-running cross vehicle. If a preset adds ego red while cross traffic
+  also runs red, the red-light check must be anchored to ANYA's approach /
+  stop line, not the roadside signal pole position.
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/corridor_pipeline_demo.py --scenario overtaking
+```
+
+---
+
 ## Advanced: Multi-agent prediction and intentions
 
 For domains with multiple independent actors (chess opponent, AV pedestrians),
