@@ -232,7 +232,6 @@ main {
     background: rgba(15, 23, 42, 0.05);
     color: #475569;
     text-align: center;
-    overflow: hidden;
 }
 
 .media-placeholder iframe {
