@@ -234,6 +234,16 @@ main {
     text-align: center;
 }
 
+.media-placeholder iframe {
+    max-width: 100%;
+    width: 640px;
+    aspect-ratio: 16 / 9;
+    border: 0;
+    border-radius: 8px;
+    background: #000;
+    display: block;
+}
+
 .media-placeholder strong { color: #0f172a; font-size: 1.05rem; }
 
 .placeholder-badge {
