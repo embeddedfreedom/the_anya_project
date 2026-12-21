@@ -32,6 +32,7 @@ the actual code.
 | `12_faq.md` | Plain-language answers to common questions | Quick answers |
 | `13_performance.md` | Cost model, tuning knobs, scaling recommendations | Performance |
 | `14_diagrams.md` | ASCII architecture, data flow, and decision-cycle diagrams | Visual reference |
+| `17_corridor_demo.md` | Corridor pipeline walkthrough: world building, loop, scenarios, visualiser, tests | Integration example |
 
 ## Domain locations on `master`
 
@@ -40,9 +41,10 @@ the actual code.
 - **Maze** (`06_maze_example.md`) documents `domains/maze/`,
   `tests/domains/test_maze.py`, `tests/test_maze.py`, and `visualize_maze.py`.
 - **Terrain** (`07_terrain_example.md`) documents `demos/terrain_bucket_demo.py`.
-- **Corridor pipeline** documents the scenario presets in
-  `demos/corridor_pipeline_demo.py`, the scenario-selectable
-  `demos/visualize_corridor.py`, and `tests/test_e2e_pipeline.py`.
+- **Corridor pipeline** (`17_corridor_demo.md`) documents the scenario
+  presets and world building in `demos/corridor_pipeline_demo.py`, the
+  scenario-selectable `demos/visualize_corridor.py`, and
+  `tests/test_e2e_pipeline.py`.
 
 ## Testing
 

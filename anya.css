@@ -218,6 +218,36 @@ main {
     text-align: center;
 }
 
+.media-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 230px;
+    margin: 22px 0;
+    padding: 28px;
+    border: 2px dashed rgba(8, 126, 164, 0.45);
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.05);
+    color: #475569;
+    text-align: center;
+}
+
+.media-placeholder strong { color: #0f172a; font-size: 1.05rem; }
+
+.placeholder-badge {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(8, 126, 164, 0.12);
+    color: var(--ef-blue);
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
 /* Comparison table */
 
 .table-wrap { overflow-x: auto; margin: 18px 0 22px; }
@@ -256,6 +286,8 @@ td strong { color: #000; }
 }
 
 .domain-card {
+    min-width: 0;
+    overflow-wrap: anywhere;
     background: rgba(255, 255, 255, 0.85);
     border: 1px solid rgba(15, 23, 42, 0.08);
     border-left: 4px solid var(--ef-blue);
@@ -288,7 +320,12 @@ td strong { color: #000; }
     color: #334155;
 }
 
-.domain-card code { font-size: 0.8rem; }
+.domain-card code {
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    white-space: normal;
+}
 
 .domain-grid--stacked {
     grid-template-columns: 1fr;

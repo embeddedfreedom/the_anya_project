@@ -13,13 +13,13 @@
     <link rel="icon" type="image/png" href="embeddedfreedom.png?v=1">
     <link rel="apple-touch-icon" href="embeddedfreedom.png?v=1">
     <title>ANYA — Classical Symbolic Agent Showcase — Embedded Freedom</title>
-    <meta name="description" content="ANYA is a deterministic, classical-symbolic agent showcase: five core blocks, explicit Thought Copy projection, explainable DecisionTrace, one-shot teaching, and reference domains for chess, maze, autonomous vehicles, and tic-tac-toe.">
+    <meta name="description" content="ANYA is a deterministic, classical-symbolic agent showcase: five core blocks, explicit Thought Copy projection, explainable DecisionTrace, one-shot teaching, reference domains for chess, maze, autonomous vehicles, and tic-tac-toe, and a corridor end-to-end pipeline fixture.">
     <meta name="author" content="Embedded Freedom">
     <link rel="canonical" href="https://anya.embeddedfreedom.dev/">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://anya.embeddedfreedom.dev/">
     <meta property="og:title" content="ANYA — Classical Symbolic Agent Showcase">
-    <meta property="og:description" content="A deterministic, explainable classical-symbolic agent showcase with five core blocks and four reference domains.">
+    <meta property="og:description" content="A deterministic, explainable classical-symbolic agent showcase with five core blocks, four reference domains, and a corridor end-to-end pipeline fixture.">
     <link rel="stylesheet" href="anya.css">
 </head>
 <body>
@@ -58,6 +58,7 @@
                         <li>A showcase of the five-block ANYA architecture: Reader, Object Book, Thought Copy, Thought Engine, and Memory &amp; Teaching.</li>
                         <li>A deterministic sandbox with explicit object state, multi-step projection, constraints, goals, modes, and fail-safe handling.</li>
                         <li>Four spatial reference domains: <code>chess</code>, <code>maze</code>, <code>av</code>, and <code>tictactoe</code>, plus a terrain shape-learning teaching demo.</li>
+                        <li>A corridor end-to-end pipeline fixture and visualiser (<code>demos/corridor_pipeline_demo.py</code>, <code>demos/visualize_corridor.py</code>) wiring all five blocks through a steppable caller loop over one worked scenario, five presets, and new scenarios you can build.</li>
                         <li>A teaching and portfolio codebase: Python standard library first, with optional visualisers.</li>
                     </ul>
                 </div>
@@ -319,6 +320,94 @@ Step 6 — Generalization: new drawings never seen before
         </section>
 
         <section class="glass-card">
+            <h2 class="section-title">Corridor pipeline — end-to-end loop showcase</h2>
+            <p>
+                <code>demos/corridor_pipeline_demo.py</code> is a compact teaching fixture that wires
+                the full five-block loop through a caller-owned, multi-tick simulation:
+                raw frame → Reader → Object Book classification → Tracker → WorldState →
+                Thought Copy projection → action commit → agent/world advancement → next frame.
+                Unlike the single-decision excerpts above, it keeps persistent 2D metric objects
+                at <code>0.1s</code> ticks with stable tracked ids, timestamps, spatial constraints,
+                time-varying facts, and a <code>DecisionTrace</code> plus <code>Episode</code> on every step.
+            </p>
+            <p class="output-note">
+                This is an integration fixture, not a fifth reference domain. The intersection
+                red-light-runner shown here is just one worked scenario: the fixture ships five
+                presets (<code>baseline</code>, <code>intersection</code>, <code>blocked_lane</code>,
+                <code>overtaking</code>, <code>unavoidable</code>), and others can be built by
+                defining new world specs and rules. It is a small demonstration, not an exhaustive
+                traffic simulator or production autonomy stack. See the
+                <a href="https://github.com/embeddedfreedom/the_anya_project/blob/master/docs/17_corridor_demo.md" target="_blank" rel="noopener noreferrer">corridor walkthrough</a>
+                for the complete world-building walkthrough, tick-by-tick loop, timelines,
+                visualiser mapping, and extension guide.
+            </p>
+            <div class="media-placeholder" id="corridor-recording-placeholder" role="note" aria-label="Placeholder for corridor visualiser screen recording">
+                <!-- Replace this placeholder with the corridor visualiser screen recording (<video> or GIF). -->
+                <span class="placeholder-badge">screen recording placeholder</span>
+                <strong>Corridor visualiser — intersection red-light-runner scenario</strong>
+                <span>Live PySide6 + pygame view: tracked objects, both signals, stop zones, collision-risk rejection, and DecisionTrace HUD.</span>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Preset</th><th>What it builds</th><th>Observed outcome</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><code>baseline</code></td>
+                            <td>Red→green signal at <code>x=26m</code>, lead vehicle, stationary unknown debris</td>
+                            <td>Stops for red, resumes on green; debris stays <code>UNKNOWN</code> in the bucket; 114 ticks to destination</td>
+                        </tr>
+                        <tr>
+                            <td><code>intersection</code></td>
+                            <td>Perpendicular cross vehicle at <code>4 m/s</code>, ego green, cross red light ignored by the runner</td>
+                            <td>Ego yields at <code>x=33.6m</code>, keeps <code>6.4m</code> minimum separation, resumes once cross traffic clears; 119 ticks</td>
+                        </tr>
+                        <tr>
+                            <td><code>blocked_lane</code></td>
+                            <td>Stationary blocker at <code>x=20m</code>; pulls to the shoulder at tick 36</td>
+                            <td>Ego waits for the collision margin to clear, then resumes; 120 ticks</td>
+                        </tr>
+                        <tr>
+                            <td><code>overtaking</code></td>
+                            <td>Two lanes, slower lead at <code>4 m/s</code></td>
+                            <td>Changes lane to pass, then returns to the destination lane; 100 ticks</td>
+                        </tr>
+                        <tr>
+                            <td><code>unavoidable</code></td>
+                            <td>Stopped obstacle <code>1.5m</code> ahead, inside the <code>2m</code> margin</td>
+                            <td>All candidates rejected on tick 0; <code>controlled_stop</code> fail-safe</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <p>
+                <strong>Signal precedence:</strong> a red signal controlling ANYA
+                (<code>controls="ego"</code> or <code>"all"</code>) is always a hard stop,
+                even if cross traffic runs its own red light. A cross-traffic signal
+                (<code>controls="cross"</code>) is context only and never overrides the ego signal.
+            </p>
+            <pre><code>$ python3 demos/corridor_pipeline_demo.py --scenario intersection
+...
+  41 green    4.1   32.80  0.00   8.0       -          move   0.5786   normal    0
+  42 green    4.2   33.60  0.00   0.0       -          stop   0.5742   normal    0
+...
+  60 green    6.0   33.60  0.00   0.0       -          stop   0.5742   normal    0
+  61 green    6.1   33.60  0.00   8.0       -          move   0.5687   normal    0
+...
+ 118 green   11.8   79.20  0.00   8.0       -          move   0.0044   normal    0
+
+Summary (intersection)
+  cross_vehicle tracked ids: obj_0002
+  ego_signal    tracked ids: obj_0003
+  cross_signal  tracked ids: obj_0004
+  frames: 119   episodes: 119   unknown-bucket clusters: 0 (samples=0)
+  first stop: tick 42   finish: destination   destination_reached: True
+  final ego=(80.00, 0.00)m   world.step=119   world.timestamp=11.9s</code></pre>
+            <p class="output-note">Trimmed excerpt from an actual run; signals are static per preset except baseline's tick-40 red→green change.</p>
+        </section>
+
+        <section class="glass-card">
             <h2 class="section-title">Spatial reasoning scope</h2>
             <p>
                 Spatial reasoning in ANYA is concrete and domain-local. Spatial state lives in
@@ -333,14 +422,15 @@ Step 6 — Generalization: new drawings never seen before
                         <li><strong>Chess</strong> — board coordinates, sliding rays, blocking, attack maps, check/checkmate, castling and en-passant geometry.</li>
                         <li><strong>Maze</strong> — grid positions, walls, bounds, and BFS distance to the exit evaluated on each projected move.</li>
                         <li><strong>AV</strong> — projected ego and predicted moving lead positions, collision distance, red-light stop zone, and goal distance.</li>
+                        <li><strong>Corridor fixture (not a reference domain)</strong> — 2D metric positions/velocities at <code>0.1s</code> ticks, Euclidean collision margin, red-light stop zones, lane changes, intersection yielding, stable tracker ids, and projected Thought Copies over multiple ticks.</li>
                         <li><strong>Tic-Tac-Toe</strong> — minimal 3×3 cell layout and winning-line pattern geometry.</li>
                     </ul>
                 </div>
                 <div>
                     <h3>Core primitives and limits</h3>
                     <ul>
-                        <li><strong>Used</strong> — deep-copied world state with time metadata, forward projection of candidate actions, <code>active_agent_ids()</code> / <code>predict_agent_action()</code> hooks, and classical contour/movement signature extraction.</li>
-                        <li><strong>Present but not wired</strong> — <code>derive_relations()</code> spatial relation predicates, <code>Tracker</code> tracking, and generic kinematic projection helpers; not yet called by the engine or reference runs.</li>
+                        <li><strong>Used</strong> — deep-copied world state with time metadata, forward projection of candidate actions, <code>active_agent_ids()</code> / <code>predict_agent_action()</code> hooks, classical contour/movement signature extraction, and <code>Tracker</code> identity persistence in the corridor fixture loop.</li>
+                        <li><strong>Present but not wired</strong> — <code>derive_relations()</code> spatial relation predicates and generic kinematic projection helpers remain available but are not called by the engine or reference domains; the corridor fixture supplies caller-loop integration rather than adding core wiring.</li>
                         <li><strong>Not spatial reasoning</strong> — Terrain extracts contour shape signatures for classification and teaching; it does not reason about object relations, navigation, or motion.</li>
                     </ul>
                 </div>
@@ -349,7 +439,7 @@ Step 6 — Generalization: new drawings never seen before
 
         <section class="glass-card">
             <h2 class="section-title">Visualisers</h2>
-            <p>Optional desktop visualisers step the ThoughtEngine live and display selected actions, costs, violations, and confidence.</p>
+            <p>Optional desktop visualisers step domain decisions or full corridor pipeline scenarios live and display selected actions, costs, violations, and confidence.</p>
             <div class="domain-grid">
                 <div class="domain-card">
                     <span class="tag">maze</span>
@@ -369,8 +459,14 @@ Step 6 — Generalization: new drawings never seen before
                     <p>Ego vehicle, traffic scene, constraints, and live decision trace.</p>
                     <code>domains/av/visualiser/visualize_av.py</code>
                 </div>
+                <div class="domain-card">
+                    <span class="tag">corridor demo</span>
+                    <h3>Corridor Visualiser</h3>
+                    <p>Full pipeline loop live: scenario selector, tracked ids, Object Book labels, signals, stop zones, lane changes, collision risk, fail-safe, and DecisionTrace HUD.</p>
+                    <code>demos/visualize_corridor.py</code>
+                </div>
             </div>
-            <p>Visualisers are optional and require <code>PySide6</code> and <code>pygame</code>. The core and domains run on the standard library alone.</p>
+            <p>Visualisers are optional and require <code>PySide6</code> and <code>pygame</code>. The core, domains, and headless corridor scenarios run on the standard library alone.</p>
         </section>
 
         <section class="glass-card">
@@ -381,7 +477,13 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
 # One-shot terrain teaching demo
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/terrain_bucket_demo.py
 
-# Full unit test suite (172 tests)
+# Corridor pipeline scenario fixture (one of five presets)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/corridor_pipeline_demo.py --scenario intersection
+
+# Optional corridor visualiser (requires pygame + PySide6)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_corridor.py --scenario intersection
+
+# Full unit test suite (186 tests)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t . -q</code></pre>
             <a href="https://github.com/embeddedfreedom/the_anya_project/tree/master" class="github-btn" target="_blank" rel="noopener noreferrer">Clone from GitHub</a>
         </section>

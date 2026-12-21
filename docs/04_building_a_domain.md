@@ -652,6 +652,9 @@ fail-safe). Reachable presets run until the ego reaches its destination
 ends on fail-safe or the safety tick cap. See
 `demos/visualize_corridor.py` for a live PySide6 + pygame view with a scenario
 selector, and `tests/test_e2e_pipeline.py` for the integration assertions.
+For the complete world-building walkthrough, tick-by-tick loop, scenario
+timeline, visualiser mapping, and extension guide, see
+[`17_corridor_demo.md`](17_corridor_demo.md).
 
 Signal precedence clause for the corridor fixture:
 

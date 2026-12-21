@@ -60,6 +60,7 @@ Documentation lives under [`docs/`](docs/README.md):
 - [`docs/12_faq.md`](docs/12_faq.md) — frequently asked questions
 - [`docs/13_performance.md`](docs/13_performance.md) — cost model, tuning, scaling
 - [`docs/14_diagrams.md`](docs/14_diagrams.md) — architecture and data-flow diagrams
+- [`docs/17_corridor_demo.md`](docs/17_corridor_demo.md) — corridor end-to-end pipeline walkthrough, world building, and scenario extension guide
 
 ## Principles
 
@@ -147,7 +148,10 @@ Documentation lives under [`docs/`](docs/README.md):
   its destination; `unavoidable` demonstrates the controlled-stop fail-safe.
   Optional PySide6 + pygame visualiser in `demos/visualize_corridor.py` with
   a scenario selector, and integration tests in
-  `tests/test_e2e_pipeline.py`. **Teaching fixture, not a reference domain.**
+  `tests/test_e2e_pipeline.py`. See
+  [`docs/17_corridor_demo.md`](docs/17_corridor_demo.md) for the full
+  walkthrough, world-building details, and how to add scenarios.
+  **Teaching fixture, not a reference domain.**
 - **Reference profiles** — AV (`domains/av/`), tic-tac-toe (`domains/tictactoe/`): lightweight stubs with reader, objects, actions, constraints, modes, fail-safe, and `DomainProfile`. AV includes working collision avoidance, speed limit, traffic light, and comfort constraints. Minimal compared to the full showcases (`chess`, `maze`). Tic-tac-toe has a walkthrough in `docs/15_ttt_example.md`.
   **Reference implementations — demonstrate domain-neutrality, not production systems.**
 

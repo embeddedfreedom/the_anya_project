@@ -164,7 +164,9 @@ and world time advanced → next frame. Selectable presets are `baseline`,
 scenarios run until the ego reaches its destination (x=80m). It is a teaching
 fixture, not a fifth reference domain. Signal precedence: a red signal
 controlling ANYA is always a hard stop, even if crossing traffic runs its own
-red light; cross-traffic signals never override the ego signal.
+red light; cross-traffic signals never override the ego signal. See
+[`17_corridor_demo.md`](17_corridor_demo.md) for the full walkthrough,
+including how the world is built and how to add new scenarios.
 
 ### 3. GUI visualizers (optional)
 
