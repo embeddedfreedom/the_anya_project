@@ -646,7 +646,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.test_e2e_pipeli
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-The full suite reports 186 tests. Optional visualiser smoke test (offscreen):
+The full suite reports 197 tests. Optional visualiser smoke test (offscreen):
 
 ```bash
 QT_QPA_PLATFORM=offscreen SDL_VIDEODRIVER=dummy PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. \

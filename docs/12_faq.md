@@ -167,6 +167,43 @@ recurring patterns in episodes and does not promote new concepts
 autonomously. Every behavior change requires you to manually edit domain code
 or teach a concept.
 
+### Q: What is inductive generalisation in ANYA?
+
+Deterministic attribute-based deduction implemented in `core/generalize.py`.
+A human teaches ONE or MORE instances (e.g. "ball hits wall → COLLISION",
+"car hits barrier → COLLISION") and gives the concept a label. ANYA then:
+
+1. Replaces specific object names with variables (`ball` → `obj_1`, `wall` → `obj_2`).
+2. Promotes concrete classes to shared supertypes (`ball`, `wall` → `rigid_body`).
+3. Captures spatiotemporal relations across time steps (collision_course over steps [0,1,2]).
+4. With multiple positives, computes the Least General Generalisation (LGG) —
+   keeps only attributes identical across ALL positives.
+5. With negatives, adds `must_not` constraints to exclude them (e.g. a bouncing
+   ball is not a collision).
+6. Compiles the rule into an executable predicate for matching new objects.
+
+This is **not** neural learning — no embeddings, no gradients, no backpropagation.
+The human supplies the label and approves or corrects ANYA's proposed
+generalisation before it becomes active.
+
+### Q: Can ANYA learn on its own through inductive generalisation?
+
+No. Inductive generalisation is human-triggered: you call
+`teach_instance()` or `generalise_from_multiple()` with objects and a label.
+ANYA proposes a generalisation; you review it. It never initiates generalisation
+on its own or changes its behavior without human approval.
+
+### Q: Can ANYA recognise object categories like "mountain terrain"?
+
+Yes. Terrain objects carry shape signatures (Fourier descriptors, Hu moments,
+curvature histograms from `core.signature.py`). You can teach a "mountain"
+concept via one-shot `compile_rule()` from a single example, or via inductive
+generalisation from multiple mountain instances plus negative examples (hill,
+plain, sea). The generalised concept then matches new mountain-like objects
+never seen during teaching.
+
+See `demos/terrain_concept_demo.py` and `07_terrain_example.md`.
+
 ### Q: How does ANYA improve if it does not learn?
 
 ANYA logs discrepancies — misclassifications, wrong predictions, rejected

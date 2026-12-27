@@ -609,7 +609,7 @@ domains/*/     → one self-contained folder per domain model
                  ├── run.py        standalone entry point
                  └── visualiser/   pygame + OpenGL 3D renderer (chess, maze)
 demos/         → teaching demos/fixtures (terrain bucket, corridor pipeline)
-tests/         → 186 tests, all passing
+tests/         → 197 tests, all passing
 trace/         → DecisionTrace rendering (print_trace)
 core/          → domain-neutral five blocks (Reader, Object Book,
                  Thought Copy, Thought Engine, Memory & Teaching)

@@ -1890,6 +1890,42 @@ The `Object.state` field `source` can be `"domain"`, `"human"`, or
 
 ---
 
+### `core/generalize.py` — Inductive generalisation (Block 5 extension)
+
+Deterministic attribute-based deduction — **not** neural learning. Given one or
+more taught instances (N objects observed over M steps), ANYA generalises
+specific object names into variables, promotes concrete class names to shared
+supertypes, and captures spatiotemporal relations across time steps.
+
+**`generalise_from_multiple(positives, negatives, label)`**
+
+1. **Structural alignment**: map object roles across instances by shared
+   supertype, attributes, and relations (e.g. `ball` in instance 1 ↔ `car`
+   in instance 2 → both `obj_1`).
+2. **Multi-example LGG**: keep attributes identical across ALL positives;
+   drop anything that varies.
+3. **Negative refinement**: add `must_not` constraints for features in
+   negatives but not positives.
+4. **Compile**: emit an executable `recognizer_spec` AST predicate for
+   runtime matching.
+
+Returns a `Concept` with `status="provisional"`, `proposed_by="induction"`,
+`layer="deduced"`.
+
+**`generalise_instance(objects, label, steps)`** — single-instance wrapper.
+
+**`match_concept_against_objects(recognizer_spec, bound_objects, book)`** —
+evaluate a compiled rule against bound objects at runtime.
+
+**`teach_instance(objects, label, book, steps, ...)`** (`core/teacher.py`) —
+creates layer 0 (human rule) + layer 1 (ANYA deduced) concepts in the book.
+
+**`deduce_from(parent_concept, objects, book, label, steps, ...)`** — creates
+additional deduced layers (L2, L3, … N) chained via `parent_concept` and
+`concept_chain`.
+
+---
+
 ### `core/persistence.py` — Atomic save/load
 
 All writes use the **atomic write protocol**: write to temp file → fsync →

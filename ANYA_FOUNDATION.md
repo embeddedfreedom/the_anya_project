@@ -1251,6 +1251,10 @@ There is no bare `except: pass`. Every caught exception is either handled with a
 
 ## 10. Atomic Action Primitives and Action Schemas
 
+---
+
+## 10. Atomic Action Primitives and Action Schemas
+
 ### 10.1 Canonical primitives
 
 | Primitive     | Parameters                     | Meaning                                                        |
@@ -2437,3 +2441,80 @@ Before any code is written, confirm:
 6. [ ] Is there any remaining requirement not covered by Section 25?
 7. [ ] Is the core free of physical, visual, board-game, and single-opponent assumptions, so a new domain only supplies a reader and a DomainProfile?
 8. [ ] Do you approve phase 1 (core object record + signatures + extraction + relations + tracking) to begin?
+
+---
+
+## 28. Inductive Generalisation (Block 5 extension)
+
+### 28.1 Purpose
+
+Inductive generalisation is a deterministic, attribute-based deduction
+mechanism that lets ANYA propose generalised concepts from taught instances.
+It is **not** neural learning: no embeddings, no gradients, no backpropagation,
+no training data. The human always supplies the label and approves or corrects
+ANYA's proposed generalisation before it becomes active.
+
+### 28.2 Process
+
+Given one or more taught positive instances (N objects observed over M steps):
+
+1. **Structural alignment**: Map object roles across instances by shared
+   supertype, attributes, and relation patterns (e.g. `ball` in instance 1
+   aligns with `car` in instance 2 as `obj_1`).
+2. **Multi-example Least General Generalisation (LGG)**: Compute the most
+   specific description covering ALL positives. Keep attributes identical
+   across all positives; drop anything that varies (generalised to "any").
+3. **Negative refinement**: Check negatives against the generalised rule.
+   Features present in negatives but not in the positive LGG become
+   `must_not` constraints to exclude those negatives.
+4. **Compile**: Emit an executable `recognizer_spec` AST predicate for runtime
+   matching against new objects.
+
+### 28.3 Concept layers
+
+Every taught concept creates layered concepts in the Object Book:
+
+| Layer | `layer_index` | `layer` | Source | Status |
+|-------|--------------|---------|--------|--------|
+| 0     | 0            | `human` | Human-written rule (specific objects) | `active` |
+| 1     | 1            | `deduced` | ANYA's first generalisation (variables + supertypes) | `provisional` |
+| 2+    | 2+           | `deduced` | ANYA's further generalisations (chained via `deduce_from()`) | `provisional` |
+
+Each layer carries:
+- `parent_concept` — the concept this layer derives from (None for layer 0)
+- `concept_chain` — full lineage from human root
+  (e.g. `["COLLISION", "COLLISION", "COLLISION"]`)
+- `object_slots` — number of object variables bound
+- `temporal_horizon` — projection steps the concept spans
+- `generalized_from` — object IDs this was induced from (provenance)
+
+### 28.4 Example
+
+Human teaches: `ball hits wall → COLLISION` over steps [0,1,2], plus
+`car hits barrier → COLLISION` over steps [0,1,2], plus negative
+`bouncing ball hits wall → NOT COLLISION`.
+
+ANYA deduces:
+
+```
+when obj_1 and obj_2 are objects
+  and obj_1, obj_2 share supertype 'rigid_body'
+  and obj_1.material.rigid == True
+  and obj_1.affordances contains 'can_collide'
+  and obj_2.material.rigid == True
+  and obj_2.affordances contains 'can_block'
+  and must_not:
+    obj_1.material.bouncy != True
+then concept = COLLISION
+```
+
+Layer 0 = human rule (`ball_1 hits wall_1 → COLLISION`), layer 1 = ANYA's
+deduction (`obj_1 hits obj_2 → COLLISION`). Both are stored in the Object Book.
+
+### 28.5 Constraints
+
+- Human supplies the label; ANYA does not invent concept names.
+- Human reviews and approves/rejects/corrects each proposed generalisation.
+- No concept becomes `active` without human promotion (`book.promote()`).
+- ALL reasoning remains deterministic and explainable; every generalised rule
+  traces back to explicit attributes on taught objects.

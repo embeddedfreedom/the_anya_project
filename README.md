@@ -113,7 +113,7 @@ Documentation lives under [`docs/`](docs/README.md):
 │   └── log.py            # DecisionTrace renderer
 ├── config/
 │   └── settings.py       # framework defaults
-├── tests/                # unit tests (186 tests)
+├── tests/                # unit tests (197 tests)
 └── ANYA_FOUNDATION.md    # design specification and rationale
 ```
 
@@ -154,6 +154,12 @@ Documentation lives under [`docs/`](docs/README.md):
   **Teaching fixture, not a reference domain.**
 - **Reference profiles** — AV (`domains/av/`), tic-tac-toe (`domains/tictactoe/`): lightweight stubs with reader, objects, actions, constraints, modes, fail-safe, and `DomainProfile`. AV includes working collision avoidance, speed limit, traffic light, and comfort constraints. Minimal compared to the full showcases (`chess`, `maze`). Tic-tac-toe has a walkthrough in `docs/15_ttt_example.md`.
   **Reference implementations — demonstrate domain-neutrality, not production systems.**
+- **Inductive generalisation** (branch `inductive_generalisation`) —
+  `core/generalize.py` adds multi-example Least General Generalisation (LGG)
+  with negative example refinement, structural alignment across instances, and
+  compiled executable predicates for runtime matching. Demos under `demos/`:
+  `full_inductive_demo.py`, `n_layer_deduction.py`,
+  `concept_interaction.py`, `multi_object_deduction.py`, `terrain_concept_demo.py`.
 
 **Deliberately excluded by design:** neural networks, LLMs, embeddings,
 gradient training, minimax/alpha-beta, transposition tables, iterative
@@ -209,4 +215,4 @@ See [`docs/09_quick_start.md`](docs/09_quick_start.md) for running `ThoughtEngin
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 186 tests pass on `master`.
+All 197 tests pass on `master`.

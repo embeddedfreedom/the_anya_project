@@ -69,6 +69,10 @@ class Object:
     affordances: list[str] = field(default_factory=list)  # e.g. "can_move"
     threat_level: float = 0.0             # 0.0 harmless .. 1.0 critical
     predictability: float = 1.0           # 1.0 predictable .. 0.0 erratic
+
+    # Spatiotemporal generalisation support:
+    supertype: str | None = None          # shared abstract type (e.g. "rigid_body", "object")
+    trajectory: list[dict] = field(default_factory=list)  # time-ordered (t, space, kinematics) snapshots
 ```
 
 ### Field-by-field
@@ -101,6 +105,8 @@ class Object:
 | `affordances` | Capabilities (e.g. `"can_move"`, `"can_collide"`). Max entries `MAX_AFFORDANCES_PER_OBJECT = 64`. |
 | `threat_level` | 0.0 harmless … 1.0 critical (clamped). |
 | `predictability` | 1.0 predictable … 0.0 erratic (clamped). |
+| `supertype` | Shared abstract type for inductive generalisation (e.g. `"rigid_body"`, `"object"`). Used to generalise class names across instances. |
+| `trajectory` | Time-ordered list of `(t, space, kinematics)` snapshots observed for this object. Capped at `MAX_TRAJECTORY_POINTS = 1024`. |
 
 `__post_init__` clamps collection sizes and clamps `threat_level` /
 `predictability` to `[0, 1]`.
@@ -296,6 +302,18 @@ class Concept:
     match_count: int = 0
     dispute_count: int = 0
     rejection_count: int = 0
+
+    # Inductive generalisation fields:
+    supertype: str | None = None              # shared abstract type this concept applies to
+    subtypes: list[str] = field(default_factory=list)  # concrete class names induced from
+    object_slots: int = 1                     # number of object variables bound (e.g. 2 for obj_1 hits obj_2)
+    temporal_horizon: int = 1                 # projection steps the concept spans (1 = static)
+    generalized_from: list[str] = field(default_factory=list)  # object IDs this was induced from
+    proposed_by: str = "human"                # "human" (manual) or "induction" (ANYA proposed)
+    layer_index: int = 0                      # 0 = human rule, 1+ = deduced layers
+    parent_concept: str | None = None         # name of parent concept this layer derives from
+    concept_chain: list[str] = field(default_factory=list)  # full lineage from human root
+    layer: str = "human"                      # "human" (rule written by human) or "deduced" (ANYA proposed)
 ```
 
 ```python
@@ -1068,6 +1086,134 @@ concept mountain:
 
 ---
 
+## core/generalize.py — Inductive generalisation
+
+### What it does
+
+Deterministic attribute-based deduction — **not** neural learning. Given one or
+more taught instances (N objects observed over M steps), ANYA generalises
+specific object names into variables, promotes concrete class names to shared
+supertypes, and captures spatiotemporal relations across time steps. Supports
+multi-example Least General Generalisation (LGG) with negative example
+refinement, and compiles the result into an executable predicate for runtime
+matching against new objects.
+
+The human always supplies the label and approves or corrects ANYA's proposed
+generalisation. No neural networks, no embeddings, no gradient training.
+
+### Key classes
+
+**`InstanceDescriptor`**
+
+```python
+@dataclass
+class InstanceDescriptor:
+    instance_id: str
+    objects: dict[str, dict]     # object_id -> descriptor dict
+    steps: list[int]             # temporal steps observed
+    label: str
+```
+
+### Key functions
+
+**`generalise_from_multiple(positives, negatives, label, min_confidence)`**
+
+```python
+def generalise_from_multiple(
+    positives: list[InstanceDescriptor],
+    negatives: list[InstanceDescriptor] | None = None,
+    label: str = "concept",
+    min_confidence: float = 0.5,
+) -> Concept
+```
+
+1. **Structural alignment**: maps object roles across instances by shared
+   supertype, attributes, and relation patterns (e.g. `ball` in instance 1 ↔
+   `car` in instance 2 → both `obj_1`).
+2. **Multi-example LGG**: computes the most specific description covering ALL
+   positive instances — keeps attributes identical across all positives, drops
+   anything that varies.
+3. **Negative refinement**: adds `must_not` constraints for features present in
+   negatives but not generalised in positives.
+4. **Compiles** the generalised rule into an executable `recognizer_spec` AST.
+
+Returns a `Concept` with `status="provisional"`, `proposed_by="induction"`,
+and `layer="deduced"`.
+
+**`generalise_instance(objects, label, steps, min_confidence)`**
+
+Single-instance wrapper around `generalise_from_multiple()` — for backward
+compatibility with single taught instances.
+
+**`match_concept_against_objects(recognizer_spec, bound_objects, book)`**
+
+Evaluates a compiled `recognizer_spec` against a set of bound objects (role
+name → `Object` mapping) at runtime. Returns `True` if all `when` predicates
+satisfy and no `must_not` predicates fire.
+
+### Example: learning "collision" from two positives + one negative
+
+```python
+from core.generalize import generalise_from_multiple, extract_instance_descriptor
+from core.object import Object
+
+# Positive 1: ball hits wall and stops
+ball = Object(id="ball_1", class_name="ball", supertype="rigid_body",
+              material={"rigid": True}, affordances=["can_move", "can_collide"],
+              relations={"collision_course": ["wall_1"]})
+wall = Object(id="wall_1", class_name="wall", supertype="rigid_body",
+              material={"rigid": True}, affordances=["can_block"], relations={})
+pos1 = extract_instance_descriptor("p1", {"ball_1": ball, "wall_1": wall},
+                                    [0, 1, 2], "COLLISION")
+
+# Positive 2: car hits barrier and stops (different objects, same pattern)
+car = Object(id="car_1", class_name="car", supertype="rigid_body",
+             material={"rigid": True}, affordances=["can_move", "can_collide"],
+             relations={"collision_course": ["barrier_1"]})
+barrier = Object(id="barrier_1", class_name="barrier", supertype="rigid_body",
+                 material={"rigid": True}, affordances=["can_block"], relations={})
+pos2 = extract_instance_descriptor("p2", {"car_1": car, "barrier_1": barrier},
+                                   [0, 1, 2], "COLLISION")
+
+# Negative: bouncing ball (does not stop)
+bouncy_ball = Object(id="ball_1", class_name="ball", supertype="rigid_body",
+                     material={"rigid": True, "bouncy": True},
+                     affordances=["can_move", "can_collide"],
+                     relations={"collision_course": ["wall_1"]})
+neg1 = extract_instance_descriptor("n1", {"ball_1": bouncy_ball, "wall_1": wall},
+                                   [0, 1, 2], "BOUNCE")
+
+concept = generalise_from_multiple(
+    positives=[pos1, pos2], negatives=[neg1], label="COLLISION"
+)
+
+# concept.human_rule contains:
+#   when obj_1 and obj_2 are objects
+#     and obj_1, obj_2 share supertype 'rigid_body'
+#     and obj_1.material.rigid == True
+#     and obj_1.affordances contains 'can_collide'
+#     and obj_2.material.rigid == True
+#     and obj_2.affordances contains 'can_block'
+#     and must_not:
+#       obj_1.material.bouncy != True
+#     then concept = COLLISION
+
+# Match new objects:
+#   truck + gate  → True   (satisfies all predicates)
+#   sandbag + debris → False (sandbag.material.rigid != True)
+#   bouncing ball + wall → False (must_not constraint fires)
+```
+
+**`teach_instance(objects, label, book, steps, ...)`** — human-in-the-loop
+induction entry point in `core/teacher.py`. Creates layer 0 (human rule) and
+layer 1 (ANYA deduced) concepts in the Object Book.
+
+**`deduce_from(parent_concept, objects, book, label, steps, ...)`** — creates
+additional deduction layers (L2, L3, … N) chained via `parent_concept` and
+`concept_chain`.
+
+---
+
 ## core/persistence.py — Block 5: Persistence
 
 ### What it does
@@ -1733,6 +1879,7 @@ when the same agent already has an action projected in this step. Defined in
 | `policy.py` | `AgentObservation`, `StrategyShift`, `AgentModel` | ✅ prediction flow | `StrategyShift` accessors, `AgentModel` additional methods |
 | `memory.py` | `Episode`, `UnknownCluster`, `UnknownBucket`, `MemorySystem`, `AssociativeIndex` | ✅ | `signature_distance` |
 | `teacher.py` | `Predicate`, `RuleAST`, `TeacherError` | ✅ `compile_rule` | `parse_rule`, `predicate_to_spec/from_spec`, `rule_to_spec/from_spec`, `match_rule_against_object`, `match_rule_spec` |
+| `generalize.py` | `InstanceDescriptor` | ✅ `generalise_from_multiple`, `generalise_instance`, `match_concept_against_objects` | `teach_instance`, `deduce_from` (in core/teacher.py) |
 | `persistence.py` | — | ✅ save/load functions | `enter_safe_mode`, `acknowledge_safe_mode`, `is_safe_mode`, `serialize_callable`, `is_registry_descriptor` (Appendix A/B) |
 | `errors.py` | All exception classes | ✅ | `AnyaError` (Appendix B) |
 

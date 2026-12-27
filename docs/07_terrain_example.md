@@ -467,3 +467,13 @@ Step 6 — Generalization: new drawings never seen before
 - The AV domain (`domains/av/`) on `master` is a related physical-profile
   reference that also uses shape/movement/acceleration signatures from
   `core/signature.py`.
+
+## Related: inductive generalisation for terrain concepts
+
+On the `inductive_generalisation` branch, `demos/terrain_concept_demo.py`
+shows how terrain concepts can be taught both via the original one-shot
+teaching path (`compile_rule()`) and via inductive generalisation
+(`generalise_from_multiple()` with multiple positive and negative instances).
+The generalised concept uses shared supertypes (`terrain`), material properties
+(`rigid`), and affordances (`can_block`) to recognise new terrain objects of
+the same category never seen during teaching.

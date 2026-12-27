@@ -26,6 +26,7 @@ the actual code.
 | `06_maze_example.md` | Maze domain walkthrough (`domains/maze/`) | Concrete example 2 |
 | `07_terrain_example.md` | Terrain bucket demo walkthrough (`demos/terrain_bucket_demo.py`) | Concrete example 3 |
 | `08_glossary.md` | Plain-English definitions of every term | Quick reference |
+| *`inductive_generalisation`* | *Inductive generalisation demos under `demos/` (branch `inductive_generalisation`)* | *Multi-example concept learning* |
 | `09_quick_start.md` | Your first thirty minutes: run, read output, make a change | First run |
 | `10_installation.md` | Install, verify, run tests, virtual environments | Setup |
 | `11_troubleshooting.md` | Symptoms, causes, and fixes for common problems | Debugging |
@@ -41,6 +42,11 @@ the actual code.
 - **Maze** (`06_maze_example.md`) documents `domains/maze/`,
   `tests/domains/test_maze.py`, `tests/test_maze.py`, and `visualize_maze.py`.
 - **Terrain** (`07_terrain_example.md`) documents `demos/terrain_bucket_demo.py`.
+- **Inductive generalisation** (branch `inductive_generalisation`) — demos under `demos/` show multi-example concept learning, N-layer concept chaining, concept interaction, and terrain concept induction:
+  - `demos/full_inductive_demo.py` — multi-example LGG with negative refinement
+  - `demos/n_layer_deduction.py` — N-layer concept chains (human → deduced → deduced…)
+  - `demos/concept_interaction.py` — interacting concepts through shared objects
+  - `demos/terrain_concept_demo.py` — terrain object categories via one-shot teaching and induction
 - **Corridor pipeline** (`17_corridor_demo.md`) documents the scenario
   presets and world building in `demos/corridor_pipeline_demo.py`, the
   scenario-selectable `demos/visualize_corridor.py`, and
@@ -54,5 +60,5 @@ Run the full test suite from the repository root:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 186 tests pass on `master`.
+All 197 tests pass on `master`.
 

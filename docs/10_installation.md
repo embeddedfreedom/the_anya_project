@@ -91,8 +91,8 @@ If you see a traceback or an error, see `11_troubleshooting.md`.
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-Success prints `Ran 186 tests in X.XXXs` followed by `OK`.
-All 186 tests pass on `master`. If any test fails, see
+Success prints `Ran 197 tests in X.XXXs` followed by `OK`.
+All 197 tests pass on `master`. If any test fails, see
 `11_troubleshooting.md`.
 
 ---

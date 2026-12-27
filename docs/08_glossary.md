@@ -49,8 +49,45 @@ Custom primitives use the `custom:` prefix. Defined in `core/profile.py`
 (`CANONICAL_PRIMITIVES`).
 
 **Concept** — A named idea that ANYA can recognize (e.g. "white_pawn",
-"wall", "mountain"). Carries name, version, status, signature templates,
-properties, allowed actions, and rules. Defined in `core/book.py` (`Concept`).
+"wall", "mountain", "collision"). Carries name, version, status, signature
+templates, properties, allowed actions, and rules. Defined in `core/book.py`
+(`Concept`).
+
+**Concept layer** — A version of a concept at a particular level of
+generalisation. Layer 0 is the human-written rule (specific objects). Layers
+1+ are ANYA's deduced generalisations (variables + shared supertypes).
+Tracked via `layer_index`, `parent_concept`, `concept_chain`, and `layer`
+fields on `Concept`. Defined in `core/book.py`.
+
+**Concept chain** — The full lineage of a concept from its human-created
+root through all deduced layers (e.g. `["COLLISION", "COLLISION", "COLLISION"]`).
+Stored in `Concept.concept_chain`.
+
+**Deduced concept** — A concept proposed by ANYA's inductive generalisation
+engine rather than written directly by a human. Marked `layer="deduced"` and
+`proposed_by="induction"`. Starts as `provisional` until a human reviews and
+promotes it.
+
+**Inductive generalisation** — Deterministic attribute-based deduction:
+given multiple taught instances, ANYA generalises specific object names to
+variables (`obj_1`, `obj_2`, …), promotes concrete classes to shared
+supertypes (`ball`, `wall` → `rigid_body`), and captures spatiotemporal
+relations across time steps. Uses multi-example Least General Generalisation
+(LGG) with negative example refinement. Defined in `core/generalize.py`.
+Not neural learning — no embeddings, no gradients, no backpropagation.
+
+**Least General Generalisation (LGG)** — The most specific description that
+covers all positive instances while excluding negatives. Computed per-attribute:
+a feature is kept only if identical across all positives; features that vary
+are dropped (generalised to "any").
+
+**Negative refinement** — After LGG, negative instances are checked against
+the generalised rule. Features present in negatives but not in the positive
+LGG become `must_not` constraints to exclude those negatives.
+
+**Structural alignment** — Mapping object roles across multiple taught
+instances by shared supertype, attributes, and relation patterns (e.g.
+`ball` in instance 1 aligns with `car` in instance 2 as both `obj_1`).
 
 **Concept lifecycle** — The states a concept passes through:
 `active` (usable for recognition), `provisional` (tentatively usable),
@@ -266,6 +303,7 @@ actively reasoning about in a decision cycle. Defined in `core/engine.py`
 | `core/policy.py` | `AgentObservation`, `StrategyShift`, `AgentModel` | `predict`, `derive_intentions` |
 | `core/memory.py` | `Episode`, `UnknownCluster`, `UnknownBucket`, `MemorySystem`, `AssociativeIndex`, `Discrepancy`, `DiscrepancyLog` | `signature_distance`, `query_memory` |
 | `core/teacher.py` | `Predicate`, `RuleAST`, `TeacherError` | `compile_rule`, `parse_rule`, `match_rule_against_object`, `match_rule_spec` |
+| `core/generalize.py` | `InstanceDescriptor` | `generalise_from_multiple`, `generalise_instance`, `match_concept_against_objects`, `teach_instance`, `deduce_from` |
 | `core/persistence.py` | — | `save_book`, `load_book`, `save_world`, `load_world`, `append_trace`, `load_traces`, `append_episode`, `load_episodes`, `append_discrepancy`, `load_discrepancies`, `enter_safe_mode`, `acknowledge_safe_mode`, `is_safe_mode` |
 | `core/errors.py` | `AnyaError`, `PerceptionError`, `ConceptError`, `PersistenceError`, `ProjectionError`, `PluginError`, `FailSafeRequired` (plus `TeacherError` in `core/teacher.py`) | — |
 
