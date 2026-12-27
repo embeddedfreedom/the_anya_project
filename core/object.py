@@ -32,6 +32,8 @@ MAX_CONSTRAINTS_PER_OBJECT = 256
 MAX_ATTACHMENTS_PER_OBJECT = 256
 MAX_METADATA_KEYS = 4096
 MAX_AFFORDANCES_PER_OBJECT = 64
+MAX_TRAJECTORY_POINTS = 1024
+MAX_SUPERTYPE_LENGTH = 128
 
 
 def _cap_mapping(mapping: dict[Any, Any], limit: int) -> dict[Any, Any]:
@@ -80,6 +82,15 @@ class Object:
     threat_level: float = 0.0  # 0.0 = harmless, 1.0 = critical
     predictability: float = 1.0  # 1.0 = fully predictable, 0.0 = completely erratic
 
+    # Spatiotemporal generalization support.
+    # supertype: the shared abstract type this object belongs to (e.g. "object",
+    # "rigid_body", "agent").  Used by inductive generalisation to replace
+    # specific class names with variables when generalising from taught instances.
+    supertype: str | None = None
+    # trajectory: time-ordered list of (t, space, kinematics) snapshots observed
+    # for this object.  Capped at MAX_TRAJECTORY_POINTS.
+    trajectory: list[dict[str, Any]] = field(default_factory=list)
+
     def __post_init__(self) -> None:
         # Hardening: clamp sizes to prevent unbounded growth.
         if not self.id:
@@ -115,3 +126,9 @@ class Object:
             self.predictability = max(0.0, min(1.0, float(self.predictability)))
         except (TypeError, ValueError):
             self.predictability = 1.0
+        # Cap trajectory length.
+        if len(self.trajectory) > MAX_TRAJECTORY_POINTS:
+            self.trajectory = self.trajectory[:MAX_TRAJECTORY_POINTS]
+        # Cap supertype length.
+        if self.supertype is not None:
+            self.supertype = str(self.supertype)[:MAX_SUPERTYPE_LENGTH]

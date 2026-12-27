@@ -80,6 +80,28 @@ class Concept:
     dispute_count: int = 0
     rejection_count: int = 0
 
+    # Inductive generalisation fields (multi-object, spatiotemporal concepts).
+    # supertype: abstract type this concept applies to (e.g. "object", "rigid_body").
+    # subtypes: concrete class names this concept was induced from (e.g. ["ball", "wall"]).
+    supertype: str | None = None
+    subtypes: list[str] = field(default_factory=list)
+    # object_slots: number of object variables this concept binds (e.g. 2 for obj_1 hits obj_2).
+    object_slots: int = 1
+    # temporal_horizon: how many projection steps the concept spans (1 = static snapshot).
+    temporal_horizon: int = 1
+    # generalized_from: object IDs this concept was induced from (provenance).
+    generalized_from: list[str] = field(default_factory=list)
+    # proposed_by: "human" (manual) or "induction" (ANYA proposed generalisation).
+    proposed_by: str = "human"
+    # layer_index: 0 = human-created rule, 1+ = ANYA deduction layers.
+    layer_index: int = 0
+    # parent_concept: name of the concept this layer was derived from (None for layer 0).
+    parent_concept: str | None = None
+    # concept_chain: full lineage from human root to this layer (e.g. ["COLLISION", "COLLISION"]).
+    concept_chain: list[str] = field(default_factory=list)
+    # layer: "human" (rule written by human) or "deduced" (ANYA's generalisation).
+    layer: str = "human"
+
     def _has_valid_signature_channel(self) -> bool:
         return any(
             self.signature_valid.get(name, False)

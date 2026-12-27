@@ -883,3 +883,211 @@ def compile_rule(
                 },
             )
         raise
+
+
+def teach_instance(
+    objects: dict[str, Object],
+    label: str,
+    book: Any,
+    steps: list[int] | None = None,
+    min_confidence: float = 0.5,
+    memory: Any = None,
+    domain: str = "teacher",
+) -> dict[str, Concept]:
+    """Teach ANYA a concept from a taught instance of N objects over M steps.
+
+    This is the human-in-the-loop induction entry point.  It creates the
+    human rule layer (layer_index=0) and ANYA's first deduced layer
+    (layer_index=1).  Further layers can be created with ``deduce_from``.
+
+    Parameters
+    ----------
+    objects : dict[str, Object]
+        The taught instance: object_id -> Object.  N may be any number >= 1.
+    label : str
+        The human-provided name for the concept (e.g. "COLLISION").
+    book : Any
+        The ObjectBook to add both concepts to.
+    steps : list[int] | None
+        The projection steps at which the pattern was observed (temporal).
+        If None, the concept is static (temporal_horizon = 1).
+    min_confidence : float
+        Confidence threshold for the proposed concept.
+    memory : Any | None
+        Optional MemorySystem to log the teaching episode.
+    domain : str
+        Domain name for episode logging.
+
+    Returns
+    -------
+    dict[str, Concept]
+        {"human": Concept (layer 0), "deduced": Concept (layer 1)}.
+    """
+    import time as _time
+    from core.generalize import generalise_instance
+
+    obj_ids = list(objects.keys())
+    first_obj = objects[obj_ids[0]]
+
+    from core.book import Concept
+
+    # ------------------------------------------------------------------
+    # Layer 0: Human-created rule (specific instance).
+    # ------------------------------------------------------------------
+    human_rule_lines: list[str] = []
+    target = obj_ids[1] if len(obj_ids) > 1 else "another object"
+    human_rule_lines.append(f"when {obj_ids[0]} hits {target}")
+    if steps:
+        human_rule_lines.append(f"  over steps {steps}")
+    human_rule_lines.append(f"then concept = {label}")
+
+    human_concept = Concept(
+        name=label,
+        version=1,
+        status="active",
+        source="human_taught",
+        class_type="object",
+        supertype=first_obj.supertype or first_obj.class_name,
+        subtypes=sorted({o.class_name for o in objects.values()}),
+        object_slots=len(obj_ids),
+        temporal_horizon=len(steps) if steps else 1,
+        generalized_from=list(obj_ids),
+        proposed_by="human",
+        layer_index=0,
+        parent_concept=None,
+        concept_chain=[label],
+        layer="human",
+        human_rule="\n".join(human_rule_lines),
+        recognizer_spec=None,
+        allowed_actions=[],
+        min_confidence=min_confidence,
+        distance_threshold=0.3,
+        created_at=_time.time(),
+        updated_at=_time.time(),
+    )
+
+    # ------------------------------------------------------------------
+    # Layer 1: ANYA's first deduced generalisation.
+    # ------------------------------------------------------------------
+    deduced_concept = generalise_instance(
+        objects=objects,
+        label=label,
+        steps=steps,
+        min_confidence=min_confidence,
+    )
+    deduced_concept.status = "provisional"
+    deduced_concept.proposed_by = "induction"
+    deduced_concept.layer_index = 1
+    deduced_concept.parent_concept = label
+    deduced_concept.concept_chain = [label, label]
+    deduced_concept.layer = "deduced"
+    # Unique name per layer so the book does not overwrite earlier layers.
+    deduced_concept.name = f"{label}::L1"
+
+    # Add both to the book.
+    if book is not None:
+        book.add(human_concept)
+        book.add(deduced_concept)
+
+    # Log the teaching episode for provenance.
+    if memory is not None:
+        from core.memory import Episode
+
+        teach_episode_id = f"teach_induction_{label}"
+        episode = Episode(
+            id=teach_episode_id,
+            timestamp=_time.time(),
+            domain=domain or "teacher",
+            mode="teacher",
+            context_tags=[f"taught_induction:{label}"],
+            outcome="success",
+            thought_chain=[
+                {
+                    "label": label,
+                    "layer_index": human_concept.layer_index,
+                    "layer": human_concept.layer,
+                    "object_slots": human_concept.object_slots,
+                    "human_rule": human_concept.human_rule,
+                },
+                {
+                    "label": label,
+                    "layer_index": deduced_concept.layer_index,
+                    "layer": deduced_concept.layer,
+                    "object_slots": deduced_concept.object_slots,
+                    "temporal_horizon": deduced_concept.temporal_horizon,
+                    "generalized_from": deduced_concept.generalized_from,
+                    "parent_concept": deduced_concept.parent_concept,
+                    "concept_chain": deduced_concept.concept_chain,
+                    "human_rule": deduced_concept.human_rule,
+                }
+            ],
+        )
+        try:
+            memory.add_episode(episode)
+        except Exception:
+            pass
+
+    return {"human": human_concept, "deduced": deduced_concept}
+
+
+def deduce_from(
+    parent_concept: Concept,
+    objects: dict[str, Object],
+    book: Any,
+    label: str | None = None,
+    steps: list[int] | None = None,
+    min_confidence: float = 0.5,
+) -> Concept:
+    """Create the next deduction layer (layer_index = parent + 1) from an
+    existing concept.
+
+    This allows ANYA to chain deductions: human rule (layer 0) -> deduced
+    (layer 1) -> deduced again (layer 2) -> ...  Each new layer further
+    generalises the attributes and relations of the previous layer.
+
+    Parameters
+    ----------
+    parent_concept : Concept
+        The concept to deduce from (any layer).
+    objects : dict[str, Object]
+        New taught instance for this layer (N objects, any number).
+    book : Any
+        The ObjectBook to add the new concept to.
+    label : str | None
+        Name for the new concept.  If None, uses the parent's name.
+    steps : list[int] | None
+        Temporal steps for this layer.
+    min_confidence : float
+        Confidence threshold.
+
+    Returns
+    -------
+    Concept
+        The new deduced concept (provisional), linked to its parent.
+    """
+    import time as _time
+    from core.generalize import generalise_instance
+
+    label = label or parent_concept.name
+    next_index = int(parent_concept.layer_index) + 1
+
+    deduced = generalise_instance(
+        objects=objects,
+        label=label,
+        steps=steps,
+        min_confidence=min_confidence,
+    )
+
+    deduced.status = "provisional"
+    deduced.proposed_by = "induction"
+    deduced.layer_index = next_index
+    deduced.parent_concept = parent_concept.name
+    deduced.concept_chain = list(parent_concept.concept_chain) + [label]
+    deduced.layer = "deduced"
+    # Unique name per layer so the book does not overwrite earlier layers.
+    deduced.name = f"{label}::L{next_index}"
+
+    if book is not None:
+        book.add(deduced)
+
+    return deduced
