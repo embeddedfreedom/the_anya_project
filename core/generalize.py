@@ -739,6 +739,269 @@ def match_concept_against_objects(
     return True
 
 
+def evaluate_concept_chain(
+    concept: Concept,
+    bound_objects: dict[str, Object],
+    book: Any,
+    max_layers: int = 3,
+    current_layer: int = 0,
+) -> tuple[bool, list[str]]:
+    """Recursively evaluate a concept by walking its parent chain and
+    composition, up to ``max_layers`` deep.
+
+    Returns ``(matched, chain_trace)`` where ``chain_trace`` lists the concept
+    names visited in order.  If a concept has no rule (no ``human_rule`` and
+    no ``recognizer_spec``) and is not the root concept being evaluated, it is
+    treated as "no rule — not acted upon" and does not contribute to a match.
+
+    Parameters
+    ----------
+    concept : Concept
+        The concept to evaluate.
+    bound_objects : dict[str, Object]
+        Role name -> Object mapping for the current candidate match.
+    book : Any
+        The ObjectBook (used to look up parent concepts by name).
+    max_layers : int
+        Maximum chain depth (default 3).
+    current_layer : int
+        Current recursion depth (internal).
+
+    Returns
+    -------
+    tuple[bool, list[str]]
+        ``(matched, chain_trace)``.
+    """
+    if current_layer >= max_layers:
+        return False, []
+
+    chain_trace: list[str] = [concept.name]
+
+    # --- Evaluate this concept's own rule -----------------------------------
+    own_match = False
+    if concept.recognizer_spec:
+        own_match = match_concept_against_objects(
+            concept.recognizer_spec, bound_objects, book=book
+        )
+    elif concept.human_rule:
+        # Parse the human_rule text into a RuleAST and evaluate it.
+        try:
+            from core.teacher import parse_rule, match_rule_against_object
+
+            ast = parse_rule(concept.human_rule)
+            # Evaluate against the primary bound object (first role).
+            if bound_objects:
+                primary = next(iter(bound_objects.values()))
+                own_match = bool(
+                    match_rule_against_object(ast, primary, book=book)
+                )
+            else:
+                own_match = False
+        except Exception:
+            own_match = False
+    # If no rule at all: not acted upon (logged elsewhere by caller).
+    if not concept.recognizer_spec and not concept.human_rule:
+        own_match = False
+
+    # --- Recurse into parent concept ----------------------------------------
+    parent_match = False
+    if concept.parent_concept and book is not None:
+        parent = book.concepts.get(concept.parent_concept)
+        if parent is not None:
+            parent_match, parent_trace = evaluate_concept_chain(
+                parent, bound_objects, book, max_layers, current_layer + 1
+            )
+            chain_trace.extend(parent_trace)
+
+    # --- Recurse into composition bases -------------------------------------
+    composition_match = False
+    if concept.composition and book is not None:
+        bases = concept.composition.get("bases", [])
+        operator = str(concept.composition.get("operator", "AND")).upper()
+        base_matches: list[bool] = []
+        for base_name in bases:
+            base_concept = book.concepts.get(base_name)
+            if base_concept is not None:
+                bm, bt = evaluate_concept_chain(
+                    base_concept, bound_objects, book, max_layers, current_layer + 1
+                )
+                base_matches.append(bm)
+                chain_trace.extend(bt)
+        if operator == "OR":
+            composition_match = any(base_matches)
+        else:  # AND
+            composition_match = all(base_matches) if base_matches else False
+
+    # --- Combine ------------------------------------------------------------
+    # A concept matches if its own rule matches AND (no parent/composition
+    # requirements, or they also match).  If this concept has no rule of its
+    # own but has parents/composition, it inherits their match.
+    if concept.recognizer_spec or concept.human_rule:
+        matched = own_match
+        if parent_match is not None and concept.parent_concept:
+            matched = matched and parent_match
+        if composition_match is not None and concept.composition:
+            matched = matched and composition_match
+    else:
+        # No own rule — inherit from parents/composition only.
+        matched = parent_match or composition_match
+
+    return matched, chain_trace
+
+
+def log_unruled_concept(
+    memory: Any,
+    concept: Concept,
+    domain: str,
+    decision_trace_id: str | None = None,
+    objects_involved: list[str] | None = None,
+    reason: str = "concept has no executable rule",
+) -> None:
+    """Log a concept that has no executable rule as a discrepancy.
+
+    The concept is NOT acted upon — it is only recorded so a human can review
+    it later and either write a rule or retire it.
+
+    Parameters
+    ----------
+    memory : Any
+        The MemorySystem (for ``log_discrepancy``).
+    concept : Concept
+        The concept with no rule.
+    domain : str
+        Domain name.
+    decision_trace_id : str | None
+        The trace ID for provenance.
+    objects_involved : list[str] | None
+        Object IDs involved in the interaction that triggered this concept.
+    reason : str
+        Human-readable reason for logging.
+    """
+    if memory is None:
+        return
+    try:
+        memory.log_discrepancy(
+            domain=domain,
+            kind="unknown_object",
+            severity="info",
+            episode_id=None,
+            decision_trace_id=decision_trace_id,
+            expected={
+                "status": "has_rule",
+                "concept": concept.name,
+                "layer_index": concept.layer_index,
+            },
+            actual={
+                "status": "no_rule",
+                "concept": concept.name,
+                "layer_index": concept.layer_index,
+                "parent_concept": concept.parent_concept,
+                "concept_chain": concept.concept_chain,
+                "reason": reason,
+            },
+            context={
+                "concept_name": concept.name,
+                "concept_layer": concept.layer_index,
+                "objects_involved": objects_involved or [],
+                "has_human_rule": concept.human_rule is not None,
+                "has_recognizer_spec": concept.recognizer_spec is not None,
+                "has_composition": concept.composition is not None,
+            },
+        )
+    except Exception:
+        pass
+
+
+def induce_from_interaction(
+    objects: dict[str, Object],
+    label: str,
+    book: Any,
+    steps: list[int] | None = None,
+    max_layers: int = 3,
+    memory: Any = None,
+    domain: str = "engine",
+    decision_trace_id: str | None = None,
+    min_confidence: float = 0.5,
+) -> dict[str, Any]:
+    """Induce a concept from an interacting set of objects during runtime.
+
+    This is the engine-triggered induction path: when ANYA sees two or more
+    agents interacting in a novel way during projection, it generalises the
+    pattern and stores it as a provisional concept.
+
+    If the induced concept has no executable rule (no ``human_rule`` and no
+    ``recognizer_spec``), it is logged as a discrepancy but NOT acted upon
+    (not added as an active constraint).
+
+    Parameters
+    ----------
+    objects : dict[str, Object]
+        The interacting objects (N >= 2).
+    label : str
+        The concept label (e.g. "COLLISION").
+    book : Any
+        The ObjectBook.
+    steps : list[int] | None
+        Temporal steps observed.
+    max_layers : int
+        Maximum induction layer depth.
+    memory : Any | None
+        MemorySystem for logging.
+    domain : str
+        Domain name.
+    decision_trace_id : str | None
+        Trace ID for provenance.
+    min_confidence : float
+        Confidence threshold.
+
+    Returns
+    -------
+    dict[str, Any]
+        {"concept": Concept, "induced": bool, "logged_unruled": bool}
+    """
+    from core.generalize import generalise_from_multiple, extract_instance_descriptor
+
+    inst = extract_instance_descriptor("inst_runtime", objects, steps, label)
+    concept = generalise_from_multiple(
+        positives=[inst],
+        negatives=None,
+        label=label,
+        min_confidence=min_confidence,
+    )
+
+    # Cap the layer index.
+    concept.layer_index = min(int(concept.layer_index), max_layers)
+    concept.proposed_by = "induction"
+    concept.layer = "deduced"
+
+    # Check if the concept has any executable rule.
+    has_rule = bool(concept.human_rule or concept.recognizer_spec)
+
+    # Add to book as provisional (not active — human must review).
+    if book is not None:
+        book.add(concept)
+
+    logged_unruled = False
+    if not has_rule:
+        # Log but do NOT act upon — concept stays provisional.
+        log_unruled_concept(
+            memory=memory,
+            concept=concept,
+            domain=domain,
+            decision_trace_id=decision_trace_id,
+            objects_involved=list(objects.keys()),
+            reason="induced concept has no executable rule — not acted upon",
+        )
+        logged_unruled = True
+
+    return {
+        "concept": concept,
+        "induced": True,
+        "logged_unruled": logged_unruled,
+        "has_rule": has_rule,
+    }
+
+
 # ============================================================================
 # Public API (backward compatible)
 # ============================================================================

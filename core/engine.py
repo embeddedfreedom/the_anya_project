@@ -370,6 +370,7 @@ class DecisionTrace:
     abandoned_modes: list[str] = field(default_factory=list)
     configuration_hash: str = ""
     budget_exhausted: bool = False
+    induction: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -405,6 +406,7 @@ class DecisionTrace:
             "candidate_generation": self.candidate_generation,
             "mode_attempts": self.mode_attempts,
             "intentions": self.intentions,
+            "induction": self.induction,
         }
 
 
@@ -428,6 +430,9 @@ class EngineConfig:
         salience_weights: dict[str, float] | None = None,
         cost_weights: dict[str, float] | None = None,
         unknown_policy: Any = None,
+        enable_inductive_generalisation: bool = False,
+        max_induction_layers: int = 3,
+        induction_budget_ms: float | None = None,
     ) -> None:
         self.abandonment_threshold = abandonment_threshold
         self.max_projections = max_projections
@@ -439,6 +444,13 @@ class EngineConfig:
         self.salience_weights = dict(salience_weights or {})
         self.cost_weights = dict(cost_weights or {})
         self.unknown_policy = unknown_policy
+        self.enable_inductive_generalisation = bool(
+            enable_inductive_generalisation
+        )
+        self.max_induction_layers = max(1, int(max_induction_layers))
+        self.induction_budget_ms = induction_budget_ms
+        self._induction_elapsed_ms = 0.0
+        self._inductions_done = 0
 
 
 class ThoughtEngine:
@@ -450,9 +462,11 @@ class ThoughtEngine:
         memory: MemorySystem,
         config: EngineConfig | None = None,
         resolver: ConflictResolver | None = None,
+        book: Any = None,
     ) -> None:
         self.profile = profile
         self.memory = memory
+        self.book = book
         self.config = config or EngineConfig()
         self.resolver = resolver or ConflictResolver()
         if resolver is None:
@@ -1094,6 +1108,45 @@ class ThoughtEngine:
                     return candidate, projected
 
                 confidence = min(confidence, pred_conf)
+
+                # --- Runtime inductive generalisation during interaction ---
+                if (
+                    self.config.enable_inductive_generalisation
+                    and self._inductions_done < self.config.max_induction_layers
+                ):
+                    # Check induction budget.
+                    if self.config.induction_budget_ms is not None:
+                        import time as _time
+
+                        if (
+                            self._induction_elapsed_ms
+                            >= float(self.config.induction_budget_ms)
+                        ):
+                            pass  # budget exhausted, skip induction
+                        else:
+                            _t0 = _time.perf_counter()
+                            self._try_induce_interaction(
+                                projected,
+                                agent_id,
+                                opponent_id,
+                                memory,
+                                domain,
+                                decision_timestamp,
+                            )
+                            _t1 = _time.perf_counter()
+                            self._induction_elapsed_ms += (
+                                _t1 - _t0
+                            ) * 1000.0
+                    else:
+                        self._try_induce_interaction(
+                            projected,
+                            agent_id,
+                            opponent_id,
+                            memory,
+                            domain,
+                            decision_timestamp,
+                        )
+
                 step_predictions[opponent_id] = {
                     "action_id": prediction.get(
                         "action_id", f"{prediction.get('action', 'action')}"
@@ -1177,6 +1230,75 @@ class ThoughtEngine:
         from core.signature import state_hash
 
         return state_hash(world, self.profile)
+
+    # -- runtime inductive generalisation -----------------------------------
+
+    def _try_induce_interaction(
+        self,
+        projected: WorldState,
+        ego_agent_id: str,
+        opponent_agent_id: str,
+        memory: Any,
+        domain: str,
+        decision_timestamp: float,
+    ) -> None:
+        """Attempt to induce a concept from an observed agent interaction.
+
+        Called during projection when two agents interact.  Collects the ego
+        and opponent objects plus any objects they relate to, then runs
+        inductive generalisation.  If the induced concept has no executable
+        rule, it is logged as a discrepancy but NOT acted upon.
+
+        Respects ``max_induction_layers`` and ``induction_budget_ms``.
+        """
+        if not self.config.enable_inductive_generalisation:
+            return
+
+        # Collect interacting objects: ego, opponent, and their relation
+        # targets.
+        interacting: dict[str, Object] = {}
+        for oid in (ego_agent_id, opponent_agent_id):
+            obj = projected.objects.get(oid)
+            if obj is not None:
+                interacting[oid] = obj
+                # Add relation targets.
+                relations = obj.relations or {}
+                for _rel_name, targets in relations.items():
+                    for t in targets:
+                        t_obj = projected.objects.get(t)
+                        if t_obj is not None and t not in interacting:
+                            interacting[t] = t_obj
+
+        if len(interacting) < 2:
+            return  # need at least two objects to induce a relation
+
+        # Build a label from the observed classes.
+        classes = sorted({o.class_name for o in interacting.values()})
+        label = "_".join(classes).upper() + "_INTERACTION"
+
+        # Determine steps observed so far.
+        steps = list(range(1, int(projected.step) + 1)) or None
+
+        from core.generalize import induce_from_interaction
+
+        result = induce_from_interaction(
+            objects=interacting,
+            label=label,
+            book=self.book,
+            steps=steps,
+            max_layers=self.config.max_induction_layers,
+            memory=memory,
+            domain=domain,
+            decision_trace_id=getattr(self, "_current_trace_id", None),
+        )
+
+        self._inductions_done += 1
+
+        # Record induction in the candidate's projection data (handled by
+        # caller via trace).  Here we just track counts for budgeting.
+        if result["logged_unruled"]:
+            # Concept had no rule — logged but not acted upon.
+            pass
 
     # -- constraint / unknown evaluation ----------------------------------
 
@@ -1894,6 +2016,9 @@ class ThoughtEngine:
         self._projections_done = 0
         monotonic_start = time.monotonic()
         self._start_time = monotonic_start
+        self._current_trace_id = trace_id
+        self._inductions_done = 0
+        self._induction_elapsed_ms = 0.0
         decision_timestamp = time.time()
         self._current_goals = list(world.goals)
 
@@ -2445,6 +2570,18 @@ class ThoughtEngine:
             candidate_generation=generation_stats,
             mode_attempts=mode_attempts,
             intentions=intentions,
+            induction={
+                "enabled": self.config.enable_inductive_generalisation,
+                "inductions_done": self._inductions_done,
+                "max_layers": self.config.max_induction_layers,
+                "budget_ms": self.config.induction_budget_ms,
+                "elapsed_ms": round(self._induction_elapsed_ms, 3),
+                "budget_exhausted": (
+                    self.config.induction_budget_ms is not None
+                    and self._induction_elapsed_ms
+                    >= float(self.config.induction_budget_ms)
+                ),
+            },
             configuration_hash=configuration_hash,
         )
 
