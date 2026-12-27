@@ -322,7 +322,7 @@ implementations live directly on `master`.
 | `12_faq.md` | Plain-language answers to common questions | Quick answers |
 | `13_performance.md` | Cost model, tuning knobs, scaling recommendations | Performance |
 | `14_diagrams.md` | ASCII architecture diagrams | Visual reference |
-| *`inductive_generalisation`* | *Inductive generalisation demos (branch `inductive_generalisation`)* | *Multi-example concept learning* |
+| *`inductive_generalisation`* | *Inductive generalisation demos (branch `inductive_generalisation`)* | *Multi-example concept learning, runtime induction during agent interaction* |
 
 ---
 
@@ -344,7 +344,7 @@ All domain implementations are on `master`:
 
 - `master` — contains core, docs, reference domains (`chess`, `maze`, `tictactoe`, `av`), `demos/terrain_bucket_demo.py`, and `visualize_maze.py`.
 - `av` is a lightweight reference profile (no dedicated `tests/domains/test_*.py` suites yet). It runs through `ThoughtEngine` but is minimal compared to the full showcases (`chess`, `maze`, `tictactoe`).
-- `inductive_generalisation` — adds `core/generalize.py` (multi-example Least General Generalisation with negative refinement, structural alignment, compiled executable predicates), new fields on `Object` (`supertype`, `trajectory`) and `Concept` (`layer_index`, `parent_concept`, `concept_chain`, `layer`), and `teach_instance()`/`deduce_from()` in `core/teacher.py`. All inductive generalisation demos live under `demos/`.
+- `inductive_generalisation` — adds `core/generalize.py` (multi-example Least General Generalisation with negative refinement, structural alignment, compiled executable predicates), new fields on `Object` (`supertype`, `trajectory`) and `Concept` (`layer_index`, `parent_concept`, `concept_chain`, `layer`), `teach_instance()`/`deduce_from()` in `core/teacher.py`, and runtime inductive generalisation during agent interaction in `core/engine.py` (opt-in via `EngineConfig.enable_inductive_generalisation`, `max_induction_layers`, `induction_budget_ms`). All inductive generalisation demos live under `demos/`.
 
 **Domain maturity note:** None of the domain profiles (chess, maze, AV, tic-tac-toe) are
 hardened production systems. They are reference implementations demonstrating that ANYA's

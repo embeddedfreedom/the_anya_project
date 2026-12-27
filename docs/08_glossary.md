@@ -89,6 +89,28 @@ LGG become `must_not` constraints to exclude those negatives.
 instances by shared supertype, attributes, and relation patterns (e.g.
 `ball` in instance 1 aligns with `car` in instance 2 as both `obj_1`).
 
+**Runtime induction** — Inductive generalisation triggered during the Thought
+Engine's projection step when two agents interact (ego + opponent). Opt-in via
+`EngineConfig.enable_inductive_generalisation`. Bounded by
+`max_induction_layers` and `induction_budget_ms`. Induced concepts with no
+executable rule are logged as discrepancies but never acted upon.
+
+**Layer cap** — The maximum induction depth (`max_induction_layers`, default
+3). Prevents unbounded deduction chains during a single decision cycle.
+
+**Induction budget** — Wall-clock time budget (`induction_budget_ms`) for all
+inductions in one decision cycle. When exhausted, no further inductions run
+in that cycle.
+
+**Unruled concept** — An induced concept with no `human_rule` and no
+`recognizer_spec`. Logged as a discrepancy (severity: info) but not acted
+upon; never becomes an active constraint until a human writes a rule and
+promotes it.
+
+**Concept chain** — The full lineage of a concept from its human-created
+root through all deduced layers (e.g. `["COLLISION", "COLLISION", "COLLISION"]`).
+Stored in `Concept.concept_chain`.
+
 **Concept lifecycle** — The states a concept passes through:
 `active` (usable for recognition), `provisional` (tentatively usable),
 `disputed` (two concepts matched too closely), `retired` (no longer used).

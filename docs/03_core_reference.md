@@ -1212,6 +1212,23 @@ layer 1 (ANYA deduced) concepts in the Object Book.
 additional deduction layers (L2, L3, … N) chained via `parent_concept` and
 `concept_chain`.
 
+**`evaluate_concept_chain(concept, bound_objects, book, max_layers, ...)`** —
+recursively walks `parent_concept` and `composition` links up to `max_layers`
+deep, returning `(matched, chain_trace)`. Used to pull in related rules and
+deductions when checking whether a new situation matches a known concept.
+
+**`log_unruled_concept(concept, memory, domain, ...)`** — logs a concept with
+no executable rule (`human_rule` and `recognizer_spec` both absent) as a
+discrepancy (severity: info). The concept is **not acted upon** — it stays
+`provisional` and is never added as an active constraint.
+
+**`induce_from_interaction(objects, label, book, steps, max_layers, memory,
+domain, decision_trace_id, min_confidence)`** — engine-triggered induction
+entry point used during agent-agent projection. Generalises from the
+interacting objects and returns `{"concept", "induced", "logged_unruled",
+"has_rule"}`. If the induced concept has no rule, it is logged but not acted
+upon.
+
 ---
 
 ## core/persistence.py — Block 5: Persistence
@@ -1878,8 +1895,8 @@ when the same agent already has an action projected in this step. Defined in
 | `mode.py` | `Mode` | ✅ `reachable_modes`, `mode_graph` | `mode_action_schemas` |
 | `policy.py` | `AgentObservation`, `StrategyShift`, `AgentModel` | ✅ prediction flow | `StrategyShift` accessors, `AgentModel` additional methods |
 | `memory.py` | `Episode`, `UnknownCluster`, `UnknownBucket`, `MemorySystem`, `AssociativeIndex` | ✅ | `signature_distance` |
-| `teacher.py` | `Predicate`, `RuleAST`, `TeacherError` | ✅ `compile_rule` | `parse_rule`, `predicate_to_spec/from_spec`, `rule_to_spec/from_spec`, `match_rule_against_object`, `match_rule_spec` |
-| `generalize.py` | `InstanceDescriptor` | ✅ `generalise_from_multiple`, `generalise_instance`, `match_concept_against_objects` | `teach_instance`, `deduce_from` (in core/teacher.py) |
+| `teacher.py` | `Predicate`, `RuleAST`, `TeacherError` | ✅ `compile_rule` | `parse_rule`, `predicate_to_spec/from_spec`, `rule_to_spec/from_spec`, `match_rule_against_object`, `match_rule_spec`, `teach_instance`, `deduce_from` |
+| `generalize.py` | `InstanceDescriptor` | ✅ `generalise_from_multiple`, `generalise_instance`, `match_concept_against_objects`, `evaluate_concept_chain`, `log_unruled_concept`, `induce_from_interaction` | — |
 | `persistence.py` | — | ✅ save/load functions | `enter_safe_mode`, `acknowledge_safe_mode`, `is_safe_mode`, `serialize_callable`, `is_registry_descriptor` (Appendix A/B) |
 | `errors.py` | All exception classes | ✅ | `AnyaError` (Appendix B) |
 

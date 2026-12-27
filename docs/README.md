@@ -42,10 +42,11 @@ the actual code.
 - **Maze** (`06_maze_example.md`) documents `domains/maze/`,
   `tests/domains/test_maze.py`, `tests/test_maze.py`, and `visualize_maze.py`.
 - **Terrain** (`07_terrain_example.md`) documents `demos/terrain_bucket_demo.py`.
-- **Inductive generalisation** (branch `inductive_generalisation`) — demos under `demos/` show multi-example concept learning, N-layer concept chaining, concept interaction, and terrain concept induction:
+- **Inductive generalisation** (branch `inductive_generalisation`) — demos under `demos/` show multi-example concept learning, N-layer concept chaining, concept interaction, runtime induction during agent interaction, and terrain concept induction:
   - `demos/full_inductive_demo.py` — multi-example LGG with negative refinement
   - `demos/n_layer_deduction.py` — N-layer concept chains (human → deduced → deduced…)
   - `demos/concept_interaction.py` — interacting concepts through shared objects
+  - `demos/runtime_induction_demo.py` — runtime induction during Thought Engine projection, layer capping, unruled-concept logging
   - `demos/terrain_concept_demo.py` — terrain object categories via one-shot teaching and induction
 - **Corridor pipeline** (`17_corridor_demo.md`) documents the scenario
   presets and world building in `demos/corridor_pipeline_demo.py`, the

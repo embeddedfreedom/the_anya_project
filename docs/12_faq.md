@@ -193,6 +193,16 @@ No. Inductive generalisation is human-triggered: you call
 ANYA proposes a generalisation; you review it. It never initiates generalisation
 on its own or changes its behavior without human approval.
 
+### Q: Can ANYA induce concepts during agent interaction at runtime?
+
+Yes — but only if you opt in. Set
+`EngineConfig(enable_inductive_generalisation=True)`. When enabled, the Thought
+Engine attempts inductive generalisation during projection whenever two agents
+interact. It is bounded by `max_induction_layers` (default 3) and
+`induction_budget_ms` (default `None`). Induced concepts with no executable
+rule are logged as discrepancies but never acted upon; a human must review and
+promote them.
+
 ### Q: Can ANYA recognise object categories like "mountain terrain"?
 
 Yes. Terrain objects carry shape signatures (Fourier descriptors, Hu moments,

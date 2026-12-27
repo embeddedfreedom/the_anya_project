@@ -2518,3 +2518,29 @@ deduction (`obj_1 hits obj_2 → COLLISION`). Both are stored in the Object Book
 - No concept becomes `active` without human promotion (`book.promote()`).
 - ALL reasoning remains deterministic and explainable; every generalised rule
   traces back to explicit attributes on taught objects.
+
+### 28.6 Runtime induction during agent interaction
+
+When `EngineConfig.enable_inductive_generalisation` is `True`, the Thought
+Engine attempts inductive generalisation during projection whenever two agents
+interact (ego + opponent). This happens inside `_project_candidate` and is
+bounded by:
+
+- **`max_induction_layers`** (default 3) — caps how deep the deduction chain
+  goes.
+- **`induction_budget_ms`** (default `None`) — wall-clock time budget per
+  decision for all inductions combined.
+
+If an induced concept has no executable rule (no `human_rule` and no
+`recognizer_spec`), it is **logged as a discrepancy** (severity: info) but
+**not acted upon** — it stays `provisional` and never becomes an active
+constraint. The engine never silently changes its behavior from an induced
+concept; a human must review and promote it.
+
+Chain evaluation walks `parent_concept` and `composition` links up to
+`max_layers` deep via `evaluate_concept_chain()`, pulling in related rules and
+deductions when checking whether a new situation matches a known concept.
+
+The `DecisionTrace` gains an `induction` summary field:
+`enabled`, `inductions_done`, `max_layers`, `budget_ms`, `elapsed_ms`,
+`budget_exhausted`.
