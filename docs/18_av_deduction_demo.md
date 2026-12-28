@@ -117,7 +117,9 @@ matched, trace = deduction.evaluate(bound_objects)
 
 The trace returns concept names like
 `["STOPS_AT", "BLOCKS::L1", "BLOCKS", "APPROACHES::L1", "APPROACHES"]`
-and the visualiser shows each as matched (✓) or not matched (✗).
+and the visualiser re-evaluates each concept's recognizer_spec against the
+live bound objects (with role-map remapping) to show each as matched (✓)
+or not matched (✗) — independently of the chain's overall verdict.
 
 ---
 
@@ -227,11 +229,12 @@ Each call to `AVSceneState.tick()` performs these steps in order:
 
 ## 7. Key design notes
 
-**Why the velocity override?** The engine's `apply_candidate()` responds to
-the perceived collision risk with the lead vehicle by selecting `stop(ego)`,
-which sets velocity to zero. Subsequent `continue` actions keep velocity at
+**Why the velocity override?** The engine's `apply_candidate()` selects
+`stop(ego)` because it has the lowest cost (0.7500 vs 0.7558 for
+`continue(ego)` when all candidates are FEASIBLE with zero violations).
+This sets velocity to zero. Subsequent `continue` actions keep velocity at
 zero. Without the override in step 3, the ego never moves. The override
-decouples the display physics from the engine's conservative logic — the
+decouples the display physics from the engine's cost-based selection — the
 engine's decision is still shown honestly in the trace panels.
 
 **Why a custom world?** `make_world()` from the AV domain places the ego at

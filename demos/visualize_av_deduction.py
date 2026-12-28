@@ -55,7 +55,7 @@ if str(REPO_ROOT) not in sys.path:
 from core.book import Concept, ObjectBook
 from core.copy import WorldState
 from core.engine import EngineConfig, ThoughtEngine
-from core.generalize import evaluate_concept_chain
+from core.generalize import evaluate_concept_chain, match_concept_against_objects
 from core.memory import MemorySystem
 from core.object import Object
 from core.teacher import teach_instance
@@ -414,7 +414,8 @@ class SceneRenderer:
     def render(self, av: AVSceneState,
                deduction_bound: dict[str, Object] | None = None,
                deduction_matched: bool | None = None,
-               deduction_trace: list[str] | None = None) -> None:
+               deduction_trace: list[str] | None = None,
+               concept_status: dict[str, bool] | None = None) -> None:
         s = self.surface
         s.fill(COL_BG)
 
@@ -547,7 +548,8 @@ class SceneRenderer:
         # -- Concept chain overlay --
         if deduction_bound and deduction_matched is not None:
             self._draw_concept_overlay(
-                s, deduction_matched, deduction_trace or []
+                s, deduction_matched, deduction_trace or [],
+                concept_status=concept_status,
             )
 
         # -- Canvas HUD --
@@ -640,7 +642,8 @@ class SceneRenderer:
                          COL_HUD_TEXT, self.font_small)
 
     def _draw_concept_overlay(self, s: pygame.Surface,
-                              matched: bool, trace: list[str]) -> None:
+                              matched: bool, trace: list[str],
+                              concept_status: dict[str, bool] | None = None) -> None:
         """Draw the concept chain result banner on the scene."""
         match_text = "✓ STOPS_AT MATCHED" if matched else "✗ STOPS_AT NOT MATCHED"
         match_col = COL_HUD_GOOD if matched else COL_HUD_BAD
@@ -649,12 +652,15 @@ class SceneRenderer:
         chain_str = " → ".join(trace) if trace else "(empty)"
         ct = self.font_small.render(f"Chain: {chain_str}", True, COL_HUD_TEXT)
         s.blit(ct, (ROAD_LEFT + 10, 36))
-        # Per-concept status
+        # Per-concept status (use concept_status dict for accurate match info)
         for i, cname in enumerate(["APPROACHES", "APPROACHES::L1",
                                     "BLOCKS", "BLOCKS::L1", "STOPS_AT"]):
-            ok = cname in trace if matched else True
-            if cname == "STOPS_AT":
-                ok = matched
+            if concept_status:
+                ok = concept_status.get(cname, False)
+            else:
+                ok = cname in trace if matched else True
+                if cname == "STOPS_AT":
+                    ok = matched
             col = COL_HUD_GOOD if ok else COL_HUD_BAD
             icon = "✓" if ok else "✗"
             t = self.font_small.render(f"  {icon} {cname}", True, col)
@@ -857,6 +863,7 @@ class AVDeductionVisualizer(QMainWindow):
         self.deduction_bound: dict[str, Object] = {}
         self.deduction_matched: bool | None = None
         self.deduction_trace: list[str] = []
+        self.concept_status: dict[str, bool] = {}
         self._playing = False
 
         # ---- UI layout ----
@@ -887,6 +894,7 @@ class AVDeductionVisualizer(QMainWindow):
         self.btn_reset.clicked.connect(self._reset)
         self.chk_deduction = QCheckBox("Show concept chain")
         self.chk_deduction.setChecked(True)
+        self.chk_deduction.stateChanged.connect(lambda: self._refresh())
         self.slider_speed = QSlider(Qt.Horizontal)
         self.slider_speed.setRange(50, 2000)
         self.slider_speed.setValue(STEP_DELAY_MS)
@@ -975,15 +983,70 @@ class AVDeductionVisualizer(QMainWindow):
             self.timer.stop()
             self.timer.start(value)
 
+    def _compute_concept_status(self) -> dict[str, bool]:
+        """Determine per-concept match status for display.
+
+        Uses ``match_concept_against_objects`` on each concept's own
+        recognizer_spec with proper role_map remapping, so the indicators
+        reflect actual match results — not just "visited in trace".
+
+        Human root concepts (APPROACHES, BLOCKS) have no recognizer_spec;
+        their status is derived from the deduced child (APPROACHES::L1,
+        BLOCKS::L1) which carries the compiled recognizer.
+        """
+        status: dict[str, bool] = {}
+        if not self.deduction_bound or self.deduction_matched is None:
+            return status
+        # Evaluate deduced concepts first so human roots can delegate
+        for cname in ["APPROACHES::L1", "BLOCKS::L1",
+                       "APPROACHES", "BLOCKS", "STOPS_AT"]:
+            if cname == "STOPS_AT":
+                status[cname] = bool(self.deduction_matched)
+                continue
+            concept = self.deduction.book.concepts.get(cname)
+            if concept is None:
+                status[cname] = False
+                continue
+            # Human root concepts delegate to their deduced child
+            if not concept.recognizer_spec:
+                child_name = f"{cname}::L1"
+                status[cname] = status.get(child_name, False)
+                continue
+            # Apply role_map from STOPS_AT's composition parameters
+            bound = self.deduction_bound
+            stops_at = self.deduction.book.concepts.get("STOPS_AT")
+            if stops_at and stops_at.composition:
+                role_map = stops_at.composition.get(
+                    "parameters", {}
+                ).get("role_map", {})
+                for base_name, mapping in role_map.items():
+                    if base_name == cname or cname.startswith(base_name):
+                        remapped: dict[str, Object] = {}
+                        for base_role, global_role in mapping.items():
+                            if global_role in bound:
+                                remapped[str(base_role)] = bound[global_role]
+                        if remapped:
+                            bound = remapped
+                        break
+            try:
+                status[cname] = bool(match_concept_against_objects(
+                    concept.recognizer_spec, bound, book=self.deduction.book,
+                ))
+            except Exception:
+                status[cname] = False
+        return status
+
     def _toggle_play(self) -> None:
         if self.av.finished:
             self._reset()
         self._playing = not self._playing
         if self._playing:
             self.timer.start(self.slider_speed.value())
+            self.btn_play.setText("Pause")
             self.lbl_status.setText("Playing…")
         else:
             self.timer.stop()
+            self.btn_play.setText("Play")
             self.lbl_status.setText("Paused")
 
     def _step_once(self) -> None:
@@ -1001,6 +1064,7 @@ class AVDeductionVisualizer(QMainWindow):
         self.deduction_bound = {}
         self.deduction_matched = None
         self.deduction_trace = []
+        self.concept_status = {}
         self._refresh()
         self.lbl_status.setText("Ready — press Play or Step")
 
@@ -1020,9 +1084,11 @@ class AVDeductionVisualizer(QMainWindow):
             matched, trace = self.deduction.evaluate(self.deduction_bound)
             self.deduction_matched = matched
             self.deduction_trace = trace
+            self.concept_status = self._compute_concept_status()
         else:
             self.deduction_matched = None
             self.deduction_trace = []
+            self.concept_status = {}
         self._refresh()
         self.lbl_status.setText(
             f"Step {self.av.step} — running"
@@ -1040,6 +1106,7 @@ class AVDeductionVisualizer(QMainWindow):
             deduction_bound=ded_bound,
             deduction_matched=self.deduction_matched,
             deduction_trace=self.deduction_trace,
+            concept_status=self.concept_status,
         )
         data = pygame.image.tostring(self.surface, "RGBA")
         image = QImage(
@@ -1067,7 +1134,8 @@ class AVDeductionVisualizer(QMainWindow):
             dec_lines.append("Budget:")
             budget = trace.get("budget", {})
             dec_lines.append(f"  elapsed: {budget.get('elapsed_ms', 0):.2f}ms")
-            dec_lines.append(f"  limit:   {budget.get('limit_ms', 'n/a')}ms")
+            limit_ms = budget.get('limit_ms')
+            dec_lines.append(f"  limit:   {limit_ms if limit_ms is not None else 'n/a'}ms")
             dec_lines.append(f"  exhausted: {trace.get('budget_exhausted')}")
             dec_lines.append("")
             dec_lines.append("Reason:")
@@ -1099,9 +1167,12 @@ class AVDeductionVisualizer(QMainWindow):
             concept_lines.append("Per-concept status:")
             for cname in ["APPROACHES", "APPROACHES::L1",
                           "BLOCKS", "BLOCKS::L1", "STOPS_AT"]:
-                ok = cname in self.deduction_trace
+                ok = self.concept_status.get(
+                    cname,
+                    cname in self.deduction_trace,
+                )
                 if cname == "STOPS_AT":
-                    ok = self.deduction_matched
+                    ok = bool(self.deduction_matched)
                 icon = "✓" if ok else "✗"
                 concept_lines.append(f"  {icon} {cname}")
             concept_lines.append("")
@@ -1119,7 +1190,22 @@ class AVDeductionVisualizer(QMainWindow):
             if not self.deduction_matched:
                 concept_lines.append("")
                 concept_lines.append("Why no match:")
-                concept_lines.append("  BLOCKS::L1: no 'blocks' relation found")
+                for cname in ["BLOCKS::L1", "BLOCKS", "APPROACHES::L1", "APPROACHES"]:
+                    if not self.concept_status.get(cname, True):
+                        concept = self.deduction.book.concepts.get(cname)
+                        if concept and concept.recognizer_spec:
+                            spec = concept.recognizer_spec
+                            roles = spec.get("roles", [])
+                            checks = []
+                            for pred in spec.get("when", []):
+                                checks.append(f"{pred.get('op', '?')}")
+                            concept_lines.append(
+                                f"  {cname}: predicates {', '.join(checks)} "
+                                f"failed on roles {roles}"
+                            )
+                        else:
+                            concept_lines.append(f"  {cname}: no match")
+                        break
                 concept_lines.append("  → Composition AND fails")
         else:
             concept_lines.append("Enable 'Show concept chain' to evaluate.")

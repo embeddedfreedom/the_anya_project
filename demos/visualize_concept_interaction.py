@@ -520,12 +520,14 @@ class ConceptLayerTreeBuilder:
             for base_name in bases:
                 base = book.concepts.get(base_name)
                 if base is None:
-                    QTreeWidgetItem([f"✗ {base_name}  [missing]"])
+                    missing_item = QTreeWidgetItem([f"✗ {base_name}  [missing]"])
+                    missing_item.setForeground(0, _qcol(COL_BAD))
+                    comp_item.addChild(missing_item)
                     continue
                 base_item = QTreeWidgetItem([
                     f"{base.name}  [{base.layer}]  {base.status}"
                 ])
-                mapping = role_map.get(base.name, role_map.get(base_name, {}))
+                mapping = role_map.get(base.name, {})
                 if mapping:
                     mapping_str = "  {" + ", ".join(
                         f"{k}←{v}" for k, v in mapping.items()
@@ -544,12 +546,12 @@ class ConceptLayerTreeBuilder:
                 parent_item_text = (
                     f"parent: {parent.name}  [{parent.layer}]  {parent.status}"
                 )
-                parent_item = QTreeWidgetItem([parent_item_text])
-                parent_item.setForeground(0, _qcol(COL_DEDUCED))
-                parent_item.addChild(parent_item)
+                par_item = QTreeWidgetItem([parent_item_text])
+                par_item.setForeground(0, _qcol(COL_DEDUCED))
+                parent_item.addChild(par_item)
                 if parent.parent_concept:
                     ConceptLayerTreeBuilder._populate(
-                        tree, parent_item, book, parent
+                        tree, par_item, book, parent
                     )
 
 
@@ -742,8 +744,22 @@ class DeductiveIntersectionVisualizer(QWidget):
 
             spec = concept.recognizer_spec
             if spec and isinstance(spec, dict) and "roles" in spec:
-                bound = d.neg_bound if self.show_negative else d.pos_bound
+                raw_bound = d.neg_bound if self.show_negative else d.pos_bound
+                # Apply role_map from the parent composed concept so base
+                # concept roles (e.g. BLOCKS's obj_1) map to the correct
+                # global bound objects (e.g. obj_3 = pedestrian).
                 from core.generalize import match_concept_against_objects
+                role_map = d.composed.composition.get(
+                    "parameters", {}
+                ).get("role_map", {})
+                bound = {}
+                for base_name, mapping in role_map.items():
+                    if base_name in concept.name or concept.name in base_name:
+                        for base_role, global_role in mapping.items():
+                            if global_role in raw_bound:
+                                bound[str(base_role)] = raw_bound[global_role]
+                if not bound:
+                    bound = raw_bound
                 try:
                     matched = match_concept_against_objects(spec, bound, book=d.book)
                 except Exception:
