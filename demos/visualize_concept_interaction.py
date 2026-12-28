@@ -12,10 +12,14 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
-"""Concept Interaction Visualiser — PySide6.
+"""Deductive Intersection Visualiser — PySide6 + pygame.
 
-Shows the deductive intersection concept layer tree, chain evaluation,
-and positive/negative matching in a live GUI window.
+Renders a road-intersection scene and shows the deductive concept chain
+(APPROACHES ∧ BLOCKS → STOPS_AT) being evaluated in real time.
+
+The car approaches the intersection while a pedestrian blocks the crosswalk.
+The concept chain evaluates whether STOPS_AT applies.  The HUD shows each
+concept's match status and the chain trace.
 
 Run:
 
@@ -24,6 +28,7 @@ Run:
 
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -32,15 +37,17 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont
+import pygame
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QScrollArea,
+    QSlider,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -52,38 +59,69 @@ from core.object import Object
 from core.teacher import teach_instance
 
 # ---------------------------------------------------------------------------
-# Colour palette
+# Constants
 # ---------------------------------------------------------------------------
-COL_BG = "#0e161b"
-COL_PANEL = "#171b28"
-COL_TEXT = "#e0e3f5"
-COL_DIM = "#7a7d92"
-COL_GOOD = "#8ff59a"
-COL_BAD = "#ff7070"
-COL_WARN = "#ffd769"
-COL_ACCENT = "#64aaff"
-COL_HUMAN = "#8ab4f8"
-COL_DEDUCED = "#c58af9"
-COL_COMPOSED = "#f9c58a"
-COL_BORDER = "#30323c"
+CANVAS_W = 820
+SCENE_H = 420
+HUD_W = 380
+X_SCALE = 6.0
+Y_SCALE = 12.0
+ROAD_HALF = 28.0
+ROAD_LEFT = 30
+ROAD_RIGHT = CANVAS_W - 30
+ROAD_TOP = int(SCENE_H / 2 - ROAD_HALF * Y_SCALE)
+ROAD_BOT = int(SCENE_H / 2 + ROAD_HALF * Y_SCALE)
+INTERSECTION_X = 36.0  # metres from left
+CROSS_PX = int(ROAD_LEFT + INTERSECTION_X * X_SCALE)
+CROSS_HALF = int(3.0 * X_SCALE)
+CROSS_TOP = 10
+CROSS_BOT = SCENE_H - 10
+DEST_X = 60.0  # metres
 
-LAYER_COLORS = {
-    "human": COL_HUMAN,
-    "deduced": COL_DEDUCED,
-    "composed": COL_COMPOSED,
-}
+# Colours (RGBA tuples for pygame)
+COL_BG = (14, 22, 27)
+COL_ROAD = (42, 45, 54)
+COL_ROAD_CROSS = (50, 53, 62)
+COL_ROAD_EDGE = (90, 94, 104)
+COL_LANE = (60, 63, 72)
+COL_DEST = (255, 215, 105)
+COL_PATH = (100, 170, 255)
+COL_PATH_DIM = (60, 90, 120)
+COL_EGO = (64, 170, 255)
+COL_PED = (255, 170, 64)
+COL_CROSS = (170, 90, 220)
+COL_GOOD = (140, 245, 155)
+COL_BAD = (255, 112, 112)
+COL_WARN = (255, 215, 105)
+COL_HUD_TEXT = (224, 227, 245)
+COL_HUD_DIM = (122, 125, 146)
+COL_HUMAN = (138, 180, 248)
+COL_DEDUCED = (197, 138, 249)
+COL_COMPOSED = (249, 197, 138)
+COL_SIGNAL_GREEN = (80, 220, 100)
+COL_SIGNAL_RED = (255, 80, 80)
+COL_SIGNAL_OFF = (50, 52, 60)
+COL_RISK = (255, 120, 120)
+COL_PANEL_BG = (23, 27, 40)
+COL_BORDER = (48, 50, 60)
+COL_ZONE_OVERLAY = (255, 80, 80, 50)
 
+FONT_NAME = "monospace"
 
-def make_obj(oid: str, class_name: str, velocity: float = 0.0,
-             rigid: bool = True, supertype: str = "rigid_body",
-             affordances: list[str] | None = None,
-             relations: dict | None = None) -> Object:
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _make_obj(oid: str, class_name: str, velocity: float = 0.0,
+              rigid: bool = True, affordances: list[str] | None = None,
+              relations: dict | None = None,
+              x: float = 0.0, y: float = 0.0) -> Object:
     return Object(
         id=oid,
         class_name=class_name,
-        supertype=supertype,
+        supertype="rigid_body",
         domain_state={"size": "medium"},
-        space={"position": [0.0, 0.0]},
+        space={"position": [x, y]},
         kinematics={"velocity": [velocity, 0.0]},
         material={"rigid": rigid, "deformable": False},
         affordances=affordances or (["can_move"] if rigid else ["can_block"]),
@@ -91,445 +129,588 @@ def make_obj(oid: str, class_name: str, velocity: float = 0.0,
     )
 
 
-def _run_concept_pipeline() -> dict[str, Any]:
-    """Run the full concept interaction pipeline and return all state."""
-    book = ObjectBook()
+# ---------------------------------------------------------------------------
+# Concept pipeline (runs once, all state cached)
+# ---------------------------------------------------------------------------
 
-    car = make_obj(
-        "car_1", "car", velocity=5.0, rigid=True,
-        affordances=["can_move", "can_collide"],
-        relations={"approaches": ["intersection_1"]},
-    )
-    intersection = make_obj(
-        "intersection_1", "intersection", velocity=0.0, rigid=True,
-        affordances=["can_block"],
-        relations={},
-    )
-    taught_a = teach_instance(
-        objects={"car_1": car, "intersection_1": intersection},
-        label="APPROACHES",
-        book=book,
-        steps=[0, 1, 2],
-    )
+class ConceptPipelineResult:
+    """Holds the complete state of the concept interaction pipeline."""
 
-    pedestrian = make_obj(
-        "pedestrian_1", "pedestrian", velocity=1.0, rigid=True,
-        affordances=["can_move", "can_block"],
-        relations={"blocks": ["intersection_1"]},
-    )
-    taught_b = teach_instance(
-        objects={"pedestrian_1": pedestrian, "intersection_1": intersection},
-        label="BLOCKS",
-        book=book,
-        steps=[0, 1, 2],
-    )
+    def __init__(self) -> None:
+        self.book = ObjectBook()
 
-    role_map = {
-        taught_a["deduced"].name: {"obj_1": "obj_1", "obj_2": "obj_2"},
-        taught_b["deduced"].name: {"obj_1": "obj_3", "obj_2": "obj_2"},
-    }
-    composed = Concept(
-        name="STOPS_AT",
-        version=1,
-        status="provisional",
-        source="composed",
-        class_type="object",
-        supertype="rigid_body",
-        subtypes=["car", "intersection", "pedestrian"],
-        object_slots=3,
-        temporal_horizon=3,
-        generalized_from=["car_1", "pedestrian_1", "intersection_1"],
-        proposed_by="composition",
-        layer_index=0,
-        parent_concept=None,
-        concept_chain=[taught_a["deduced"].name, taught_b["deduced"].name, "STOPS_AT"],
-        layer="composed",
-        human_rule=None,
-        recognizer_spec=None,
-        composition={
-            "operator": "AND",
-            "bases": [taught_a["deduced"].name, taught_b["deduced"].name],
-            "parameters": {
-                "shared_object": "obj_2",
-                "role_map": role_map,
+        # --- APPROACHES ---
+        car = _make_obj(
+            "car_1", "car", velocity=5.0, rigid=True,
+            affordances=["can_move", "can_collide"],
+            relations={"approaches": ["intersection_1"]},
+            x=-8.0, y=0.0,
+        )
+        intersection = _make_obj(
+            "intersection_1", "intersection",
+            affordances=["can_block"],
+            x=INTERSECTION_X, y=0.0,
+        )
+        taught_a = teach_instance(
+            objects={"car_1": car, "intersection_1": intersection},
+            label="APPROACHES", book=self.book, steps=[0, 1, 2],
+        )
+
+        # --- BLOCKS ---
+        pedestrian = _make_obj(
+            "pedestrian_1", "pedestrian", velocity=0.0, rigid=True,
+            affordances=["can_move", "can_block"],
+            relations={"blocks": ["intersection_1"]},
+            x=INTERSECTION_X, y=4.0,
+        )
+        taught_b = teach_instance(
+            objects={"pedestrian_1": pedestrian, "intersection_1": intersection},
+            label="BLOCKS", book=self.book, steps=[0, 1, 2],
+        )
+
+        # --- STOPS_AT composition ---
+        self.approach_human = taught_a["human"]
+        self.approach_deduced = taught_a["deduced"]
+        self.block_human = taught_b["human"]
+        self.block_deduced = taught_b["deduced"]
+
+        role_map = {
+            self.approach_deduced.name: {"obj_1": "obj_1", "obj_2": "obj_2"},
+            self.block_deduced.name: {"obj_1": "obj_3", "obj_2": "obj_2"},
+        }
+        composed = Concept(
+            name="STOPS_AT", version=1, status="provisional",
+            source="composed", class_type="object", supertype="rigid_body",
+            subtypes=["car", "intersection", "pedestrian"],
+            object_slots=3, temporal_horizon=3,
+            generalized_from=["car_1", "pedestrian_1", "intersection_1"],
+            proposed_by="composition", layer_index=0,
+            parent_concept=None,
+            concept_chain=[self.approach_deduced.name, self.block_deduced.name, "STOPS_AT"],
+            layer="composed", human_rule=None, recognizer_spec=None,
+            composition={
+                "operator": "AND",
+                "bases": [self.approach_deduced.name, self.block_deduced.name],
+                "parameters": {
+                    "shared_object": "obj_2",
+                    "role_map": role_map,
+                },
             },
-        },
-        allowed_actions=[],
-        min_confidence=0.5,
-        distance_threshold=0.3,
-    )
-    book.add(composed)
+            allowed_actions=[], min_confidence=0.5, distance_threshold=0.3,
+        )
+        self.book.add(composed)
+        self.composed = composed
 
-    # Positive case: pedestrian blocks
-    new_car = make_obj(
-        "car_2", "car", velocity=3.0, rigid=True,
-        affordances=["can_move", "can_collide"],
-        relations={"approaches": ["intersection_2"]},
-    )
-    new_intersection = make_obj(
-        "intersection_2", "intersection", velocity=0.0, rigid=True,
-        affordances=["can_block"],
-    )
-    blocking_ped = make_obj(
-        "pedestrian_2", "pedestrian", velocity=1.0, rigid=True,
-        affordances=["can_move", "can_block"],
-        relations={"blocks": ["intersection_2"]},
-    )
-    pos_bound = {
-        "obj_1": new_car,
-        "obj_2": new_intersection,
-        "obj_3": blocking_ped,
-    }
-    pos_matched, pos_trace = evaluate_concept_chain(
-        composed, pos_bound, book, max_layers=3,
-    )
+        # --- Positive evaluation ---
+        self.pos_car = _make_obj(
+            "car_2", "car", velocity=3.0, rigid=True,
+            affordances=["can_move", "can_collide"],
+            relations={"approaches": ["intersection_2"]},
+            x=0.0, y=0.0,
+        )
+        self.pos_inter = _make_obj(
+            "intersection_2", "intersection",
+            affordances=["can_block"],
+            x=INTERSECTION_X, y=0.0,
+        )
+        self.pos_ped = _make_obj(
+            "pedestrian_2", "pedestrian", velocity=0.0, rigid=True,
+            affordances=["can_move", "can_block"],
+            relations={"blocks": ["intersection_2"]},
+            x=INTERSECTION_X, y=4.0,
+        )
+        self.pos_bound = {
+            "obj_1": self.pos_car,
+            "obj_2": self.pos_inter,
+            "obj_3": self.pos_ped,
+        }
+        self.pos_matched, self.pos_trace = evaluate_concept_chain(
+            composed, self.pos_bound, self.book, max_layers=3,
+        )
 
-    # Negative case: pedestrian does NOT block
-    non_blocking_ped = make_obj(
-        "pedestrian_3", "pedestrian", velocity=1.0, rigid=True,
-        affordances=["can_move", "can_block"],
-        relations={},
-    )
-    neg_bound = {
-        "obj_1": new_car,
-        "obj_2": new_intersection,
-        "obj_3": non_blocking_ped,
-    }
-    neg_matched, neg_trace = evaluate_concept_chain(
-        composed, neg_bound, book, max_layers=3,
-    )
+        # --- Negative evaluation ---
+        self.neg_ped = _make_obj(
+            "pedestrian_3", "pedestrian", velocity=0.0, rigid=True,
+            affordances=["can_move", "can_block"],
+            relations={},
+            x=INTERSECTION_X, y=-4.0,
+        )
+        self.neg_bound = {
+            "obj_1": self.pos_car,
+            "obj_2": self.pos_inter,
+            "obj_3": self.neg_ped,
+        }
+        self.neg_matched, self.neg_trace = evaluate_concept_chain(
+            composed, self.neg_bound, self.book, max_layers=3,
+        )
 
-    # Promote
-    book.promote(composed.name, author="human")
-
-    return {
-        "book": book,
-        "concepts": {
-            "approach_human": taught_a["human"],
-            "approach_deduced": taught_a["deduced"],
-            "block_human": taught_b["human"],
-            "block_deduced": taught_b["deduced"],
-            "composed": composed,
-        },
-        "evaluations": {
-            "positive": {"matched": pos_matched, "trace": pos_trace, "bound": pos_bound},
-            "negative": {"matched": neg_matched, "trace": neg_trace, "bound": neg_bound},
-        },
-    }
+        # Promote
+        self.book.promote(composed.name, author="human")
 
 
 # ---------------------------------------------------------------------------
-# Concept tree widget
+# Pygame canvas embedded in PySide6
 # ---------------------------------------------------------------------------
 
-class ConceptNodeWidget(QWidget):
-    """A single node in the concept layer tree."""
+class ConceptSceneRenderer:
+    """Draws the road-intersection scene with concept overlays."""
 
-    def __init__(self, name: str, layer: str, status: str,
-                 indent: int = 0, is_last: bool = True,
-                 parent_concept: str | None = None,
-                 parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(4 + indent * 20, 2, 4, 2)
-        layout.setSpacing(6)
+    def __init__(self, surface: pygame.Surface, data: ConceptPipelineResult) -> None:
+        self.surface = surface
+        self.d = data
+        self._init_fonts()
 
-        connector = "└── " if is_last else "├── "
-        color = LAYER_COLORS.get(layer, COL_TEXT)
-        label = QLabel(f"{connector}{name}")
-        label.setStyleSheet(f"color: {color}; font-weight: bold; font-size: 13px;")
-        layout.addWidget(label)
+    def _init_fonts(self) -> None:
+        pygame.font.init()
+        self.font_big = pygame.font.SysFont(FONT_NAME, 14)
+        self.font_small = pygame.font.SysFont(FONT_NAME, 12)
+        self.font_tiny = pygame.font.SysFont(FONT_NAME, 10)
 
-        tag = QLabel(f"[{layer}]")
-        tag.setStyleSheet(f"color: {COL_DIM}; font-size: 11px;")
-        layout.addWidget(tag)
+    def _px(self, x: float) -> int:
+        return int(ROAD_LEFT + x * X_SCALE)
 
-        if parent_concept:
-            ptag = QLabel(f"parent: {parent_concept}")
-            ptag.setStyleSheet(f"color: {COL_DIM}; font-size: 11px; font-style: italic;")
-            layout.addWidget(ptag)
+    def _py(self, y: float) -> int:
+        return int(SCENE_H / 2 + y * Y_SCALE)
 
-        status_label = QLabel(status)
-        if status == "active":
-            status_label.setStyleSheet(f"color: {COL_GOOD}; font-size: 11px;")
+    def render(self, show_negative: bool = False) -> None:
+        s = self.surface
+        s.fill(COL_BG)
+
+        # -- Cross street --
+        pygame.draw.rect(s, COL_ROAD_CROSS, pygame.Rect(
+            CROSS_PX - CROSS_HALF, CROSS_TOP, CROSS_HALF * 2, CROSS_BOT - CROSS_TOP,
+        ))
+        for edge_x in (CROSS_PX - CROSS_HALF, CROSS_PX + CROSS_HALF):
+            pygame.draw.line(s, COL_ROAD_EDGE, (edge_x, CROSS_TOP), (edge_x, CROSS_BOT), 2)
+
+        # Crosswalk stripes
+        for stripe_y in (ROAD_TOP - 14, ROAD_BOT + 6):
+            for sx in range(CROSS_PX - CROSS_HALF + 5, CROSS_PX + CROSS_HALF - 4, 9):
+                pygame.draw.rect(s, (170, 174, 188), (sx, stripe_y, 5, 10))
+
+        # Cross street centre dash
+        for seg_top, seg_bot in ((CROSS_TOP, ROAD_TOP - 2), (ROAD_BOT + 2, CROSS_BOT)):
+            y = seg_top
+            while y < seg_bot:
+                pygame.draw.line(s, COL_LANE, (CROSS_PX, y), (CROSS_PX, min(y + 8, seg_bot)), 2)
+                y += 20
+
+        # -- Main road --
+        pygame.draw.rect(s, COL_ROAD, pygame.Rect(
+            ROAD_LEFT, ROAD_TOP, ROAD_RIGHT - ROAD_LEFT, ROAD_BOT - ROAD_TOP,
+        ))
+        pygame.draw.line(s, COL_ROAD_EDGE, (ROAD_LEFT, ROAD_TOP), (ROAD_RIGHT, ROAD_TOP), 2)
+        pygame.draw.line(s, COL_ROAD_EDGE, (ROAD_LEFT, ROAD_BOT), (ROAD_RIGHT, ROAD_BOT), 2)
+
+        # Distance markers
+        for metre in range(0, int(DEST_X) + 1, 10):
+            px = self._px(float(metre))
+            pygame.draw.line(s, (42, 45, 54), (px, ROAD_TOP), (px, ROAD_BOT), 1)
+            label = self.font_tiny.render(f"{metre}m", True, COL_HUD_DIM)
+            s.blit(label, (px - label.get_width() // 2, ROAD_BOT + 6))
+
+        # Destination line
+        dest_px = self._px(DEST_X)
+        pygame.draw.line(s, COL_DEST, (dest_px, ROAD_TOP - 8), (dest_px, ROAD_BOT + 8), 3)
+        dl = self.font_small.render("DESTINATION", True, COL_DEST)
+        s.blit(dl, (dest_px - dl.get_width() + 10, ROAD_TOP - 26))
+
+        # Lane centre dash
+        x = ROAD_LEFT
+        while x < ROAD_RIGHT:
+            pygame.draw.line(s, COL_LANE, (x, SCENE_H // 2), (min(x + 6, ROAD_RIGHT), SCENE_H // 2), 2)
+            x += 14
+
+        # -- Intersection label --
+        il = self.font_small.render(f"INTERSECTION x={INTERSECTION_X:.0f}m", True, COL_HUD_TEXT)
+        s.blit(il, (CROSS_PX + CROSS_HALF + 10, ROAD_TOP - 44))
+
+        # -- Object selection --
+        if show_negative:
+            bound = self.d.neg_bound
+            matched = self.d.neg_matched
+            trace = self.d.neg_trace
+            ped = self.d.neg_ped
+            eval_label = "NEGATIVE (pedestrian does NOT block)"
+            eval_col = COL_BAD
         else:
-            status_label.setStyleSheet(f"color: {COL_WARN}; font-size: 11px;")
-        layout.addWidget(status_label)
-        layout.addStretch()
+            bound = self.d.pos_bound
+            matched = self.d.pos_matched
+            trace = self.d.pos_trace
+            ped = self.d.pos_ped
+            eval_label = "POSITIVE (pedestrian BLOCKS intersection)"
+            eval_col = COL_GOOD
 
+        car = bound["obj_1"]
+        inter = bound["obj_2"]
 
-def _build_concept_tree_widget(book: ObjectBook, root_name: str,
-                                parent_widget: QWidget) -> QWidget:
-    """Recursively build a vertical layout of concept tree nodes."""
-    container = QWidget(parent_widget)
-    layout = QVBoxLayout(container)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(0)
+        # -- Pedestrian --
+        self._draw_pedestrian(s, ped)
 
-    _add_tree_nodes(book, root_name, layout, 0, True)
-    return container
+        # -- Car --
+        self._draw_car(s, car)
 
+        # -- Intersection stop zone --
+        stop_left = self._px(INTERSECTION_X - 6.0)
+        stop_right = self._px(INTERSECTION_X + 6.0)
+        zone = pygame.Surface((stop_right - stop_left, ROAD_BOT - ROAD_TOP), pygame.SRCALPHA)
+        zone_col = (*COL_SIGNAL_RED, 38)
+        zone.fill(zone_col)
+        s.blit(zone, (stop_left, ROAD_TOP))
+        pygame.draw.rect(s, (*COL_SIGNAL_RED, 150),
+                         pygame.Rect(stop_left, ROAD_TOP, stop_right - stop_left, ROAD_BOT - ROAD_TOP), 1)
+        zl = self.font_tiny.render("stop zone", True, COL_SIGNAL_RED)
+        s.blit(zl, (stop_left, ROAD_BOT + 20))
 
-def _add_tree_nodes(book: ObjectBook, name: str, layout: QVBoxLayout,
-                    indent: int, is_last: bool) -> None:
-    concept = book.concepts.get(name)
-    if concept is None:
-        return
-    node = ConceptNodeWidget(
-        name=concept.name,
-        layer=concept.layer,
-        status=concept.status,
-        indent=indent,
-        is_last=is_last,
-        parent_concept=concept.parent_concept,
-    )
-    layout.addWidget(node)
+        # -- Concept evaluation HUD on canvas --
+        # Match result banner
+        match_text = "✓ STOPS_AT MATCHED" if matched else "✗ STOPS_AT NOT MATCHED"
+        match_col = COL_GOOD if matched else COL_BAD
+        banner = self.font_big.render(match_text, True, match_col)
+        s.blit(banner, (ROAD_LEFT + 10, 14))
 
-    if concept.composition:
-        bases = concept.composition.get("bases", [])
-        comp_label = QLabel("  " * (indent + 1) + "├─ composition AND")
-        comp_label.setStyleSheet(f"color: {COL_ACCENT}; font-size: 12px;")
-        layout.addWidget(comp_label)
-        for i, base in enumerate(bases):
-            child = book.concepts.get(base)
-            if child is None:
-                continue
-            _add_tree_nodes(book, base, layout, indent + 2, i == len(bases) - 1)
+        # Evaluation label
+        ev_label = self.font_small.render(eval_label, True, eval_col)
+        s.blit(ev_label, (ROAD_LEFT + 10, 34))
 
-    if concept.parent_concept:
-        parent = book.concepts.get(concept.parent_concept)
-        if parent and not concept.composition:
-            _add_tree_nodes(book, parent.name, layout, indent + 1, True)
+        # Chain trace
+        chain_str = " → ".join(trace)
+        ct = self.font_small.render(f"Chain: {chain_str}", True, COL_HUD_TEXT)
+        s.blit(ct, (ROAD_LEFT + 10, 54))
+
+        # Per-concept status
+        y_off = 78
+        concept_status = [
+            ("APPROACHES", "human", True),  # always matches
+            ("APPROACHES::L1", "deduced", True),
+            ("BLOCKS", "human", True),
+            ("BLOCKS::L1", "deduced", self.d.block_deduced.name in trace
+             if matched else self.d.block_deduced.name in trace),
+            ("STOPS_AT", "composed", matched),
+        ]
+        for cname, layer, ok in concept_status:
+            col = COL_GOOD if ok else COL_BAD
+            icon = "✓" if ok else "✗"
+            lyr_col = {
+                "human": COL_HUMAN, "deduced": COL_DEDUCED, "composed": COL_COMPOSED,
+            }.get(layer, COL_HUD_TEXT)
+            t = self.font_small.render(f"  {icon} {cname}  [{layer}]", True, col)
+            s.blit(t, (ROAD_LEFT + 10, y_off))
+            y_off += 18
+
+        # Object relations display
+        rel_y = y_off + 8
+        for role, obj in bound.items():
+            rels = "; ".join(f"{k}→{v}" for k, v in (obj.relations or {}).items())
+            rt = self.font_tiny.render(
+                f"  {role}: {obj.id} ({obj.class_name})  rels: {rels}", True, COL_HUD_DIM,
+            )
+            s.blit(rt, (ROAD_LEFT + 10, rel_y))
+            rel_y += 14
+
+        # -- Vehicle position labels --
+        cx_px = self._px(float(car.space["position"][0]) if car.space else 0.0)
+        cy_px = self._py(float(car.space["position"][1]) if car.space else 0.0)
+        px_px = self._px(float(ped.space["position"][0]) if ped.space else INTERSECTION_X)
+        py_px = self._py(float(ped.space["position"][1]) if ped.space else 4.0)
+
+        self._draw_label(s, f"car {float(car.space['position'][0]):.1f}m",
+                         cx_px, cy_px - 34, COL_EGO, self.font_tiny)
+        self._draw_label(s, "pedestrian",
+                         px_px, py_px - 22, COL_PED, self.font_tiny)
+
+        # -- Composition rule text --
+        rule_y = SCENE_H - 44
+        rule_lines = [
+            "STOPS_AT(obj_1, obj_2, obj_3) :=",
+            "  APPROACHES(obj_1, obj_2) ∧ BLOCKS(obj_3, obj_2)",
+        ]
+        for line in rule_lines:
+            rl = self.font_tiny.render(line, True, COL_COMPOSED)
+            s.blit(rl, (ROAD_LEFT + 10, rule_y))
+            rule_y += 14
+
+        # Legend
+        leg_y = SCENE_H - 18
+        for name, col in (("human", COL_HUMAN), ("deduced", COL_DEDUCED), ("composed", COL_COMPOSED)):
+            pygame.draw.circle(s, col, (ROAD_LEFT + 12, leg_y + 4), 4)
+            lg = self.font_tiny.render(name, True, col)
+            s.blit(lg, (ROAD_LEFT + 22, leg_y))
+            leg_y += 0
+
+    def _draw_car(self, s: pygame.Surface, car: Object) -> None:
+        if car.space is None:
+            return
+        cx = float(car.space["position"][0])
+        cy = float(car.space["position"][1])
+        px = self._px(cx)
+        py = self._py(cy)
+        car_surf = pygame.Surface((54, 34), pygame.SRCALPHA)
+        body = pygame.Rect(2, 3, 50, 28)
+        pygame.draw.rect(car_surf, COL_EGO, body, border_radius=7)
+        pygame.draw.rect(car_surf, (180, 210, 255, 190), body, 2, border_radius=7)
+        # Windows
+        pygame.draw.circle(car_surf, (25, 27, 34), (12, 30), 5)
+        pygame.draw.circle(car_surf, (25, 27, 34), (42, 30), 5)
+        # Direction arrow
+        mid = (12, 17)
+        pygame.draw.line(car_surf, (180, 210, 255), mid, (mid[0] + 14, mid[1]), 2)
+        pygame.draw.polygon(car_surf, (180, 210, 255),
+                            [(mid[0] + 14, mid[1]), (mid[0] + 10, mid[1] - 4),
+                             (mid[0] + 10, mid[1] + 4)])
+        s.blit(car_surf, (px - 27, py - 17))
+
+    def _draw_pedestrian(self, s: pygame.Surface, ped: Object) -> None:
+        if ped.space is None:
+            return
+        px = float(ped.space["position"][0])
+        py = float(ped.space["position"][1])
+        cx = self._px(px)
+        cy = self._py(py)
+        # Body
+        pygame.draw.circle(s, COL_PED, (cx, cy - 8), 8)
+        pygame.draw.circle(s, (200, 140, 50), (cx, cy - 8), 6)
+        # Head
+        pygame.draw.circle(s, COL_PED, (cx, cy - 20), 5)
+        # Legs
+        pygame.draw.line(s, COL_PED, (cx, cy), (cx - 5, cy + 10), 3)
+        pygame.draw.line(s, COL_PED, (cx, cy), (cx + 5, cy + 10), 3)
+        # "BLOCKING" label
+        blk = self.font_tiny.render("BLOCKING", True, COL_WARN)
+        s.blit(blk, (cx - blk.get_width() // 2, cy - 36))
+
+    def _draw_label(self, s: pygame.Surface, text: str,
+                    x: int, y: int, colour: tuple, font) -> None:
+        label = font.render(text, True, colour)
+        s.blit(label, (x - label.get_width() // 2, y))
 
 
 # ---------------------------------------------------------------------------
-# Main window
+# PySide6 window
 # ---------------------------------------------------------------------------
 
-class ConceptInteractionVisualizer(QWidget):
+class DeductiveIntersectionVisualizer(QWidget):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("ANYA — Deductive Concept Interaction Visualiser")
-        self.setMinimumSize(960, 700)
-        self.setStyleSheet(f"background-color: {COL_BG};")
+        self.setWindowTitle("ANYA — Deductive Intersection Concept Visualiser")
+        self.setMinimumSize(CANVAS_W + HUD_W, SCENE_H + 20)
 
-        self.data = _run_concept_pipeline()
+        self.data = ConceptPipelineResult()
+        self.show_negative = False
+
+        # Pygame surface
+        self.surface = pygame.Surface((CANVAS_W, SCENE_H))
+        self.renderer = ConceptSceneRenderer(self.surface, self.data)
+
         self._build_ui()
-        self._populate()
+        self._refresh_canvas()
+        self._update_hud()
 
     def _build_ui(self) -> None:
         main = QHBoxLayout(self)
-        main.setSpacing(12)
-        main.setContentsMargins(12, 12, 12, 12)
+        main.setSpacing(8)
+        main.setContentsMargins(8, 8, 8, 8)
 
-        # Left panel: concept tree
-        left_panel = QFrame()
-        left_panel.setStyleSheet(
-            f"background-color: {COL_PANEL}; border: 1px solid {COL_BORDER}; "
-            f"border-radius: 6px;"
+        # -- Canvas frame --
+        canvas_frame = QFrame()
+        canvas_frame.setStyleSheet(
+            f"background-color: rgb{COL_BG}; "
+            f"border: 1px solid rgb{COL_BORDER}; border-radius: 6px;"
         )
-        left_layout = QVBoxLayout(left_panel)
-        left_layout.setSpacing(6)
+        canvas_layout = QVBoxLayout(canvas_frame)
+        canvas_layout.setContentsMargins(0, 0, 0, 0)
 
-        title = QLabel("Concept Layer Tree")
-        title.setStyleSheet(f"color: {COL_TEXT}; font-size: 16px; font-weight: bold;")
-        left_layout.addWidget(title)
+        self.lbl_canvas = QLabel()
+        self.lbl_canvas.setFixedSize(CANVAS_W, SCENE_H)
+        canvas_layout.addWidget(self.lbl_canvas)
+        main.addWidget(canvas_frame, stretch=3)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setStyleSheet(f"border: none; background: transparent;")
-        self.tree_container = QWidget()
-        self.tree_layout = QVBoxLayout(self.tree_container)
-        self.tree_layout.setSpacing(0)
-        self.tree_layout.setContentsMargins(0, 0, 0, 0)
-        scroll.setWidget(self.tree_container)
-        left_layout.addWidget(scroll)
-
-        # Summary
-        self.lbl_summary = QLabel()
-        self.lbl_summary.setStyleSheet(f"color: {COL_DIM}; font-size: 12px;")
-        self.lbl_summary.setWordWrap(True)
-        left_layout.addWidget(self.lbl_summary)
-
-        main.addWidget(left_panel, stretch=3)
-
-        # Right panel: evaluations
-        right_panel = QFrame()
-        right_panel.setStyleSheet(
-            f"background-color: {COL_PANEL}; border: 1px solid {COL_BORDER}; "
-            f"border-radius: 6px;"
+        # -- Right panel --
+        panel = QFrame()
+        panel.setStyleSheet(
+            f"background-color: rgb{COL_PANEL_BG}; "
+            f"border: 1px solid rgb{COL_BORDER}; border-radius: 6px;"
         )
-        right_layout = QVBoxLayout(right_panel)
-        right_layout.setSpacing(6)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setSpacing(6)
 
-        ev_title = QLabel("Chain Evaluation")
-        ev_title.setStyleSheet(f"color: {COL_TEXT}; font-size: 16px; font-weight: bold;")
-        right_layout.addWidget(ev_title)
-
-        # Positive
-        pos_frame = QFrame()
-        pos_frame.setStyleSheet(f"border: 1px solid {COL_GOOD}; border-radius: 4px;")
-        pos_layout = QVBoxLayout(pos_frame)
-        pos_layout.setSpacing(4)
-
-        self.lbl_pos_header = QLabel("Positive: pedestrian BLOCKS intersection")
-        self.lbl_pos_header.setStyleSheet(f"color: {COL_GOOD}; font-size: 13px; font-weight: bold;")
-        pos_layout.addWidget(self.lbl_pos_header)
-
-        self.txt_pos_trace = QTextEdit()
-        self.txt_pos_trace.setReadOnly(True)
-        self.txt_pos_trace.setMaximumHeight(160)
-        self.txt_pos_trace.setStyleSheet(
-            f"background: {COL_BG}; color: {COL_TEXT}; border: none; "
-            f"font-family: monospace; font-size: 12px;"
+        title = QLabel("Deductive Intersection")
+        title.setStyleSheet(
+            "color: #e0e3f5; font-size: 16px; font-weight: bold;"
         )
-        pos_layout.addWidget(self.txt_pos_trace)
-        right_layout.addWidget(pos_frame)
+        panel_layout.addWidget(title)
 
-        # Negative
-        neg_frame = QFrame()
-        neg_frame.setStyleSheet(f"border: 1px solid {COL_BAD}; border-radius: 4px;")
-        neg_layout = QVBoxLayout(neg_frame)
-        neg_layout.setSpacing(4)
-
-        self.lbl_neg_header = QLabel("Negative: pedestrian does NOT block")
-        self.lbl_neg_header.setStyleSheet(f"color: {COL_BAD}; font-size: 13px; font-weight: bold;")
-        neg_layout.addWidget(self.lbl_neg_header)
-
-        self.txt_neg_trace = QTextEdit()
-        self.txt_neg_trace.setReadOnly(True)
-        self.txt_neg_trace.setMaximumHeight(160)
-        self.txt_neg_trace.setStyleSheet(
-            f"background: {COL_BG}; color: {COL_TEXT}; border: none; "
-            f"font-family: monospace; font-size: 12px;"
+        subtitle = QLabel(
+            "APPROACHES(obj_1, obj_2) ∧ BLOCKS(obj_3, obj_2)\n"
+            "          → STOPS_AT(obj_1, obj_2, obj_3)"
         )
-        neg_layout.addWidget(self.txt_neg_trace)
-        right_layout.addWidget(neg_frame)
+        subtitle.setStyleSheet("color: #7a7d92; font-size: 11px;")
+        subtitle.setWordWrap(True)
+        panel_layout.addWidget(subtitle)
 
-        # Object binding details
-        details_frame = QFrame()
-        details_frame.setStyleSheet(f"border: 1px solid {COL_BORDER}; border-radius: 4px;")
-        details_layout = QVBoxLayout(details_frame)
-        details_layout.setSpacing(4)
-
-        details_title = QLabel("Bound Object Roles")
-        details_title.setStyleSheet(f"color: {COL_ACCENT}; font-size: 13px; font-weight: bold;")
-        details_layout.addWidget(details_title)
-
-        self.txt_details = QTextEdit()
-        self.txt_details.setReadOnly(True)
-        self.txt_details.setMaximumHeight(120)
-        self.txt_details.setStyleSheet(
-            f"background: {COL_BG}; color: {COL_TEXT}; border: none; "
-            f"font-family: monospace; font-size: 12px;"
+        # Toggle
+        self.btn_toggle = QPushButton("Switch to Negative Case")
+        self.btn_toggle.setStyleSheet(
+            "background-color: #64aaff; color: #0e161b; "
+            "font-weight: bold; padding: 6px; border-radius: 4px;"
         )
-        details_layout.addWidget(self.txt_details)
-        right_layout.addWidget(details_frame)
+        self.btn_toggle.clicked.connect(self._toggle_case)
+        panel_layout.addWidget(self.btn_toggle)
 
-        right_layout.addStretch()
+        # Auto-animate
+        self.chk_animate = QCheckBox("Auto-animate (2 fps)")
+        self.chk_animate.setStyleSheet("color: #e0e3f5; font-size: 12px;")
+        self.chk_animate.stateChanged.connect(self._on_animate_changed)
+        panel_layout.addWidget(self.chk_animate)
 
-        # Refresh button
-        self.btn_refresh = QPushButton("Re-run Pipeline")
-        self.btn_refresh.setStyleSheet(
-            f"background-color: {COL_ACCENT}; color: {COL_BG}; "
-            f"font-weight: bold; padding: 8px; border-radius: 4px;"
+        # Speed slider for car position
+        speed_row = QHBoxLayout()
+        speed_row.addWidget(QLabel("Car x:"))
+        speed_row.setStyleSheet("color: #e0e3f5; font-size: 11px;")
+        self.slider_car_x = QSlider(Qt.Orientation.Horizontal)
+        self.slider_car_x.setMinimum(-50)
+        self.slider_car_x.setMaximum(55)
+        self.slider_car_x.setValue(0)
+        self.slider_car_x.valueChanged.connect(self._on_slider)
+        speed_row.addWidget(self.slider_car_x)
+        panel_layout.addLayout(speed_row)
+
+        # -- HUD text --
+        hud_frame = QFrame()
+        hud_frame.setStyleSheet(
+            "border: 1px solid #30323c; border-radius: 4px;"
         )
-        self.btn_refresh.clicked.connect(self._refresh)
-        right_layout.addWidget(self.btn_refresh)
+        hud_layout = QVBoxLayout(hud_frame)
+        hud_layout.setSpacing(4)
 
-        main.addWidget(right_panel, stretch=2)
-
-    def _populate(self) -> None:
-        book = self.data["book"]
-        concepts = self.data["concepts"]
-        evals = self.data["evaluations"]
-
-        # Rebuild tree
-        self._clear_layout(self.tree_layout)
-        tree_widget = _build_concept_tree_widget(book, "STOPS_AT", self.tree_container)
-        self.tree_layout.addWidget(tree_widget)
-        self.tree_layout.addStretch()
-
-        # Summary
-        composed = concepts["composed"]
-        self.lbl_summary.setText(
-            f"Concepts in ObjectBook: {len(book.concepts)}\n"
-            f"Composed: {composed.name}  status={composed.status}\n"
-            f"Composition: APPROACHES(obj_1, obj_2) AND BLOCKS(obj_3, obj_2)\n"
-            f"Shared object: obj_2 (intersection)"
+        hud_title = QLabel("Concept Evaluation")
+        hud_title.setStyleSheet(
+            "color: #64aaff; font-size: 13px; font-weight: bold;"
         )
+        hud_layout.addWidget(hud_title)
 
-        # Positive trace
-        pos = evals["positive"]
-        pos_trace_str = " → ".join(pos["trace"])
-        pos_lines = [
-            f"Match result: {'✓ MATCH' if pos['matched'] else '✗ NO MATCH'}",
-            f"Chain: {pos_trace_str}",
+        self.txt_hud = QTextEdit()
+        self.txt_hud.setReadOnly(True)
+        self.txt_hud.setMinimumHeight(220)
+        self.txt_hud.setStyleSheet(
+            "background-color: #0e161b; color: #e0e3f5; "
+            "border: none; font-family: monospace; font-size: 12px;"
+        )
+        hud_layout.addWidget(self.txt_hud)
+        panel_layout.addWidget(hud_frame)
+
+        panel_layout.addStretch()
+
+        main.addWidget(panel, stretch=2)
+
+        # Timer for animation
+        self.timer = QTimer()
+        self.timer.setInterval(500)  # 2 fps
+        self.timer.timeout.connect(self._animate_step)
+        self._anim_dir = 1
+
+    def _refresh_canvas(self) -> None:
+        self.renderer.render(show_negative=self.show_negative)
+        raw = self.surface.get_buffer().raw
+        image = QImage(raw, CANVAS_W, SCENE_H, QImage.Format.Format_RGBA8888)
+        self.lbl_canvas.setPixmap(QPixmap.fromImage(image))
+
+    def _update_hud(self) -> None:
+        d = self.data
+        if self.show_negative:
+            matched = d.neg_matched
+            trace = d.neg_trace
+            bound = d.neg_bound
+            label = "NEGATIVE — pedestrian does NOT block"
+        else:
+            matched = d.pos_matched
+            trace = d.pos_trace
+            bound = d.pos_bound
+            label = "POSITIVE — pedestrian BLOCKS intersection"
+
+        lines = [
+            f"Case: {label}",
+            f"Result: {'✓ MATCH' if matched else '✗ NO MATCH'}",
+            f"Chain: {' → '.join(trace)}",
             "",
-            "Bound objects:",
-            f"  obj_1 = {pos['bound']['obj_1'].id} ({pos['bound']['obj_1'].class_name})",
-            f"  obj_2 = {pos['bound']['obj_2'].id} ({pos['bound']['obj_2'].class_name})",
-            f"  obj_3 = {pos['bound']['obj_3'].id} ({pos['bound']['obj_3'].class_name})",
+            "Concept status:",
         ]
-        if pos["matched"]:
-            pos_lines.append("")
-            pos_lines.append("→ APPROACHES::L1 matched: car.approaches → intersection")
-            pos_lines.append("→ BLOCKS::L1 matched: pedestrian.blocks → intersection")
-            pos_lines.append("→ Composition AND → STOPS_AT matched")
-        self.txt_pos_trace.setPlainText("\n".join(pos_lines))
+        concept_ok = {
+            "APPROACHES": True,
+            "APPROACHES::L1": True,
+            "BLOCKS": True,
+            "BLOCKS::L1": matched or not self.show_negative,
+            "STOPS_AT": matched,
+        }
+        for cname in ["APPROACHES", "APPROACHES::L1", "BLOCKS", "BLOCKS::L1", "STOPS_AT"]:
+            concept = d.book.concepts.get(cname)
+            layer = concept.layer if concept else "?"
+            status = concept.status if concept else "?"
+            ok = concept_ok.get(cname, False)
+            lines.append(
+                f"  {'✓' if ok else '✗'} {cname:<16} [{layer:<8}] {status}"
+            )
 
-        # Negative trace
-        neg = evals["negative"]
-        neg_trace_str = " → ".join(neg["trace"])
-        neg_lines = [
-            f"Match result: {'✓ MATCH' if neg['matched'] else '✗ NO MATCH'}",
-            f"Chain: {neg_trace_str}",
-            "",
-            "Bound objects:",
-            f"  obj_1 = {neg['bound']['obj_1'].id} ({neg['bound']['obj_1'].class_name})",
-            f"  obj_2 = {neg['bound']['obj_2'].id} ({neg['bound']['obj_2'].class_name})",
-            f"  obj_3 = {neg['bound']['obj_3'].id} ({neg['bound']['obj_3'].class_name})",
-        ]
-        if not neg["matched"]:
-            neg_lines.append("")
-            neg_lines.append("→ APPROACHES::L1 matched: car.approaches → intersection")
-            neg_lines.append("→ BLOCKS::L1 FAILED: no 'blocks' relation on pedestrian_3")
-            neg_lines.append("→ Composition AND → STOPS_AT NOT matched (correct)")
-        self.txt_neg_trace.setPlainText("\n".join(neg_lines))
-
-        # Object details
-        details_lines = ["Role map (composition):"]
-        for base, mapping in concepts["composed"].composition["parameters"]["role_map"].items():
-            details_lines.append(f"  {base}: {mapping}")
-        details_lines.append("")
-        details_lines.append("Positive bound:")
-        for role, obj in pos["bound"].items():
+        lines.append("")
+        lines.append("Bound objects:")
+        for role, obj in bound.items():
             rels = "; ".join(f"{k}→{v}" for k, v in (obj.relations or {}).items())
-            details_lines.append(f"  {role} = {obj.id} ({obj.class_name})  rels: {rels}")
-        details_lines.append("")
-        details_lines.append("Negative bound (obj_3 differs):")
-        for role, obj in neg["bound"].items():
-            rels = "; ".join(f"{k}→{v}" for k, v in (obj.relations or {}).items())
-            details_lines.append(f"  {role} = {obj.id} ({obj.class_name})  rels: {rels}")
-        self.txt_details.setPlainText("\n".join(details_lines))
+            lines.append(f"  {role} = {obj.id:<14} rels: {rels}")
 
-    def _clear_layout(self, layout: QVBoxLayout) -> None:
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w:
-                w.deleteLater()
+        if not matched:
+            lines.append("")
+            lines.append("Why no match:")
+            if not concept_ok.get("BLOCKS::L1", False):
+                lines.append("  BLOCKS::L1 failed: pedestrian has no 'blocks' relation")
+            lines.append("  Composition AND → STOPS_AT not satisfied")
 
-    def _refresh(self) -> None:
-        self.data = _run_concept_pipeline()
-        self._populate()
+        self.txt_hud.setPlainText("\n".join(lines))
+
+    def _toggle_case(self) -> None:
+        self.show_negative = not self.show_negative
+        self.btn_toggle.setText(
+            "Switch to Positive Case" if self.show_negative
+            else "Switch to Negative Case"
+        )
+        self._refresh_canvas()
+        self._update_hud()
+
+    def _on_animate_changed(self) -> None:
+        if self.chk_animate.isChecked():
+            self.timer.start()
+        else:
+            self.timer.stop()
+
+    def _animate_step(self) -> None:
+        v = self.slider_car_x.value() + self._anim_dir * 3
+        if v >= 55:
+            self._anim_dir = -1
+            v = 55
+        elif v <= -50:
+            self._anim_dir = 1
+            v = -50
+        self.slider_car_x.setValue(v)
+
+    def _on_slider(self) -> None:
+        x = self.slider_car_x.value() / 5.0  # -10.0 to 11.0
+        # Update car position in both bound sets (same car object shared)
+        if self.data.pos_car.space:
+            self.data.pos_car.space["position"][0] = x
+        # Re-evaluate
+        d = self.data
+        d.pos_matched, d.pos_trace = evaluate_concept_chain(
+            d.composed, d.pos_bound, d.book, max_layers=3,
+        )
+        d.neg_matched, d.neg_trace = evaluate_concept_chain(
+            d.composed, d.neg_bound, d.book, max_layers=3,
+        )
+        self._refresh_canvas()
+        self._update_hud()
 
 
 def main() -> None:
     app = QApplication(sys.argv)
-    font = QFont("monospace", 10)
-    app.setFont(font)
-    window = ConceptInteractionVisualizer()
+    window = DeductiveIntersectionVisualizer()
     window.show()
     sys.exit(app.exec())
 
