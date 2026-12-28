@@ -107,8 +107,9 @@ def main() -> None:
     print("  Label:   'sanction'")
     print()
 
-    # Human teaches: ball hits wall → "sanction"
-    proposal = teach_instance(
+    # Human teaches: ball hits wall → "sanction". teach_instance returns both
+    # the layer-0 human concept and the layer-1 deduced proposal.
+    taught = teach_instance(
         objects=objects,
         label="sanction",
         book=book,
@@ -116,6 +117,7 @@ def main() -> None:
         memory=memory,
         domain="demo",
     )
+    proposal = taught["deduced"]
 
     print(f"ANYA's proposed generalisation:")
     print(f"  Concept name:      {proposal.name}")
@@ -131,8 +133,8 @@ def main() -> None:
         print(f"    {line}")
     print()
 
-    # Verify the provisional concept is in the book.
-    stored = book.concepts.get("sanction")
+    # Verify the provisional deduced concept is in the book.
+    stored = book.concepts.get("sanction::L1")
     assert stored is not None
     assert stored.status == "provisional"
     assert stored.object_slots == 2
@@ -161,8 +163,8 @@ def main() -> None:
     print("Step 3: Human can now teach a narrower 'sanction' concept")
     print("  (e.g. requiring economic context or restrictive intent).")
     print()
-    print("  Concept 'sanction' was retired; 'collision' is now provisional.")
-    print("  The human reviews 'collision' and can promote it to active.")
+    print("  The deduced layer-1 proposal was corrected and retired.")
+    print("  The human layer-0 concept remains active in the Object Book.")
     print()
     print("=" * 60)
     print("DEMO COMPLETE")

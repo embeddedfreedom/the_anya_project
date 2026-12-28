@@ -990,7 +990,8 @@ class DiscrepancyLog:
 
 Kinds: `misclassification`, `unknown_object`, `prediction_error`,
 `teacher_rejection`, `constraint_contradiction`, `constraint_override`,
-`projection_error`, `fail_safe`, `reader_failure`, `human_flag`.
+`projection_error`, `fail_safe`, `reader_failure`, `human_flag`,
+`unruled_concept`.
 Resolution kinds: `teacher_rule`, `concept_edit`, `constraint_edit`,
 `domain_code_edit`, `no_action`. Logging is append-only and never changes
 decisions; equivalent open/reviewed entries deduplicate within a bounded
@@ -1133,9 +1134,13 @@ def generalise_from_multiple(
 2. **Multi-example LGG**: computes the most specific description covering ALL
    positive instances — keeps attributes identical across all positives, drops
    anything that varies.
-3. **Negative refinement**: adds `must_not` constraints for features present in
-   negatives but not generalised in positives.
-4. **Compiles** the generalised rule into an executable `recognizer_spec` AST.
+3. **Negative refinement**: adds `must_not` constraints for material or
+   affordance features that differ in negatives (including a material key
+   whose value differs from the positive LGG).
+4. **Compiles** the generalised rule into an executable `recognizer_spec` AST:
+   role-aligned predicates, per-role supertype constraints, all relation
+   targets (each target must be present), and — when positives carry
+   trajectory observations — a minimum trajectory-length predicate.
 
 Returns a `Concept` with `status="provisional"`, `proposed_by="induction"`,
 and `layer="deduced"`.
@@ -1206,28 +1211,44 @@ concept = generalise_from_multiple(
 
 **`teach_instance(objects, label, book, steps, ...)`** — human-in-the-loop
 induction entry point in `core/teacher.py`. Creates layer 0 (human rule) and
-layer 1 (ANYA deduced) concepts in the Object Book.
+layer 1 (ANYA deduced, named `label::L1`) concepts in the Object Book. Raises
+`TeacherError` if `label` already exists or `objects` is empty.
 
-**`deduce_from(parent_concept, objects, book, label, steps, ...)`** — creates
-additional deduction layers (L2, L3, … N) chained via `parent_concept` and
-`concept_chain`.
+**`deduce_from(parent_concept, objects, book, label, steps, ...,
+max_layers=3)`** — creates additional deduction layers (`label::L{n}`) chained
+via `parent_concept` and `concept_chain`. Raises `ValueError` when the next
+layer exceeds `max_layers`; an identical existing layer is reused, and a
+different existing layer is never overwritten.
 
-**`evaluate_concept_chain(concept, bound_objects, book, max_layers, ...)`** —
-recursively walks `parent_concept` and `composition` links up to `max_layers`
-deep, returning `(matched, chain_trace)`. Used to pull in related rules and
-deductions when checking whether a new situation matches a known concept.
+**`evaluate_concept_chain(concept, bound_objects, book, max_layers=3,
+current_layer=0)`** — walks `parent_concept` and `composition` links up to
+`max_layers` parent/composition hops (depth 0 is `concept`, so `max_layers=3`
+reaches from layer 3 to a layer-0 human root; `max_layers=0` evaluates only the
+concept itself), returning `(matched, chain_trace)`. The concept's own
+executable rule is primary; explicit composition (`AND`/`OR`) constrains the
+match when present, and parent lineage contributes provenance/fallback. An
+unruled root evaluates to `False`; an unruled ancestor inside a chain is
+neutral.
 
-**`log_unruled_concept(concept, memory, domain, ...)`** — logs a concept with
-no executable rule (`human_rule` and `recognizer_spec` both absent) as a
-discrepancy (severity: info). The concept is **not acted upon** — it stays
+**`log_unruled_concept(memory, concept, domain, decision_trace_id=None,
+objects_involved=None, reason="concept has no executable rule",
+episode_id=None)`** — logs a concept with no executable rule (`human_rule`
+and `recognizer_spec` both absent/unusable) as an `unruled_concept`
+discrepancy (severity: `info`) and returns its discrepancy ID (or `None` when
+`memory` is `None`). The concept is **not acted upon** — it stays
 `provisional` and is never added as an active constraint.
 
-**`induce_from_interaction(objects, label, book, steps, max_layers, memory,
-domain, decision_trace_id, min_confidence)`** — engine-triggered induction
-entry point used during agent-agent projection. Generalises from the
-interacting objects and returns `{"concept", "induced", "logged_unruled",
-"has_rule"}`. If the induced concept has no rule, it is logged but not acted
-upon.
+**`induce_from_interaction(objects, label, book, steps=None, max_layers=3,
+memory=None, domain="engine", decision_trace_id=None, min_confidence=0.5,
+parent_concept=None, episode_id=None)`** — engine-triggered induction entry
+point used during agent-agent projection. Generalises from the interacting
+objects at layer 1 (or `parent.layer_index + 1`), clamps/checks `max_layers`
+(returning `reason="layer_cap"` when exceeded), reuses an existing identical
+induced concept, and never overwrites an existing human/other concept (falling
+back to a unique `::L{n}` / `::2` name). Returns `{"concept", "induced",
+"logged_unruled", "has_rule", "discrepancy_id", "reason", "layer_index"}`.
+If the induced concept has no rule, it is stored as provisional, logged, and
+not acted upon.
 
 ---
 

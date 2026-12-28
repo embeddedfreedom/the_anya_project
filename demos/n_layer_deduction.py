@@ -127,11 +127,11 @@ def main():
     # ------------------------------------------------------------------
     # Show that ANYA can keep deducing (N layers).
     # ------------------------------------------------------------------
-    print("ANYA can continue deducing N layers:")
+    print("ANYA can continue deducing layers up to the configured cap:")
     print("  layer_index 0 -> human rule (specific objects)")
     print("  layer_index 1 -> deduced (variables + shared supertype)")
     print("  layer_index 2 -> deduced again (further generalised)")
-    print("  ... layer_index N -> any number of layers")
+    print("  ... capped by max_layers (default 3)")
     print()
     print("=" * 60)
 

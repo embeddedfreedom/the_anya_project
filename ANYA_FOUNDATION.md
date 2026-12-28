@@ -1161,6 +1161,8 @@ Instead, ANYA logs discrepancies so a human can review them and retrain the syst
 - a teacher rule rejected because it failed a positive example or matched a negative example;
 - a constraint contradiction, constraint override, projection error, or entered fail-safe;
 - a degraded reader frame or reader plugin failure;
+- an induced concept with no executable rule (logged as `unruled_concept`,
+  severity `info`) — it is never acted upon;
 - a decision a human flags as wrong (action, mode, goal, or classification).
 
 ```python
@@ -1169,7 +1171,7 @@ class Discrepancy:
     schema_version: int
     timestamp: float
     domain: str
-    kind: str                  # misclassification | unknown_object | prediction_error | teacher_rejection | constraint_contradiction | constraint_override | projection_error | fail_safe | reader_failure | human_flag
+    kind: str                  # misclassification | unknown_object | prediction_error | teacher_rejection | constraint_contradiction | constraint_override | projection_error | fail_safe | reader_failure | human_flag | unruled_concept
     severity: str              # info | warning | critical
     episode_id: str | None
     decision_trace_id: str | None
@@ -2488,6 +2490,11 @@ Each layer carries:
 - `temporal_horizon` — projection steps the concept spans
 - `generalized_from` — object IDs this was induced from (provenance)
 
+Layer 0 uses the human-supplied label; layers created by `teach_instance()` and
+`deduce_from()` are named `label::L{n}`.  Induction never overwrites an
+existing human or induced concept: matching induced concepts are reused, and
+otherwise a unique name is chosen (`label::L{n}` / `::2`).
+
 ### 28.4 Example
 
 Human teaches: `ball hits wall → COLLISION` over steps [0,1,2], plus
@@ -2516,31 +2523,58 @@ deduction (`obj_1 hits obj_2 → COLLISION`). Both are stored in the Object Book
 - Human supplies the label; ANYA does not invent concept names.
 - Human reviews and approves/rejects/corrects each proposed generalisation.
 - No concept becomes `active` without human promotion (`book.promote()`).
+- Deduction depth is capped (`max_layers`, default 3; `max_induction_layers`
+  in `EngineConfig`).  `deduce_from()` raises `ValueError` when the next layer
+  would exceed the cap; `induce_from_interaction()` returns
+  `reason="layer_cap"` without creating a concept.
+- Any induced concept with no executable rule (`human_rule` absent and
+  `recognizer_spec` absent) is logged as an `unruled_concept` discrepancy
+  (severity `info`) and is never acted upon; it remains `provisional` until a
+  human supplies a rule and promotes it.
+- Compiled recognisers enforce per-role supertype constraints, concrete
+  material/affordance constraints, negative `must_not` constraints, all
+  aligned relation targets, and — when the positives carry trajectory
+  observations — a minimum trajectory length.
 - ALL reasoning remains deterministic and explainable; every generalised rule
   traces back to explicit attributes on taught objects.
 
 ### 28.6 Runtime induction during agent interaction
 
-When `EngineConfig.enable_inductive_generalisation` is `True`, the Thought
-Engine attempts inductive generalisation during projection whenever two agents
-interact (ego + opponent). This happens inside `_project_candidate` and is
-bounded by:
+When `EngineConfig.enable_inductive_generalisation` is `True` (default
+`False`), the Thought Engine attempts inductive generalisation during
+projection whenever two agents interact (ego + opponent).  This happens inside
+`_project_candidate` and is bounded by:
 
-- **`max_induction_layers`** (default 3) — caps how deep the deduction chain
-  goes.
+- **`max_induction_layers`** (default 3, clamped to >= 0) — caps the deduction
+  layer index (`layer_index <= max_induction_layers`; `0` disables runtime
+  induction).
 - **`induction_budget_ms`** (default `None`) — wall-clock time budget per
   decision for all inductions combined.
 
-If an induced concept has no executable rule (no `human_rule` and no
-`recognizer_spec`), it is **logged as a discrepancy** (severity: info) but
-**not acted upon** — it stays `provisional` and never becomes an active
-constraint. The engine never silently changes its behavior from an induced
-concept; a human must review and promote it.
+Repeated interactions are deduplicated within a decision cycle, and existing
+human or induced concepts are never overwritten (matching induced concepts are
+reused; otherwise a unique `::L{n}` / `::2` name is used).  Runtime-induced
+concepts start at layer 1 (or `parent.layer_index + 1` when a parent is
+supplied) with status `provisional`.
 
-Chain evaluation walks `parent_concept` and `composition` links up to
-`max_layers` deep via `evaluate_concept_chain()`, pulling in related rules and
-deductions when checking whether a new situation matches a known concept.
+If an induced concept has no executable rule (no parseable `human_rule` and no
+`recognizer_spec`), it is **logged as an `unruled_concept` discrepancy**
+(severity `info`) but **not acted upon** — it stays `provisional` and never
+becomes an active constraint.  Its discrepancy ID is recorded in
+`DecisionTrace.discrepancy_ids` and `DecisionTrace.induction.discrepancy_ids`.
+The engine never silently changes its behavior from an induced concept; a human
+must review and promote it.
+
+`evaluate_concept_chain()` recursively walks `parent_concept` and
+`composition` links up to `max_layers` parent/composition hops (depth 0 is the
+evaluated concept, so `max_layers=3` reaches from a layer-3 deduction to its
+layer-0 human root; `max_layers=0` evaluates only the concept itself).  A
+concept's own executable rule is primary; explicit composition (`AND`/`OR`)
+constrains the match when present, and parent lineage contributes provenance
+and fallback.  An unruled root concept evaluates to `False`; an unruled
+ancestor inside a chain is neutral and does not contribute a match.
 
 The `DecisionTrace` gains an `induction` summary field:
 `enabled`, `inductions_done`, `max_layers`, `budget_ms`, `elapsed_ms`,
-`budget_exhausted`.
+`budget_exhausted`, `records` (per-induction name, layer, status, chain,
+objects, rule flag, discrepancy ID), and `discrepancy_ids`.

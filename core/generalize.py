@@ -45,6 +45,9 @@ from core.object import Object
 # Reserved variable prefix for generalised object slots.
 OBJ_VAR_PREFIX = "obj_"
 
+# Default cap on deduced concept layers (human layer is 0).
+DEFAULT_MAX_DEDUCTION_LAYERS = 3
+
 # Attributes considered concrete constraints worth keeping when shared.
 CONCRETE_ATTR_KEYS = (
     "material",
@@ -121,6 +124,28 @@ def extract_object_descriptor(obj: Object) -> dict[str, Any]:
         "affordances": list(obj.affordances or []),
     }
     return desc
+
+
+def _normalise_descriptor_relations(
+    desc: dict[str, Any], mapping: dict[str, str]
+) -> dict[str, Any]:
+    """Map relation target object IDs to aligned role names.
+
+    This makes relations comparable across positives whose concrete object
+    IDs differ (e.g. ``wall_1`` vs ``barrier_1`` both become ``obj_2``).
+    """
+    normalised = copy.deepcopy(desc)
+    relations: dict[str, Any] = {}
+    for rel_name, targets in (desc.get("relations") or {}).items():
+        if isinstance(targets, (list, tuple, set)):
+            mapped = [mapping.get(str(t), str(t)) for t in targets]
+            relations[rel_name] = sorted(dict.fromkeys(mapped))
+        elif isinstance(targets, str):
+            relations[rel_name] = [mapping.get(targets, targets)]
+        else:
+            relations[rel_name] = targets
+    normalised["relations"] = relations
+    return normalised
 
 
 # ============================================================================
@@ -286,7 +311,10 @@ def generalise_from_multiple(
 
     # Align instances.
     alignments = align_instances(positives)
-    neg_alignments = align_instances(negatives) if negatives else []
+    if negatives:
+        neg_alignments = align_instances([positives[0]] + negatives)[1:]
+    else:
+        neg_alignments = []
 
     # Determine the maximum number of object slots across positives.
     max_slots = max(len(inst.objects) for inst in positives)
@@ -295,7 +323,9 @@ def generalise_from_multiple(
     role_descriptors: dict[str, list[dict[str, Any]]] = {}
     for inst, mapping in zip(positives, alignments):
         for local_oid, role in mapping.items():
-            desc = inst.objects[local_oid]
+            desc = _normalise_descriptor_relations(
+                inst.objects[local_oid], mapping
+            )
             role_descriptors.setdefault(role, []).append(desc)
 
     # Also align negatives for constraint checking.
@@ -340,7 +370,37 @@ def generalise_from_multiple(
     role_vars = [r for r in sorted_roles if r.startswith(OBJ_VAR_PREFIX)]
 
     rule_lines.append(f"when {' and '.join(role_vars)} are objects")
-    rule_lines.append(f"  and {', '.join(role_vars)} share supertype {shared_supertype!r}")
+    role_supertypes = {
+        role: (role_lgg.get(role, {}) or {}).get("supertype")
+        for role in role_vars
+    }
+    st_values = [v for v in role_supertypes.values() if v]
+    if (
+        st_values
+        and len(st_values) == len(role_vars)
+        and len(set(st_values)) == 1
+    ):
+        rule_lines.append(
+            f"  and {', '.join(role_vars)} share supertype {st_values[0]!r}"
+        )
+    else:
+        for role in role_vars:
+            st = role_supertypes.get(role)
+            if st:
+                rule_lines.append(f"  and {role} has supertype {st!r}")
+
+    # If every positive object carries trajectory observations, enforce the
+    # observed temporal span when matching new objects.
+    steps = positives[0].steps
+    trajectory_points: int | None = None
+    if steps:
+        traj_lengths = [
+            len(desc.get("trajectory") or [])
+            for inst in positives
+            for desc in inst.objects.values()
+        ]
+        if traj_lengths and all(n > 0 for n in traj_lengths):
+            trajectory_points = min(traj_lengths)
 
     # Add per-role concrete constraints from LGG.
     for role in role_vars:
@@ -355,29 +415,23 @@ def generalise_from_multiple(
         aff = lgg.get("affordances") or []
         if aff:
             rule_lines.append(f"  and {role}.affordances contains {aff[0]!r}")
+        if trajectory_points is not None:
+            rule_lines.append(
+                f"  and {role}.trajectory has at least "
+                f"{trajectory_points} points"
+            )
 
-    # Add spatiotemporal relations from LGG.
-    all_rel_names: set[str] = set()
+    # Add spatiotemporal relations from LGG (targets are already role names).
     for role in role_vars:
         lgg = role_lgg.get(role, {})
         rels = lgg.get("relations") or {}
-        all_rel_names.update(rels.keys())
-
-    steps = positives[0].steps
-    for rel_name in sorted(all_rel_names):
-        roles_with_rel = []
-        for role in role_vars:
-            lgg = role_lgg.get(role, {})
-            rels = lgg.get("relations") or {}
-            if rel_name in rels and rels[rel_name]:
-                roles_with_rel.append((role, rels[rel_name]))
-
-        for role, targets in roles_with_rel:
-            # Map target object IDs to their aligned roles.
-            mapped = []
-            for t in targets:
-                mapped.append(_resolve_target_to_role(t, role, positives, alignments))
-            target_str = ", ".join(mapped)
+        for rel_name in sorted(rels):
+            targets = rels[rel_name]
+            if not targets:
+                continue
+            if not isinstance(targets, (list, tuple, set)):
+                targets = [targets]
+            target_str = ", ".join(str(t) for t in targets)
             if steps:
                 rule_lines.append(
                     f"  and {role}.relations.{rel_name} contains {target_str} over steps {steps}"
@@ -402,7 +456,13 @@ def generalise_from_multiple(
 
     # Compile into executable RuleAST.
     recognizer_spec = _compile_rule_ast(
-        role_vars, role_lgg, shared_supertype, steps, negatives, neg_role_descriptors
+        role_vars,
+        role_lgg,
+        shared_supertype,
+        steps,
+        negatives,
+        neg_role_descriptors,
+        trajectory_points=trajectory_points,
     )
 
     temporal_horizon = len(steps) if steps else 1
@@ -429,20 +489,6 @@ def generalise_from_multiple(
         updated_at=time.time(),
     )
     return concept
-
-
-def _resolve_target_to_role(
-    target_id: str,
-    source_role: str,
-    positives: list[InstanceDescriptor],
-    alignments: list[dict[str, str]],
-) -> str:
-    """Map a target object ID to its aligned role name across instances."""
-    # Find which instance contains this target_id and what role it maps to.
-    for inst, mapping in zip(positives, alignments):
-        if target_id in mapping:
-            return mapping[target_id]
-    return repr(target_id)
 
 
 def _lgg_descriptors(
@@ -522,21 +568,28 @@ def _negative_refinement(
     if not neg_role_descriptors:
         return constraints
 
-    for neg_role, neg_descs in neg_role_descriptors.items():
+    seen: set[str] = set()
+    for neg_role, neg_descs in sorted(neg_role_descriptors.items()):
         for neg_desc in neg_descs:
-            pos_mat = (role_lgg.get(neg_role, {}) or {}).get("material") or {}
+            pos_lgg = role_lgg.get(neg_role, {}) or {}
+            pos_mat = pos_lgg.get("material") or {}
             neg_mat = neg_desc.get("material") or {}
-            for key, val in neg_mat.items():
-                if key not in pos_mat:
-                    constraints.append(
-                        f"{neg_role}.material.{key} != {val!r}"
-                    )
+            for key in sorted(neg_mat):
+                val = neg_mat[key]
+                if key in pos_mat and pos_mat[key] == val:
+                    continue
+                line = f"{neg_role}.material.{key} != {val!r}"
+                if line not in seen:
+                    seen.add(line)
+                    constraints.append(line)
 
-            pos_aff = set((role_lgg.get(neg_role, {}) or {}).get("affordances") or [])
+            pos_aff = set(pos_lgg.get("affordances") or [])
             neg_aff = set(neg_desc.get("affordances") or [])
-            extra_aff = neg_aff - pos_aff
-            for aff in sorted(extra_aff):
-                constraints.append(f"{neg_role}.affordances != {aff!r}")
+            for aff in sorted(neg_aff - pos_aff):
+                line = f"{neg_role}.affordances != {aff!r}"
+                if line not in seen:
+                    seen.add(line)
+                    constraints.append(line)
 
     return constraints
 
@@ -548,6 +601,7 @@ def _compile_rule_ast(
     steps: list[int] | None,
     negatives: list[InstanceDescriptor] | None,
     neg_role_descriptors: dict[str, list[dict[str, Any]]],
+    trajectory_points: int | None = None,
 ) -> dict[str, Any] | None:
     """Compile the generalised rule into an executable RuleAST dict.
 
@@ -556,12 +610,14 @@ def _compile_rule_ast(
     """
     when_predicates: list[dict[str, Any]] = []
 
-    # Supertype constraint for each role.
+    # Per-role supertype constraints (roles may have different supertypes).
     for role in role_vars:
-        when_predicates.append({
-            "op": "has_property",
-            "args": [f"{role}.supertype", shared_supertype],
-        })
+        role_supertype = (role_lgg.get(role, {}) or {}).get("supertype")
+        if role_supertype:
+            when_predicates.append({
+                "op": "has_property",
+                "args": [f"{role}.supertype", role_supertype],
+            })
 
     # Material constraints.
     for role in role_vars:
@@ -584,31 +640,66 @@ def _compile_rule_ast(
                 "args": [f"{role}.affordances", a],
             })
 
-    # Relation constraints.
+    # Temporal trajectory requirement when the positives carried trajectories.
+    if trajectory_points is not None:
+        for role in role_vars:
+            when_predicates.append({
+                "op": "trajectory",
+                "args": [role, int(trajectory_points)],
+            })
+
+    # Relation constraints. Targets are aligned role names (e.g. "obj_2").
+    seen_relations: set[tuple[str, str, str]] = set()
     for role in role_vars:
         lgg = role_lgg.get(role, {})
         rels = lgg.get("relations") or {}
-        for rel_name, targets in rels.items():
+        for rel_name in sorted(rels):
+            targets = rels[rel_name]
             if not targets:
                 continue
-            when_predicates.append({
-                "op": "relation",
-                "args": [role, rel_name, targets[0]],
-            })
+            if not isinstance(targets, (list, tuple, set)):
+                targets = [targets]
+            for target in targets:
+                key = (role, rel_name, str(target))
+                if key in seen_relations:
+                    continue
+                seen_relations.add(key)
+                when_predicates.append({
+                    "op": "relation",
+                    "args": [role, rel_name, str(target)],
+                })
 
     # must_not predicates from negative refinement.
     must_not_predicates: list[dict[str, Any]] = []
+    seen_must_not: set[tuple[str, str, str]] = set()
     if negatives:
-        for neg_role, neg_descs in neg_role_descriptors.items():
+        for neg_role, neg_descs in sorted(neg_role_descriptors.items()):
             for neg_desc in neg_descs:
                 neg_mat = neg_desc.get("material") or {}
-                pos_mat = (role_lgg.get(neg_role, {}) or {}).get("material") or {}
-                for key, val in neg_mat.items():
-                    if key not in pos_mat:
-                        must_not_predicates.append({
-                            "op": "has_property",
-                            "args": [f"{neg_role}.material.{key}", val],
-                        })
+                pos_lgg = role_lgg.get(neg_role, {}) or {}
+                pos_mat = pos_lgg.get("material") or {}
+                for key in sorted(neg_mat):
+                    val = neg_mat[key]
+                    if key in pos_mat and pos_mat[key] == val:
+                        continue
+                    dedupe_key = ("material", f"{neg_role}.material.{key}", repr(val))
+                    if dedupe_key in seen_must_not:
+                        continue
+                    seen_must_not.add(dedupe_key)
+                    must_not_predicates.append({
+                        "op": "has_property",
+                        "args": [f"{neg_role}.material.{key}", val],
+                    })
+                pos_aff = set(pos_lgg.get("affordances") or [])
+                for aff in sorted(set(neg_desc.get("affordances") or []) - pos_aff):
+                    dedupe_key = ("aff", f"{neg_role}.affordances", repr(aff))
+                    if dedupe_key in seen_must_not:
+                        continue
+                    seen_must_not.add(dedupe_key)
+                    must_not_predicates.append({
+                        "op": "has_property",
+                        "args": [f"{neg_role}.affordances", aff],
+                    })
 
     if not when_predicates and not must_not_predicates:
         return None
@@ -616,6 +707,7 @@ def _compile_rule_ast(
     return {
         "op": "rule",
         "concept_name": "generalised",
+        "roles": list(role_vars),
         "base": None,
         "when": when_predicates,
         "must_not": must_not_predicates,
@@ -671,6 +763,9 @@ def match_concept_against_objects(
 
     def get_prop(obj: Object, path: str) -> Any:
         """Get a property by dotted path, e.g. 'material.rigid' or 'supertype'."""
+        if path == "supertype":
+            value = getattr(obj, "supertype", None)
+            return value if value is not None else getattr(obj, "class_name", None)
         parts = path.split(".")
         val: Any = obj
         for part in parts:
@@ -709,6 +804,15 @@ def match_concept_against_objects(
                 )
             return val == expected or str(val).lower() == str(expected).lower()
 
+        if op == "trajectory":
+            role = str(args[0])
+            required = int(args[1]) if len(args) > 1 else 0
+            obj = resolve_obj(role)
+            if obj is None:
+                return False
+            trajectory = getattr(obj, "trajectory", None) or []
+            return len(trajectory) >= required
+
         if op == "relation":
             a_role, rel, b_role = str(args[0]), str(args[1]), str(args[2])
             obj_a = resolve_obj(a_role)
@@ -719,10 +823,15 @@ def match_concept_against_objects(
             targets = relations.get(rel, [])
             if isinstance(targets, (list, tuple, set)):
                 target_ids = [str(t) for t in targets]
-                if obj_b is not None:
-                    return obj_b.id in target_ids
-                return len(target_ids) > 0
-            return False
+            elif isinstance(targets, str):
+                target_ids = [targets]
+            else:
+                return False
+            if obj_b is not None:
+                return obj_b.id in target_ids
+            if b_role in bound_objects:
+                return False
+            return b_role in target_ids
 
         return False
 
@@ -739,114 +848,398 @@ def match_concept_against_objects(
     return True
 
 
+def _parse_rule_literal(text: str) -> Any:
+    """Parse a literal value used in generalised rule text."""
+    stripped = text.strip()
+    try:
+        import ast
+
+        return ast.literal_eval(stripped)
+    except Exception:
+        lowered = stripped.lower()
+        if lowered == "true":
+            return True
+        if lowered == "false":
+            return False
+        if lowered in ("none", "null"):
+            return None
+        return stripped.strip("'\"")
+
+
+def _values_equal(actual: Any, expected: Any) -> bool:
+    if isinstance(actual, (list, tuple, set)):
+        return any(_values_equal(item, expected) for item in actual)
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return str(actual).lower() == str(expected).lower()
+    try:
+        return float(actual) == float(expected)
+    except (TypeError, ValueError):
+        return str(actual).lower() == str(expected).lower()
+
+
+def _get_object_path(obj: Object, path: str) -> Any:
+    value: Any = obj
+    for part in path.split("."):
+        if isinstance(value, dict):
+            value = value.get(part)
+        else:
+            value = getattr(value, part, None)
+        if value is None:
+            return None
+    return value
+
+
+def _match_generalised_text(
+    rule_text: str | None,
+    bound_objects: dict[str, Object],
+) -> bool | None:
+    """Evaluate generated pseudo-rule text against bound role objects.
+
+    Returns ``None`` when the text contains no recognisable constraints (i.e.
+    the concept has no executable rule in this format).
+    """
+    if not rule_text or not isinstance(rule_text, str):
+        return None
+    saw_constraint = False
+    matched = True
+    in_must_not = False
+
+    for raw_line in rule_text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("when "):
+            rest = line[len("when "):].strip()
+            if " hits " in rest:
+                left, right = rest.split(" hits ", 1)
+                right = right.split(" over steps", 1)[0].strip()
+                saw_constraint = True
+                ids = {
+                    str(getattr(obj, "id", ""))
+                    for obj in bound_objects.values()
+                }
+                if left.strip() not in ids or right not in ids:
+                    matched = False
+            continue
+        if line.startswith("then concept"):
+            continue
+        if line in ("and must_not:", "must_not:"):
+            in_must_not = True
+            continue
+        if line.startswith("and "):
+            line = line[4:].strip()
+        if not line:
+            continue
+
+        if ".trajectory has at least " in line:
+            lhs, rhs = line.split(".trajectory has at least ", 1)
+            role = lhs.strip()
+            try:
+                required = int(rhs.split()[0])
+            except (ValueError, IndexError):
+                required = 0
+            saw_constraint = True
+            obj = bound_objects.get(role)
+            condition = obj is not None and len(
+                getattr(obj, "trajectory", None) or []
+            ) >= required
+            if in_must_not:
+                if condition:
+                    matched = False
+            elif not condition:
+                matched = False
+            continue
+
+        if " share supertype " in line:
+            roles_part, value_part = line.split(" share supertype ", 1)
+            roles = [
+                role.strip()
+                for role in roles_part.replace("and ", "").split(",")
+                if role.strip()
+            ]
+            expected = _parse_rule_literal(value_part)
+            saw_constraint = True
+            for role in roles:
+                obj = bound_objects.get(role)
+                if obj is None:
+                    condition = False
+                else:
+                    supertype = getattr(obj, "supertype", None) or getattr(
+                        obj, "class_name", None
+                    )
+                    condition = _values_equal(supertype, expected)
+                if in_must_not:
+                    if condition:
+                        matched = False
+                elif not condition:
+                    matched = False
+            continue
+
+        if " has supertype " in line:
+            role, value_part = line.split(" has supertype ", 1)
+            role = role.strip()
+            expected = _parse_rule_literal(value_part)
+            saw_constraint = True
+            obj = bound_objects.get(role)
+            supertype = (
+                (getattr(obj, "supertype", None) or getattr(obj, "class_name", None))
+                if obj is not None
+                else None
+            )
+            condition = obj is not None and _values_equal(supertype, expected)
+            if in_must_not:
+                if condition:
+                    matched = False
+            elif not condition:
+                matched = False
+            continue
+
+        if " != " in line and in_must_not:
+            lhs, rhs = line.split(" != ", 1)
+            lhs = lhs.strip()
+            expected = _parse_rule_literal(rhs)
+            saw_constraint = True
+            role, _, path = lhs.partition(".")
+            obj = bound_objects.get(role)
+            if obj is not None and path == "affordances":
+                value = getattr(obj, "affordances", None) or []
+                if any(_values_equal(item, expected) for item in value):
+                    matched = False
+            elif obj is not None:
+                value = _get_object_path(obj, path)
+                if _values_equal(value, expected):
+                    matched = False
+            continue
+
+        if " contains " in line:
+            lhs, rhs = line.split(" contains ", 1)
+            lhs = lhs.strip()
+            rhs = rhs.split(" over steps", 1)[0].strip()
+            saw_constraint = True
+            role, _, path = lhs.partition(".")
+            obj = bound_objects.get(role)
+            condition = False
+            if obj is not None and path.startswith("relations."):
+                rel_name = path.split(".", 1)[1]
+                relations = getattr(obj, "relations", None) or {}
+                targets = relations.get(rel_name, [])
+                if not isinstance(targets, (list, tuple, set)):
+                    targets = [targets]
+                target_ids = [str(t) for t in targets]
+                condition = True
+                for token in [
+                    item.strip() for item in rhs.split(",") if item.strip()
+                ]:
+                    target_obj = bound_objects.get(token)
+                    if target_obj is not None:
+                        if str(getattr(target_obj, "id", "")) not in target_ids:
+                            condition = False
+                            break
+                    else:
+                        expected = _parse_rule_literal(token)
+                        if not any(
+                            _values_equal(tid, expected) or str(tid) == str(expected)
+                            for tid in target_ids
+                        ):
+                            condition = False
+                            break
+            elif obj is not None:
+                value = _get_object_path(obj, path)
+                expected = _parse_rule_literal(rhs)
+                condition = _values_equal(value, expected)
+            if in_must_not:
+                if condition:
+                    matched = False
+            elif not condition:
+                matched = False
+            continue
+
+        if " == " in line:
+            lhs, rhs = line.split(" == ", 1)
+            lhs = lhs.strip()
+            expected = _parse_rule_literal(rhs)
+            saw_constraint = True
+            role, _, path = lhs.partition(".")
+            obj = bound_objects.get(role)
+            condition = False
+            if obj is not None:
+                value = _get_object_path(obj, path)
+                condition = _values_equal(value, expected)
+            if in_must_not:
+                if condition:
+                    matched = False
+            elif not condition:
+                matched = False
+            continue
+
+    if not saw_constraint:
+        return None
+    return matched
+
+
+def concept_has_executable_rule(concept: Concept) -> bool:
+    """True when a concept has a recogniser spec or parseable rule text."""
+    if concept.recognizer_spec:
+        return True
+    text = concept.human_rule
+    if not text:
+        return False
+    try:
+        from core.teacher import parse_rule
+
+        parse_rule(text)
+        return True
+    except Exception:
+        pass
+    return _match_generalised_text(text, {}) is not None
+
+
+# Backward-compatible private alias.
+_concept_has_executable_rule = concept_has_executable_rule
+
+
+def _own_concept_match(
+    concept: Concept,
+    bound_objects: dict[str, Object],
+    book: Any,
+) -> bool | None:
+    """Evaluate a concept's own rule; ``None`` means no executable rule."""
+    if concept.recognizer_spec:
+        spec = concept.recognizer_spec
+        if isinstance(spec, dict) and "roles" in spec:
+            return match_concept_against_objects(spec, bound_objects, book=book)
+        primary = next(iter(bound_objects.values()), None)
+        if primary is None:
+            return False
+        try:
+            from core.teacher import match_rule_spec
+
+            return bool(match_rule_spec(spec, primary, book=book))
+        except Exception:
+            return False
+
+    if concept.human_rule:
+        primary = next(iter(bound_objects.values()), None)
+        if primary is not None:
+            try:
+                from core.teacher import parse_rule, match_rule_against_object
+
+                ast = parse_rule(concept.human_rule)
+                return bool(match_rule_against_object(ast, primary, book=book))
+            except Exception:
+                pass
+        text_match = _match_generalised_text(concept.human_rule, bound_objects)
+        if text_match is not None:
+            return text_match
+    return None
+
+
+def _evaluate_chain(
+    concept: Concept,
+    bound_objects: dict[str, Object],
+    book: Any,
+    max_layers: int,
+    depth: int,
+    visited: set[str],
+) -> tuple[bool | None, list[str]]:
+    if depth > max_layers:
+        return False, []
+
+    chain_trace: list[str] = [concept.name]
+    own_match = _own_concept_match(concept, bound_objects, book)
+
+    parent_match: bool | None = None
+    if concept.parent_concept and book is not None:
+        parent = getattr(book, "concepts", {}).get(concept.parent_concept)
+        if parent is not None and parent.name not in visited:
+            parent_match, parent_trace = _evaluate_chain(
+                parent,
+                bound_objects,
+                book,
+                max_layers,
+                depth + 1,
+                visited | {parent.name},
+            )
+            chain_trace.extend(parent_trace)
+
+    composition_match: bool | None = None
+    if concept.composition and book is not None:
+        bases = concept.composition.get("bases", []) or []
+        operator = str(concept.composition.get("operator", "AND")).upper()
+        base_matches: list[bool] = []
+        for base_name in bases:
+            base = getattr(book, "concepts", {}).get(base_name)
+            if base is None or base.name in visited:
+                continue
+            base_match, base_trace = _evaluate_chain(
+                base,
+                bound_objects,
+                book,
+                max_layers,
+                depth + 1,
+                visited | {base.name},
+            )
+            chain_trace.extend(base_trace)
+            if base_match is not None:
+                base_matches.append(base_match)
+        if base_matches:
+            composition_match = (
+                any(base_matches) if operator == "OR" else all(base_matches)
+            )
+
+    # Own rule is primary. Parent lineage is provenance/fallback; explicit
+    # composition constrains the concept when present.
+    if own_match is not None:
+        matched: bool | None = own_match
+        if composition_match is not None:
+            matched = matched and composition_match
+        return matched, chain_trace
+
+    if composition_match is not None and parent_match is not None:
+        return bool(composition_match or parent_match), chain_trace
+    if composition_match is not None:
+        return composition_match, chain_trace
+    if parent_match is not None:
+        return parent_match, chain_trace
+    return None, chain_trace
+
+
 def evaluate_concept_chain(
     concept: Concept,
     bound_objects: dict[str, Object],
     book: Any,
-    max_layers: int = 3,
+    max_layers: int = DEFAULT_MAX_DEDUCTION_LAYERS,
     current_layer: int = 0,
 ) -> tuple[bool, list[str]]:
-    """Recursively evaluate a concept by walking its parent chain and
-    composition, up to ``max_layers`` deep.
+    """Evaluate a concept with chained parent/composition evaluation.
 
-    Returns ``(matched, chain_trace)`` where ``chain_trace`` lists the concept
-    names visited in order.  If a concept has no rule (no ``human_rule`` and
-    no ``recognizer_spec``) and is not the root concept being evaluated, it is
-    treated as "no rule — not acted upon" and does not contribute to a match.
+    At most ``max_layers`` parent/composition hops are followed (the
+    evaluated concept is depth 0, so ``max_layers=3`` reaches through a
+    layer-3 deduction to its layer-0 human root; ``max_layers=0`` evaluates
+    only the concept itself).  A concept with no executable rule is not
+    acted upon: it returns ``False`` for a root concept, and is neutral
+    (ignored rather than failing) when encountered inside a chain.
 
-    Parameters
-    ----------
-    concept : Concept
-        The concept to evaluate.
-    bound_objects : dict[str, Object]
-        Role name -> Object mapping for the current candidate match.
-    book : Any
-        The ObjectBook (used to look up parent concepts by name).
-    max_layers : int
-        Maximum chain depth (default 3).
-    current_layer : int
-        Current recursion depth (internal).
-
-    Returns
-    -------
-    tuple[bool, list[str]]
-        ``(matched, chain_trace)``.
+    Returns ``(matched, chain_trace)`` where ``chain_trace`` lists concept
+    names visited in order.
     """
-    if current_layer >= max_layers:
-        return False, []
-
-    chain_trace: list[str] = [concept.name]
-
-    # --- Evaluate this concept's own rule -----------------------------------
-    own_match = False
-    if concept.recognizer_spec:
-        own_match = match_concept_against_objects(
-            concept.recognizer_spec, bound_objects, book=book
-        )
-    elif concept.human_rule:
-        # Parse the human_rule text into a RuleAST and evaluate it.
-        try:
-            from core.teacher import parse_rule, match_rule_against_object
-
-            ast = parse_rule(concept.human_rule)
-            # Evaluate against the primary bound object (first role).
-            if bound_objects:
-                primary = next(iter(bound_objects.values()))
-                own_match = bool(
-                    match_rule_against_object(ast, primary, book=book)
-                )
-            else:
-                own_match = False
-        except Exception:
-            own_match = False
-    # If no rule at all: not acted upon (logged elsewhere by caller).
-    if not concept.recognizer_spec and not concept.human_rule:
-        own_match = False
-
-    # --- Recurse into parent concept ----------------------------------------
-    parent_match = False
-    if concept.parent_concept and book is not None:
-        parent = book.concepts.get(concept.parent_concept)
-        if parent is not None:
-            parent_match, parent_trace = evaluate_concept_chain(
-                parent, bound_objects, book, max_layers, current_layer + 1
-            )
-            chain_trace.extend(parent_trace)
-
-    # --- Recurse into composition bases -------------------------------------
-    composition_match = False
-    if concept.composition and book is not None:
-        bases = concept.composition.get("bases", [])
-        operator = str(concept.composition.get("operator", "AND")).upper()
-        base_matches: list[bool] = []
-        for base_name in bases:
-            base_concept = book.concepts.get(base_name)
-            if base_concept is not None:
-                bm, bt = evaluate_concept_chain(
-                    base_concept, bound_objects, book, max_layers, current_layer + 1
-                )
-                base_matches.append(bm)
-                chain_trace.extend(bt)
-        if operator == "OR":
-            composition_match = any(base_matches)
-        else:  # AND
-            composition_match = all(base_matches) if base_matches else False
-
-    # --- Combine ------------------------------------------------------------
-    # A concept matches if its own rule matches AND (no parent/composition
-    # requirements, or they also match).  If this concept has no rule of its
-    # own but has parents/composition, it inherits their match.
-    if concept.recognizer_spec or concept.human_rule:
-        matched = own_match
-        if parent_match is not None and concept.parent_concept:
-            matched = matched and parent_match
-        if composition_match is not None and concept.composition:
-            matched = matched and composition_match
-    else:
-        # No own rule — inherit from parents/composition only.
-        matched = parent_match or composition_match
-
-    return matched, chain_trace
+    try:
+        max_layers = max(0, int(max_layers))
+    except (TypeError, ValueError):
+        max_layers = DEFAULT_MAX_DEDUCTION_LAYERS
+    try:
+        start_layer = max(0, int(current_layer))
+    except (TypeError, ValueError):
+        start_layer = 0
+    matched, chain_trace = _evaluate_chain(
+        concept,
+        bound_objects,
+        book,
+        max_layers,
+        start_layer,
+        {concept.name},
+    )
+    return (bool(matched) if matched is not None else False), chain_trace
 
 
 def log_unruled_concept(
@@ -856,60 +1249,65 @@ def log_unruled_concept(
     decision_trace_id: str | None = None,
     objects_involved: list[str] | None = None,
     reason: str = "concept has no executable rule",
-) -> None:
+    episode_id: str | None = None,
+) -> str | None:
     """Log a concept that has no executable rule as a discrepancy.
 
-    The concept is NOT acted upon — it is only recorded so a human can review
-    it later and either write a rule or retire it.
-
-    Parameters
-    ----------
-    memory : Any
-        The MemorySystem (for ``log_discrepancy``).
-    concept : Concept
-        The concept with no rule.
-    domain : str
-        Domain name.
-    decision_trace_id : str | None
-        The trace ID for provenance.
-    objects_involved : list[str] | None
-        Object IDs involved in the interaction that triggered this concept.
-    reason : str
-        Human-readable reason for logging.
+    The concept is NOT acted upon — it is only recorded for later human
+    review.  Returns the discrepancy ID (or ``None`` when no memory is given).
     """
     if memory is None:
-        return
+        return None
+    record = memory.log_discrepancy(
+        domain=domain or "engine",
+        kind="unruled_concept",
+        severity="info",
+        episode_id=episode_id,
+        decision_trace_id=decision_trace_id,
+        expected={
+            "status": "has_executable_rule",
+            "concept": concept.name,
+            "layer_index": concept.layer_index,
+        },
+        actual={
+            "status": "no_executable_rule",
+            "concept": concept.name,
+            "layer_index": concept.layer_index,
+            "parent_concept": concept.parent_concept,
+            "concept_chain": list(concept.concept_chain or []),
+            "reason": reason,
+        },
+        context={
+            "concept_name": concept.name,
+            "concept_layer": concept.layer_index,
+            "objects_involved": list(objects_involved or []),
+            "has_human_rule": concept.human_rule is not None,
+            "has_recognizer_spec": concept.recognizer_spec is not None,
+            "has_composition": concept.composition is not None,
+        },
+    )
+    return getattr(record, "id", None)
+
+
+def _layer_index_of(concept: Concept, default: int = 0) -> int:
+    value = getattr(concept, "layer_index", default)
     try:
-        memory.log_discrepancy(
-            domain=domain,
-            kind="unknown_object",
-            severity="info",
-            episode_id=None,
-            decision_trace_id=decision_trace_id,
-            expected={
-                "status": "has_rule",
-                "concept": concept.name,
-                "layer_index": concept.layer_index,
-            },
-            actual={
-                "status": "no_rule",
-                "concept": concept.name,
-                "layer_index": concept.layer_index,
-                "parent_concept": concept.parent_concept,
-                "concept_chain": concept.concept_chain,
-                "reason": reason,
-            },
-            context={
-                "concept_name": concept.name,
-                "concept_layer": concept.layer_index,
-                "objects_involved": objects_involved or [],
-                "has_human_rule": concept.human_rule is not None,
-                "has_recognizer_spec": concept.recognizer_spec is not None,
-                "has_composition": concept.composition is not None,
-            },
-        )
-    except Exception:
-        pass
+        return int(default if value is None else value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _same_induced_concept(
+    existing: Concept,
+    layer_index: int,
+    parent_name: str | None,
+) -> bool:
+    return (
+        getattr(existing, "proposed_by", None) == "induction"
+        and getattr(existing, "layer", None) == "deduced"
+        and _layer_index_of(existing, -1) == layer_index
+        and getattr(existing, "parent_concept", None) == parent_name
+    )
 
 
 def induce_from_interaction(
@@ -917,49 +1315,62 @@ def induce_from_interaction(
     label: str,
     book: Any,
     steps: list[int] | None = None,
-    max_layers: int = 3,
+    max_layers: int = DEFAULT_MAX_DEDUCTION_LAYERS,
     memory: Any = None,
     domain: str = "engine",
     decision_trace_id: str | None = None,
     min_confidence: float = 0.5,
+    parent_concept: str | Concept | None = None,
+    episode_id: str | None = None,
 ) -> dict[str, Any]:
-    """Induce a concept from an interacting set of objects during runtime.
+    """Induce a provisional concept from interacting objects at runtime.
 
-    This is the engine-triggered induction path: when ANYA sees two or more
-    agents interacting in a novel way during projection, it generalises the
-    pattern and stores it as a provisional concept.
+    The concept is deduced at layer 1 (or ``parent.layer_index + 1`` when a
+    parent concept is supplied).  ``max_layers`` caps the allowed layer depth;
+    when exceeded no concept is created.  Existing induced concepts are reused
+    rather than overwritten, and existing human/other concepts are never
+    clobbered.  Concepts without an executable rule are logged as
+    ``unruled_concept`` discrepancies and not acted upon.
 
-    If the induced concept has no executable rule (no ``human_rule`` and no
-    ``recognizer_spec``), it is logged as a discrepancy but NOT acted upon
-    (not added as an active constraint).
-
-    Parameters
-    ----------
-    objects : dict[str, Object]
-        The interacting objects (N >= 2).
-    label : str
-        The concept label (e.g. "COLLISION").
-    book : Any
-        The ObjectBook.
-    steps : list[int] | None
-        Temporal steps observed.
-    max_layers : int
-        Maximum induction layer depth.
-    memory : Any | None
-        MemorySystem for logging.
-    domain : str
-        Domain name.
-    decision_trace_id : str | None
-        Trace ID for provenance.
-    min_confidence : float
-        Confidence threshold.
-
-    Returns
-    -------
-    dict[str, Any]
-        {"concept": Concept, "induced": bool, "logged_unruled": bool}
+    Returns a dict with keys ``concept``, ``induced``, ``logged_unruled``,
+    ``has_rule``, ``discrepancy_id``, ``reason``.
     """
-    from core.generalize import generalise_from_multiple, extract_instance_descriptor
+    try:
+        max_layers = int(max_layers)
+    except (TypeError, ValueError):
+        max_layers = 0
+
+    parent: Concept | None = None
+    if parent_concept is not None and book is not None:
+        if isinstance(parent_concept, Concept):
+            parent = parent_concept
+        else:
+            parent = getattr(book, "concepts", {}).get(str(parent_concept))
+    elif book is not None:
+        # If a human root concept already uses this label, link the induced
+        # layer beneath it instead of clobbering or orphaning it.
+        existing_root = getattr(book, "concepts", {}).get(label)
+        if (
+            existing_root is not None
+            and getattr(existing_root, "layer", None) == "human"
+            and _layer_index_of(existing_root, -1) == 0
+        ):
+            parent = existing_root
+    parent_name = parent.name if parent is not None else None
+    layer_index = (_layer_index_of(parent, 0) + 1) if parent is not None else 1
+    if layer_index < 1:
+        layer_index = 1
+
+    if max_layers < 1 or layer_index > max_layers:
+        return {
+            "concept": None,
+            "induced": False,
+            "logged_unruled": False,
+            "has_rule": False,
+            "discrepancy_id": None,
+            "reason": "layer_cap",
+            "layer_index": layer_index,
+        }
 
     inst = extract_instance_descriptor("inst_runtime", objects, steps, label)
     concept = generalise_from_multiple(
@@ -968,37 +1379,88 @@ def induce_from_interaction(
         label=label,
         min_confidence=min_confidence,
     )
-
-    # Cap the layer index.
-    concept.layer_index = min(int(concept.layer_index), max_layers)
+    concept.name = label
+    concept.layer_index = layer_index
     concept.proposed_by = "induction"
     concept.layer = "deduced"
+    concept.parent_concept = parent_name
+    parent_chain = list(parent.concept_chain) if (
+        parent is not None and parent.concept_chain
+    ) else ([parent.name] if parent is not None else [])
+    concept.concept_chain = parent_chain + [label]
 
-    # Check if the concept has any executable rule.
-    has_rule = bool(concept.human_rule or concept.recognizer_spec)
-
-    # Add to book as provisional (not active — human must review).
+    has_rule = concept_has_executable_rule(concept)
     if book is not None:
+        concepts = getattr(book, "concepts", {})
+        candidate_name = label
+        existing = concepts.get(candidate_name)
+        reusable = (
+            existing is not None
+            and _same_induced_concept(existing, layer_index, parent_name)
+            and not (
+                has_rule and not concept_has_executable_rule(existing)
+            )
+        )
+        if reusable:
+            return {
+                "concept": existing,
+                "induced": False,
+                "logged_unruled": False,
+                "has_rule": concept_has_executable_rule(existing),
+                "discrepancy_id": None,
+                "reason": "already_exists",
+                "layer_index": layer_index,
+            }
+        if existing is not None:
+            candidate_name = f"{label}::L{layer_index}"
+            existing = concepts.get(candidate_name)
+            reusable = (
+                existing is not None
+                and _same_induced_concept(existing, layer_index, parent_name)
+                and not (
+                    has_rule and not concept_has_executable_rule(existing)
+                )
+            )
+            if reusable:
+                return {
+                    "concept": existing,
+                    "induced": False,
+                    "logged_unruled": False,
+                    "has_rule": concept_has_executable_rule(existing),
+                    "discrepancy_id": None,
+                    "reason": "already_exists",
+                    "layer_index": layer_index,
+                }
+            suffix = 2
+            base_candidate = candidate_name
+            while candidate_name in concepts:
+                candidate_name = f"{base_candidate}::{suffix}"
+                suffix += 1
+        concept.name = candidate_name
         book.add(concept)
 
     logged_unruled = False
+    discrepancy_id = None
     if not has_rule:
-        # Log but do NOT act upon — concept stays provisional.
-        log_unruled_concept(
+        discrepancy_id = log_unruled_concept(
             memory=memory,
             concept=concept,
             domain=domain,
             decision_trace_id=decision_trace_id,
             objects_involved=list(objects.keys()),
             reason="induced concept has no executable rule — not acted upon",
+            episode_id=episode_id,
         )
-        logged_unruled = True
+        logged_unruled = discrepancy_id is not None
 
     return {
         "concept": concept,
         "induced": True,
         "logged_unruled": logged_unruled,
         "has_rule": has_rule,
+        "discrepancy_id": discrepancy_id,
+        "reason": "induced",
+        "layer_index": layer_index,
     }
 
 

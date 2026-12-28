@@ -372,6 +372,46 @@ def _obj_value(obj: Any, key: str, default: Any = None) -> Any:
     return metadata.get(key, default)
 
 
+def _lookup_property(obj: Any, prop: str) -> tuple[bool, Any]:
+    """Resolve a simple or dotted property path (e.g. ``obj_1.material.rigid``)."""
+    path = str(prop)
+    if "." in path:
+        head, rest = path.split(".", 1)
+        obj_id = str(getattr(obj, "id", ""))
+        if head in ("self", "this", "object") or head == obj_id or head.startswith("obj_"):
+            path = rest
+    current: Any = obj
+    for part in path.split("."):
+        if isinstance(current, dict):
+            if part in current:
+                current = current[part]
+                continue
+            state = current.get("domain_state")
+            if isinstance(state, dict) and part in state:
+                current = state[part]
+                continue
+            return False, None
+        if part == "supertype":
+            value = getattr(current, "supertype", None)
+            current = value if value is not None else getattr(current, "class_name", None)
+            if current is None:
+                return False, None
+            continue
+        if hasattr(current, part):
+            current = getattr(current, part)
+            continue
+        state = getattr(current, "domain_state", {}) or {}
+        metadata = getattr(current, "metadata", {}) or {}
+        if part in state:
+            current = state[part]
+            continue
+        if part in metadata:
+            current = metadata[part]
+            continue
+        return False, None
+    return True, current
+
+
 def _parts_of(obj: Any) -> list[Any]:
     for container in (
         getattr(obj, "domain_state", {}) or {},
@@ -510,19 +550,18 @@ def _evaluate_predicate(
 
     if name == "has_property":
         prop = str(args[0])
-        state = getattr(obj, "domain_state", {}) or {}
-        metadata = getattr(obj, "metadata", {}) or {}
-        found = False
-        value: Any = None
-        for container in (state, metadata):
-            if prop in container:
-                found = True
-                value = container[prop]
-                break
+        found, value = _lookup_property(obj, prop)
         if not found:
             return False
         if len(args) > 1:
-            return value == args[1] or str(value).lower() == str(args[1]).lower()
+            expected = args[1]
+            if isinstance(value, (list, tuple, set)):
+                return any(
+                    item == expected
+                    or str(item).lower() == str(expected).lower()
+                    for item in value
+                )
+            return value == expected or str(value).lower() == str(expected).lower()
         return value is not None and value is not False
 
     if name == "distance":
@@ -617,7 +656,25 @@ def match_rule_spec(
     book: Any = None,
     world: Any = None,
 ) -> bool:
-    """Evaluate a persisted rule AST (JSON nodes) against an object."""
+    """Evaluate a persisted rule AST (JSON nodes) against an object.
+
+    Generalised rules carry a ``roles`` list and dotted role property paths
+    (e.g. ``obj_1.material.rigid``).  Single-role rules evaluate against
+    ``obj`` directly; multi-role rules accept a ``{role: Object}`` mapping.
+    """
+    if isinstance(spec, dict) and "roles" in spec:
+        roles = [str(role) for role in (spec.get("roles") or [])]
+        from core.generalize import match_concept_against_objects
+
+        if isinstance(obj, dict) and roles and all(role in obj for role in roles):
+            return bool(match_concept_against_objects(spec, obj, book=book))
+        if len(roles) == 1:
+            return bool(
+                match_concept_against_objects(
+                    spec, {roles[0]: obj}, book=book
+                )
+            )
+        return False
     ast = rule_from_spec(spec)
     return match_rule_against_object(ast, obj, book, world)
 
@@ -659,7 +716,7 @@ def _compile_rule(
 
     if book is not None and ast.concept_name in book.concepts:
         existing = book.concepts[ast.concept_name]
-        if existing.status == "active":
+        if existing.status != "retired":
             raise TeacherError(
                 f"line 1, column 1: concept {ast.concept_name!r} already "
                 "exists and is active"
@@ -927,9 +984,18 @@ def teach_instance(
     from core.generalize import generalise_instance
 
     obj_ids = list(objects.keys())
+    if not obj_ids:
+        raise TeacherError("teach_instance requires at least one object")
     first_obj = objects[obj_ids[0]]
 
     from core.book import Concept
+
+    if book is not None and label in book.concepts:
+        existing = book.concepts[label]
+        raise TeacherError(
+            f"concept {label!r} already exists and is "
+            f"{existing.status}; choose a new label"
+        )
 
     # ------------------------------------------------------------------
     # Layer 0: Human-created rule (specific instance).
@@ -1037,39 +1103,32 @@ def deduce_from(
     label: str | None = None,
     steps: list[int] | None = None,
     min_confidence: float = 0.5,
+    max_layers: int = 3,
 ) -> Concept:
     """Create the next deduction layer (layer_index = parent + 1) from an
     existing concept.
 
     This allows ANYA to chain deductions: human rule (layer 0) -> deduced
-    (layer 1) -> deduced again (layer 2) -> ...  Each new layer further
-    generalises the attributes and relations of the previous layer.
+    (layer 1) -> deduced again (layer 2) -> ... up to ``max_layers``.
 
-    Parameters
-    ----------
-    parent_concept : Concept
-        The concept to deduce from (any layer).
-    objects : dict[str, Object]
-        New taught instance for this layer (N objects, any number).
-    book : Any
-        The ObjectBook to add the new concept to.
-    label : str | None
-        Name for the new concept.  If None, uses the parent's name.
-    steps : list[int] | None
-        Temporal steps for this layer.
-    min_confidence : float
-        Confidence threshold.
-
-    Returns
-    -------
-    Concept
-        The new deduced concept (provisional), linked to its parent.
+    Raises
+    ------
+    ValueError
+        If the next layer would exceed ``max_layers``.
     """
     import time as _time
     from core.generalize import generalise_instance
 
     label = label or parent_concept.name
-    next_index = int(parent_concept.layer_index) + 1
+    try:
+        parent_layer = int(parent_concept.layer_index or 0)
+    except (TypeError, ValueError):
+        parent_layer = 0
+    next_index = parent_layer + 1
+    if max_layers is not None and next_index > int(max_layers):
+        raise ValueError(
+            f"deduction layer {next_index} exceeds max_layers={int(max_layers)}"
+        )
 
     deduced = generalise_instance(
         objects=objects,
@@ -1082,10 +1141,33 @@ def deduce_from(
     deduced.proposed_by = "induction"
     deduced.layer_index = next_index
     deduced.parent_concept = parent_concept.name
-    deduced.concept_chain = list(parent_concept.concept_chain) + [label]
     deduced.layer = "deduced"
     # Unique name per layer so the book does not overwrite earlier layers.
-    deduced.name = f"{label}::L{next_index}"
+    base_label = re.sub(r"::L\d+(?:::\d+)?$", "", str(label)) or str(label)
+    deduced.concept_chain = list(parent_concept.concept_chain) + [base_label]
+    candidate_name = f"{base_label}::L{next_index}"
+    if book is not None:
+        concepts = getattr(book, "concepts", {})
+        existing = concepts.get(candidate_name)
+        if existing is not None:
+            try:
+                existing_layer = int(getattr(existing, "layer_index", -1))
+            except (TypeError, ValueError):
+                existing_layer = -1
+            same_lineage = (
+                getattr(existing, "proposed_by", None) == "induction"
+                and getattr(existing, "layer", None) == "deduced"
+                and existing_layer == next_index
+                and getattr(existing, "parent_concept", None) == parent_concept.name
+            )
+            if same_lineage:
+                return existing
+            suffix = 2
+            base_candidate = candidate_name
+            while candidate_name in concepts:
+                candidate_name = f"{base_candidate}::{suffix}"
+                suffix += 1
+    deduced.name = candidate_name
 
     if book is not None:
         book.add(deduced)

@@ -447,10 +447,8 @@ class EngineConfig:
         self.enable_inductive_generalisation = bool(
             enable_inductive_generalisation
         )
-        self.max_induction_layers = max(1, int(max_induction_layers))
+        self.max_induction_layers = max(0, int(max_induction_layers))
         self.induction_budget_ms = induction_budget_ms
-        self._induction_elapsed_ms = 0.0
-        self._inductions_done = 0
 
 
 class ThoughtEngine:
@@ -481,6 +479,13 @@ class ThoughtEngine:
                     self.resolver.register_rule(name, predicate)
         self._projections_done = 0
         self._start_time: float | None = None
+        self._inductions_done = 0
+        self._induction_elapsed_ms = 0.0
+        self._induction_records: list[dict[str, Any]] = []
+        self._induction_discrepancy_ids: list[str] = []
+        self._induction_keys: set[tuple[str, str, str]] = set()
+        self._current_trace_id: str | None = None
+        self._current_episode_id: str | None = None
 
     # -- configuration helpers --------------------------------------------
 
@@ -1110,42 +1115,25 @@ class ThoughtEngine:
                 confidence = min(confidence, pred_conf)
 
                 # --- Runtime inductive generalisation during interaction ---
-                if (
-                    self.config.enable_inductive_generalisation
-                    and self._inductions_done < self.config.max_induction_layers
-                ):
-                    # Check induction budget.
-                    if self.config.induction_budget_ms is not None:
-                        import time as _time
-
-                        if (
-                            self._induction_elapsed_ms
-                            >= float(self.config.induction_budget_ms)
-                        ):
-                            pass  # budget exhausted, skip induction
-                        else:
-                            _t0 = _time.perf_counter()
-                            self._try_induce_interaction(
-                                projected,
-                                agent_id,
-                                opponent_id,
-                                memory,
-                                domain,
-                                decision_timestamp,
-                            )
-                            _t1 = _time.perf_counter()
-                            self._induction_elapsed_ms += (
-                                _t1 - _t0
-                            ) * 1000.0
-                    else:
+                if self.config.enable_inductive_generalisation:
+                    within_budget = (
+                        self.config.induction_budget_ms is None
+                        or self._induction_elapsed_ms
+                        < float(self.config.induction_budget_ms)
+                    )
+                    if within_budget:
+                        _t0 = time.perf_counter()
                         self._try_induce_interaction(
                             projected,
                             agent_id,
                             opponent_id,
                             memory,
-                            domain,
-                            decision_timestamp,
+                            getattr(world, "domain", "") or "engine",
+                            now,
                         )
+                        self._induction_elapsed_ms += (
+                            time.perf_counter() - _t0
+                        ) * 1000.0
 
                 step_predictions[opponent_id] = {
                     "action_id": prediction.get(
@@ -1249,34 +1237,43 @@ class ThoughtEngine:
         inductive generalisation.  If the induced concept has no executable
         rule, it is logged as a discrepancy but NOT acted upon.
 
-        Respects ``max_induction_layers`` and ``induction_budget_ms``.
+        Respects ``max_induction_layers``, ``induction_budget_ms``, and
+        deduplicates repeated interactions within one decision cycle.
         """
         if not self.config.enable_inductive_generalisation:
             return
+        if self.book is None:
+            return
 
-        # Collect interacting objects: ego, opponent, and their relation
-        # targets.
+        # Collect interacting objects: objects owned by ego/opponent agents
+        # (or keyed directly by agent id) plus their relation targets.
         interacting: dict[str, Object] = {}
-        for oid in (ego_agent_id, opponent_agent_id):
-            obj = projected.objects.get(oid)
-            if obj is not None:
-                interacting[oid] = obj
-                # Add relation targets.
-                relations = obj.relations or {}
-                for _rel_name, targets in relations.items():
-                    for t in targets:
-                        t_obj = projected.objects.get(t)
-                        if t_obj is not None and t not in interacting:
-                            interacting[t] = t_obj
+        for aid in (ego_agent_id, opponent_agent_id):
+            for oid, obj in projected.objects.items():
+                if oid == aid or getattr(obj, "agent_id", None) == aid:
+                    interacting[oid] = obj
+        if not interacting:
+            return
+        for obj in list(interacting.values()):
+            relations = obj.relations or {}
+            for _rel_name, targets in relations.items():
+                if not isinstance(targets, (list, tuple, set)):
+                    continue
+                for t in targets:
+                    t_obj = projected.objects.get(t)
+                    if t_obj is not None and t not in interacting:
+                        interacting[t] = t_obj
 
         if len(interacting) < 2:
-            return  # need at least two objects to induce a relation
+            return
 
-        # Build a label from the observed classes.
         classes = sorted({o.class_name for o in interacting.values()})
         label = "_".join(classes).upper() + "_INTERACTION"
+        key = (str(ego_agent_id), str(opponent_agent_id), label)
+        if key in self._induction_keys:
+            return
+        self._induction_keys.add(key)
 
-        # Determine steps observed so far.
         steps = list(range(1, int(projected.step) + 1)) or None
 
         from core.generalize import induce_from_interaction
@@ -1289,16 +1286,31 @@ class ThoughtEngine:
             max_layers=self.config.max_induction_layers,
             memory=memory,
             domain=domain,
-            decision_trace_id=getattr(self, "_current_trace_id", None),
+            decision_trace_id=self._current_trace_id,
+            episode_id=self._current_episode_id,
         )
+        if not result.get("induced"):
+            return
 
+        concept = result["concept"]
+        record = {
+            "name": concept.name,
+            "label": label,
+            "layer_index": concept.layer_index,
+            "layer": concept.layer,
+            "parent_concept": concept.parent_concept,
+            "concept_chain": list(concept.concept_chain or []),
+            "status": concept.status,
+            "has_rule": bool(result.get("has_rule")),
+            "logged_unruled": bool(result.get("logged_unruled")),
+            "discrepancy_id": result.get("discrepancy_id"),
+            "objects": sorted(interacting.keys()),
+            "decision_timestamp": decision_timestamp,
+        }
+        self._induction_records.append(record)
         self._inductions_done += 1
-
-        # Record induction in the candidate's projection data (handled by
-        # caller via trace).  Here we just track counts for budgeting.
-        if result["logged_unruled"]:
-            # Concept had no rule — logged but not acted upon.
-            pass
+        if result.get("logged_unruled") and result.get("discrepancy_id"):
+            self._induction_discrepancy_ids.append(result["discrepancy_id"])
 
     # -- constraint / unknown evaluation ----------------------------------
 
@@ -2019,6 +2031,9 @@ class ThoughtEngine:
         self._current_trace_id = trace_id
         self._inductions_done = 0
         self._induction_elapsed_ms = 0.0
+        self._induction_records = []
+        self._induction_discrepancy_ids = []
+        self._induction_keys = set()
         decision_timestamp = time.time()
         self._current_goals = list(world.goals)
 
@@ -2030,6 +2045,7 @@ class ThoughtEngine:
             or f"{world.world_id}:{before_hash[:16]}"
         )
         episode_id = f"ep_{len(self.memory.episodes) + 1:06d}"
+        self._current_episode_id = episode_id
         discrepancy_ids: list[str] = []
 
         def log_discrepancy(
@@ -2559,7 +2575,11 @@ class ThoughtEngine:
             },
             budget_exhausted=budget_exhausted,
             fail_safe=fail_safe_result,
-            discrepancy_ids=list(discrepancy_ids),
+            discrepancy_ids=list(
+                dict.fromkeys(
+                    list(discrepancy_ids) + list(self._induction_discrepancy_ids)
+                )
+            ),
             weights={
                 "salience": salience_weights,
                 "cost": cost_weights,
@@ -2581,6 +2601,8 @@ class ThoughtEngine:
                     and self._induction_elapsed_ms
                     >= float(self.config.induction_budget_ms)
                 ),
+                "records": list(self._induction_records),
+                "discrepancy_ids": list(self._induction_discrepancy_ids),
             },
             configuration_hash=configuration_hash,
         )

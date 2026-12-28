@@ -1901,13 +1901,17 @@ supertypes, and captures spatiotemporal relations across time steps.
 
 1. **Structural alignment**: map object roles across instances by shared
    supertype, attributes, and relations (e.g. `ball` in instance 1 ↔ `car`
-   in instance 2 → both `obj_1`).
+   in instance 2 → both `obj_1`). Relation targets are normalised to aligned
+   role names.
 2. **Multi-example LGG**: keep attributes identical across ALL positives;
    drop anything that varies.
-3. **Negative refinement**: add `must_not` constraints for features in
-   negatives but not positives.
-4. **Compile**: emit an executable `recognizer_spec` AST predicate for
-   runtime matching.
+3. **Negative refinement**: add `must_not` constraints for material or
+   affordance features that differ in negatives (including material keys
+   whose value differs from the positive LGG).
+4. **Compile**: emit an executable `recognizer_spec` (role-aligned
+   predicates, per-role supertypes, all relation targets, negative
+   `must_not`, and a minimum trajectory length when positives carry
+   trajectories) for runtime matching.
 
 Returns a `Concept` with `status="provisional"`, `proposed_by="induction"`,
 `layer="deduced"`.
@@ -1918,37 +1922,53 @@ Returns a `Concept` with `status="provisional"`, `proposed_by="induction"`,
 evaluate a compiled rule against bound objects at runtime.
 
 **`teach_instance(objects, label, book, steps, ...)`** (`core/teacher.py`) —
-creates layer 0 (human rule) + layer 1 (ANYA deduced) concepts in the book.
+creates layer 0 (human rule) + layer 1 (ANYA deduced, named `label::L1`)
+concepts in the book. Raises `TeacherError` if `label` already exists or no
+objects are supplied.
 
-**`deduce_from(parent_concept, objects, book, label, steps, ...)`** — creates
-additional deduced layers (L2, L3, … N) chained via `parent_concept` and
-`concept_chain`.
+**`deduce_from(parent_concept, objects, book, label, steps, ..., max_layers=3)`**
+— creates additional deduced layers (`label::L{n}`) chained via
+`parent_concept` and `concept_chain`; raises `ValueError` when the next layer
+exceeds `max_layers` and reuses an identical existing layer instead of
+overwriting it.
 
 ### Runtime induction during agent interaction
 
-When `EngineConfig.enable_inductive_generalisation` is `True`, the Thought
-Engine attempts inductive generalisation during projection whenever two agents
-interact (ego + opponent). This happens inside `_project_candidate` and is
-bounded by:
+When `EngineConfig.enable_inductive_generalisation` is `True` (default
+`False`), the Thought Engine attempts inductive generalisation during
+projection whenever two agents interact (ego + opponent). This happens inside
+`_project_candidate` and is bounded by:
 
-- **`max_induction_layers`** (default 3) — caps how deep the deduction chain
-  goes.
+- **`max_induction_layers`** (default 3, clamped to >= 0) — caps the deduction
+  layer index (`layer_index <= max_induction_layers`; `0` disables runtime
+  induction).
 - **`induction_budget_ms`** (default `None`) — wall-clock time budget per
   decision for all inductions combined.
 
-If an induced concept has no executable rule (no `human_rule` and no
-`recognizer_spec`), it is **logged as a discrepancy** (severity: info) but
-**not acted upon** — it stays `provisional` and never becomes an active
-constraint. The engine never silently changes its behavior from an induced
-concept; a human must review and promote it.
+Repeated interactions are deduplicated within a decision cycle, and existing
+human or induced concepts are never overwritten (matching induced concepts are
+reused; otherwise a unique `::L{n}` / `::2` name is used). Runtime-induced
+concepts start at layer 1 (or `parent.layer_index + 1`) as `provisional`.
 
-Chain evaluation walks `parent_concept` and `composition` links up to
-`max_layers` deep via `evaluate_concept_chain()`, pulling in related rules and
-deductions when checking whether a new situation matches a known concept.
+If an induced concept has no executable rule (no parseable `human_rule` and no
+`recognizer_spec`), it is **logged as an `unruled_concept` discrepancy**
+(severity `info`) but **not acted upon** — it stays `provisional` and never
+becomes an active constraint. Its discrepancy ID is included in
+`DecisionTrace.discrepancy_ids` and `DecisionTrace.induction.discrepancy_ids`.
+The engine never silently changes its behavior from an induced concept; a
+human must review and promote it.
+
+`evaluate_concept_chain()` walks `parent_concept` and `composition` links up to
+`max_layers` parent/composition hops (depth 0 is the evaluated concept;
+`max_layers=3` reaches from a layer-3 deduction to its layer-0 human root;
+`max_layers=0` evaluates only the concept itself). A concept's own executable
+rule is primary; explicit composition (`AND`/`OR`) constrains the match when
+present, and parent lineage contributes provenance and fallback. An unruled
+root evaluates to `False`; an unruled ancestor inside a chain is neutral.
 
 The `DecisionTrace` gains an `induction` summary field:
 `enabled`, `inductions_done`, `max_layers`, `budget_ms`, `elapsed_ms`,
-`budget_exhausted`.
+`budget_exhausted`, `records`, `discrepancy_ids`.
 
 ---
 

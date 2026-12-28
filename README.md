@@ -159,7 +159,8 @@ Documentation lives under [`docs/`](docs/README.md):
   with negative example refinement, structural alignment across instances, and
   compiled executable predicates for runtime matching. Demos under `demos/`:
   `full_inductive_demo.py`, `n_layer_deduction.py`,
-  `concept_interaction.py`, `multi_object_deduction.py`, `terrain_concept_demo.py`.
+  `concept_interaction.py`, `multi_object_deduction.py`,
+  `runtime_induction_demo.py`, `terrain_concept_demo.py`.
 
 **Deliberately excluded by design:** neural networks, LLMs, embeddings,
 gradient training, minimax/alpha-beta, transposition tables, iterative

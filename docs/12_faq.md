@@ -188,10 +188,12 @@ generalisation before it becomes active.
 
 ### Q: Can ANYA learn on its own through inductive generalisation?
 
-No. Inductive generalisation is human-triggered: you call
-`teach_instance()` or `generalise_from_multiple()` with objects and a label.
-ANYA proposes a generalisation; you review it. It never initiates generalisation
-on its own or changes its behavior without human approval.
+No autonomous learning loop exists. Inductive generalisation is normally
+human-triggered: you call `teach_instance()` or `generalise_from_multiple()`
+with objects and a label, and you review the proposed generalisation. The only
+automatic path is the explicit opt-in runtime induction described below, which
+still requires enabling it and human promotion before any concept becomes
+active; ANYA never changes its behavior without human approval.
 
 ### Q: Can ANYA induce concepts during agent interaction at runtime?
 

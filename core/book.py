@@ -254,19 +254,49 @@ class ObjectBook:
     def _rule_matches(self, obj: Object, concept: Concept) -> bool:
         """Evaluate predicate rule / recognizer spec when present."""
         if concept.recognizer_spec:
+            spec = concept.recognizer_spec
+            if isinstance(spec, dict) and "roles" in spec:
+                roles = list(spec.get("roles") or [])
+                if len(roles) != 1:
+                    return False
+                try:
+                    from core.generalize import match_concept_against_objects
+
+                    return bool(
+                        match_concept_against_objects(
+                            spec, {roles[0]: obj}, book=self
+                        )
+                    )
+                except Exception:
+                    return False
             try:
                 from core.teacher import match_rule_spec
 
-                return bool(match_rule_spec(concept.recognizer_spec, obj, book=self))
+                return bool(match_rule_spec(spec, obj, book=self))
             except Exception:
                 return False
         if concept.human_rule:
             try:
                 from core.teacher import match_rule_against_object, parse_rule
 
-                return bool(match_rule_against_object(parse_rule(concept.human_rule), obj, book=self))
+                return bool(
+                    match_rule_against_object(
+                        parse_rule(concept.human_rule), obj, book=self
+                    )
+                )
             except Exception:
-                return False
+                pass
+            try:
+                from core.generalize import _match_generalised_text
+
+                result = _match_generalised_text(
+                    concept.human_rule, {"obj_1": obj}
+                )
+                if result is not None:
+                    return result
+            except Exception:
+                pass
+            return False
         return True
 
     def _combined_confidence(

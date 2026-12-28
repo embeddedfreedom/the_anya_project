@@ -68,6 +68,7 @@ DISCREPANCY_KINDS = frozenset(
     {
         "misclassification",
         "unknown_object",
+        "unruled_concept",
         "prediction_error",
         "teacher_rejection",
         "constraint_contradiction",

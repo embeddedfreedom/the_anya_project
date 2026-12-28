@@ -91,12 +91,15 @@ instances by shared supertype, attributes, and relation patterns (e.g.
 
 **Runtime induction** — Inductive generalisation triggered during the Thought
 Engine's projection step when two agents interact (ego + opponent). Opt-in via
-`EngineConfig.enable_inductive_generalisation`. Bounded by
-`max_induction_layers` and `induction_budget_ms`. Induced concepts with no
-executable rule are logged as discrepancies but never acted upon.
+`EngineConfig.enable_inductive_generalisation` (default `False`). Bounded by
+`max_induction_layers` and `induction_budget_ms`, deduplicated per decision
+cycle. Induced concepts with no executable rule are logged as
+`unruled_concept` discrepancies but never acted upon.
 
-**Layer cap** — The maximum induction depth (`max_induction_layers`, default
-3). Prevents unbounded deduction chains during a single decision cycle.
+**Layer cap** — The maximum induced deduction layer index
+(`max_induction_layers`, default 3; `0` disables runtime induction). Prevents
+unbounded deduction chains; `deduce_from()` raises `ValueError` beyond the cap
+and runtime induction returns `reason="layer_cap"`.
 
 **Induction budget** — Wall-clock time budget (`induction_budget_ms`) for all
 inductions in one decision cycle. When exhausted, no further inductions run
