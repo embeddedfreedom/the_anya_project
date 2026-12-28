@@ -1166,14 +1166,31 @@ def _evaluate_chain(
     if concept.composition and book is not None:
         bases = concept.composition.get("bases", []) or []
         operator = str(concept.composition.get("operator", "AND")).upper()
+        params = concept.composition.get("parameters") or {}
+        role_map = params.get("role_map") if isinstance(params, dict) else None
         base_matches: list[bool] = []
         for base_name in bases:
             base = getattr(book, "concepts", {}).get(base_name)
             if base is None or base.name in visited:
                 continue
+            base_bound = bound_objects
+            if isinstance(role_map, dict):
+                mapping = role_map.get(base.name, role_map.get(base_name))
+                if isinstance(mapping, dict):
+                    base_bound = {}
+                    missing = False
+                    for base_role, global_role in mapping.items():
+                        if global_role in bound_objects:
+                            base_bound[str(base_role)] = bound_objects[global_role]
+                        else:
+                            missing = True
+                    if missing:
+                        chain_trace.append(base.name)
+                        base_matches.append(False)
+                        continue
             base_match, base_trace = _evaluate_chain(
                 base,
-                bound_objects,
+                base_bound,
                 book,
                 max_layers,
                 depth + 1,

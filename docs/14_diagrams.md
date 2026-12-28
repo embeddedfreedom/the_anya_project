@@ -91,10 +91,13 @@ implementations** — not hardened production systems.
 ┌─────────────────────────────────────────────────────────────────────┐
 │  BLOCK 5 — MEMORY & TEACHING  (core/memory.py, core/teacher.py,     │
 │                                core/persistence.py)                 │
+│  Block 5 extension: core/generalize.py (deterministic induction)    │
 │                                                                     │
 │  add_episode(episode)          → store decision                     │
 │  query_memory(seeds)           → spread activation search           │
 │  compile_rule(rule_text)       → one-shot human teaching            │
+│  teach_instance / deduce_from  → layered human + deduced concepts   │
+│  induce_from_interaction(...)  → opt-in runtime induction proposals │
 │  log_discrepancy(record)       → human review / retraining log      │
 │  save_book/load_book           → persist concepts                   │
 └─────────────────────────────────────────────────────────────────────┘
@@ -340,7 +343,8 @@ core/object.py     ← Object record (used by everything)
       │     └── core/goal.py        goals
       │
       └── core/memory.py          Block 5 — memory
-            ├── core/teacher.py    one-shot teaching
+            ├── core/teacher.py    one-shot teaching, layering
+            ├── core/generalize.py induction (Block 5 extension)
             └── core/persistence.py save/load, safe mode
 
 core/errors.py    ← error hierarchy (used by all blocks)
@@ -596,6 +600,7 @@ pure pygame + PyOpenGL, no PySide6, no extra dependencies.
 ```
 core/          → domain-neutral five blocks (Reader, Object Book,
                  Thought Copy, Thought Engine, Memory & Teaching)
+                 + core/generalize.py (Block 5 induction extension)
 domains/*/     → one self-contained folder per domain model
                  ├── __init__.py   PROFILE, make_world, exports
                  ├── config.py     DomainProfile + make_world
@@ -609,10 +614,11 @@ domains/*/     → one self-contained folder per domain model
                  ├── run.py        standalone entry point
                  └── visualiser/   pygame + OpenGL 3D renderer (chess, maze)
 demos/         → teaching demos/fixtures (terrain bucket, corridor pipeline)
-tests/         → 218 tests, all passing
+tests/         → 219 tests, all passing
 trace/         → DecisionTrace rendering (print_trace)
 core/          → domain-neutral five blocks (Reader, Object Book,
                  Thought Copy, Thought Engine, Memory & Teaching)
+                 + core/generalize.py (Block 5 induction extension)
 ```
 
 ---

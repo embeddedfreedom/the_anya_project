@@ -48,7 +48,7 @@ the actual code.
   - `demos/simple_induction_demo.py` — single-instance generalisation
   - `demos/n_layer_deduction.py` — N-layer concept chains (human → deduced → deduced…)
   - `demos/multi_object_deduction.py` — multi-object role alignment and deduction
-  - `demos/concept_interaction.py` — interacting concepts through shared objects
+  - `demos/concept_interaction.py` — intersection concepts composed through a shared object (human and deduced base layers, positive/negative evaluation)
   - `demos/runtime_induction_demo.py` — runtime induction during Thought Engine projection, layer capping, unruled-concept logging
   - `demos/terrain_concept_demo.py` — terrain object categories via one-shot teaching and induction
 - **Corridor pipeline** (`17_corridor_demo.md`) documents the scenario
@@ -64,5 +64,5 @@ Run the full test suite from the repository root:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 218 tests pass on `inductive_generalisation` (197 on `master`).
+All 219 tests pass on `inductive_generalisation` (197 on `master`).
 

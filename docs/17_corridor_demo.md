@@ -646,7 +646,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.test_e2e_pipeli
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-The full suite reports 218 tests on `inductive_generalisation` (197 on `master`). Optional visualiser smoke test (offscreen):
+The full suite reports 219 tests on `inductive_generalisation` (197 on `master`). Optional visualiser smoke test (offscreen):
 
 ```bash
 QT_QPA_PLATFORM=offscreen SDL_VIDEODRIVER=dummy PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. \
@@ -713,6 +713,10 @@ overtaking 220, unavoidable 10; `DEFAULT_MAX_TICKS = 400`.
 - **Coded traffic semantics.** Signals and blockers are driven by scenario
   rules, not a general traffic controller; the intersection preset's signals
   are static.
+- **Rule-based fixture, not inductive teaching.** The corridor scenarios use
+  coded domain constraints and policies, not `core/generalize.py`. For
+  inductive concept layers and shared-intersection composition, run
+  `demos/concept_interaction.py` (see `docs/03_core_reference.md`).
 - **Red-light runner caveat.** The shipped intersection preset is ego green +
   cross red; it does not exercise ego red + runner. The existing red-light
   check is distance-to-signal based and does not cover the roadside

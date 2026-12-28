@@ -309,11 +309,11 @@ class Concept:
     object_slots: int = 1                     # number of object variables bound (e.g. 2 for obj_1 hits obj_2)
     temporal_horizon: int = 1                 # projection steps the concept spans (1 = static)
     generalized_from: list[str] = field(default_factory=list)  # object IDs this was induced from
-    proposed_by: str = "human"                # "human" (manual) or "induction" (ANYA proposed)
+    proposed_by: str = "human"                # "human" | "induction" | "composition"
     layer_index: int = 0                      # 0 = human rule, 1+ = deduced layers
     parent_concept: str | None = None         # name of parent concept this layer derives from
     concept_chain: list[str] = field(default_factory=list)  # full lineage from human root
-    layer: str = "human"                      # "human" (rule written by human) or "deduced" (ANYA proposed)
+    layer: str = "human"                      # "human" | "deduced" | "composed"
 ```
 
 ```python
@@ -565,6 +565,9 @@ class DecisionTrace:
     abandoned_modes: list[str] = field(default_factory=list)
     configuration_hash: str = ""
     budget_exhausted: bool = False
+    induction: dict[str, Any] = field(default_factory=dict)
+    # enabled, inductions_done, max_layers, budget_ms, elapsed_ms,
+    # budget_exhausted, records, discrepancy_ids
 
     def to_dict(self) -> dict
 ```
@@ -583,8 +586,16 @@ class EngineConfig:
                  budget_ms=None,
                  salience_weights=None,
                  cost_weights=None,
-                 unknown_policy=None)
+                 unknown_policy=None,
+                 enable_inductive_generalisation=False,
+                 max_induction_layers=3,
+                 induction_budget_ms=None)
 ```
+
+`enable_inductive_generalisation` opts into runtime induction during agent
+interaction (Block 5 extension). `max_induction_layers` caps the induced
+layer index (`0` disables runtime induction); `induction_budget_ms` is the
+per-decision wall-clock budget for all runtime inductions combined.
 
 **`UnknownPolicy`**
 
@@ -605,12 +616,17 @@ class UnknownPolicy:
 class ThoughtEngine:
     def __init__(self, profile: DomainProfile, memory: MemorySystem,
                  config: EngineConfig | None = None,
-                 resolver: ConflictResolver | None = None)
+                 resolver: ConflictResolver | None = None,
+                 book: Any = None)
     def decide(self, world: WorldState,
                profile: DomainProfile | None = None,
                trace_id: str = "trace_0",
                context_facts: Any = None) -> dict
 ```
+
+`book` is the optional `ObjectBook` used when runtime induction is enabled;
+when omitted, the engine performs no runtime induction. The trace includes an
+`induction` summary (see `DecisionTrace`).
 
 Constants: `WORKING_MEMORY_CAPACITY = 7`, `CANDIDATE_CAP = 64`,
 `ACTIVATION_DECAY = 0.5`, `MAX_HOPS = 3`,
@@ -1113,7 +1129,44 @@ class InstanceDescriptor:
     objects: dict[str, dict]     # object_id -> descriptor dict
     steps: list[int]             # temporal steps observed
     label: str
+
+    @property
+    def object_ids(self) -> list[str]
 ```
+
+### Descriptor and alignment helpers
+
+**`extract_instance_descriptor(instance_id, objects, steps, label)`**
+
+```python
+def extract_instance_descriptor(
+    instance_id: str,
+    objects: dict[str, Object],
+    steps: list[int] | None,
+    label: str,
+) -> InstanceDescriptor
+```
+
+Capture a taught instance (N objects over M steps) as descriptor dictionaries.
+
+**`extract_object_descriptor(obj)`**
+
+```python
+def extract_object_descriptor(obj: Object) -> dict[str, Any]
+```
+
+Capture one object's symbolic descriptor: class, supertype, domain state,
+material, affordances, normalised relation targets, metadata, and trajectory.
+
+**`align_instances(instances)`**
+
+```python
+def align_instances(instances: list[InstanceDescriptor]) -> list[dict[str, str]]
+```
+
+Align object IDs across positive instances to shared role variables
+(`obj_1`, `obj_2`, ...) using shared supertype, attributes, and relation
+patterns.
 
 ### Key functions
 
@@ -1145,16 +1198,33 @@ def generalise_from_multiple(
 Returns a `Concept` with `status="provisional"`, `proposed_by="induction"`,
 and `layer="deduced"`.
 
-**`generalise_instance(objects, label, steps, min_confidence)`**
+**`generalise_instance(objects, label, steps=None, min_confidence=0.5)`**
 
 Single-instance wrapper around `generalise_from_multiple()` — for backward
 compatibility with single taught instances.
 
-**`match_concept_against_objects(recognizer_spec, bound_objects, book)`**
+**`match_concept_against_objects(recognizer_spec, bound_objects, book=None)`**
+
+```python
+def match_concept_against_objects(
+    recognizer_spec: dict[str, Any] | None,
+    bound_objects: dict[str, Object],
+    book: Any = None,
+) -> bool
+```
 
 Evaluates a compiled `recognizer_spec` against a set of bound objects (role
 name → `Object` mapping) at runtime. Returns `True` if all `when` predicates
 satisfy and no `must_not` predicates fire.
+
+**`concept_has_executable_rule(concept)`**
+
+```python
+def concept_has_executable_rule(concept: Concept) -> bool
+```
+
+True when the concept has a `recognizer_spec` or a parseable `human_rule`
+(including generalised rule text); used to detect unruled induced concepts.
 
 ### Example: learning "collision" from two positives + one negative
 
@@ -1226,9 +1296,11 @@ current_layer=0)`** — walks `parent_concept` and `composition` links up to
 reaches from layer 3 to a layer-0 human root; `max_layers=0` evaluates only the
 concept itself), returning `(matched, chain_trace)`. The concept's own
 executable rule is primary; explicit composition (`AND`/`OR`) constrains the
-match when present, and parent lineage contributes provenance/fallback. An
-unruled root evaluates to `False`; an unruled ancestor inside a chain is
-neutral.
+match when present, and parent lineage contributes provenance/fallback.
+Composition `parameters.role_map` maps each base concept's roles onto the
+global bound-object names (`{base_name: {base_role: bound_role}}`), so base
+concepts created on different local templates can share objects. An unruled
+root evaluates to `False`; an unruled ancestor inside a chain is neutral.
 
 **`log_unruled_concept(memory, concept, domain, decision_trace_id=None,
 objects_involved=None, reason="concept has no executable rule",
@@ -1237,6 +1309,20 @@ and `recognizer_spec` both absent/unusable) as an `unruled_concept`
 discrepancy (severity: `info`) and returns its discrepancy ID (or `None` when
 `memory` is `None`). The concept is **not acted upon** — it stays
 `provisional` and is never added as an active constraint.
+
+**`refine_concept(concept, correction, new_label=None)`**
+
+```python
+def refine_concept(
+    concept: Concept,
+    correction: str,
+    new_label: str | None = None,
+) -> Concept
+```
+
+Apply a human correction to a proposed concept (optionally renaming it),
+append a `correction` version-history snapshot, and return the updated
+concept.
 
 **`induce_from_interaction(objects, label, book, steps=None, max_layers=3,
 memory=None, domain="engine", decision_trace_id=None, min_confidence=0.5,
@@ -1749,6 +1835,8 @@ def parse_rule(text: str) -> RuleAST
 Parse the structured teaching rule language into a `RuleAST`. Reports
 line/column locations on syntax errors. The grammar supports `concept`,
 `when`, `must_not`, `properties`, `actions`, `threshold`, and `base`.
+`has_property` accepts dotted property paths such as `material.rigid` and
+`supertype`.
 
 ### `predicate_to_spec` / `predicate_from_spec`
 
@@ -1791,7 +1879,33 @@ def match_rule_spec(spec: dict[str, Any] | RuleAST, obj: Any,
 ```
 
 Evaluate a persisted rule spec (JSON nodes) against an object by converting
-to a `RuleAST` and calling `match_rule_against_object`.
+to a `RuleAST` and calling `match_rule_against_object`. Generalised specs
+with a `roles` list are dispatched to `match_concept_against_objects()`:
+multi-role specs accept a `{role: Object}` mapping and single-role specs also
+accept one object directly.
+
+### `teach_instance`
+
+```python
+def teach_instance(objects, label, book, steps=None, min_confidence=0.5,
+                   memory=None, domain="teacher") -> dict[str, Concept]
+```
+
+Human-in-the-loop induction entry point. Creates layer 0 (active human rule)
+and layer 1 (provisional deduced generalisation named `label::L1`) in the
+Object Book; optionally records a teaching episode in `memory`.
+
+### `deduce_from`
+
+```python
+def deduce_from(parent_concept, objects, book, label=None, steps=None,
+                min_confidence=0.5, max_layers=3) -> Concept
+```
+
+Create the next deduced layer (`label::L{n}`) linked through
+`parent_concept`/`concept_chain`. Raises `ValueError` when the next layer
+would exceed `max_layers`; reuses an identical same-lineage layer instead of
+overwriting or duplicating it.
 
 ---
 
@@ -1917,7 +2031,7 @@ when the same agent already has an action projected in this step. Defined in
 | `policy.py` | `AgentObservation`, `StrategyShift`, `AgentModel` | ✅ prediction flow | `StrategyShift` accessors, `AgentModel` additional methods |
 | `memory.py` | `Episode`, `UnknownCluster`, `UnknownBucket`, `MemorySystem`, `AssociativeIndex` | ✅ | `signature_distance` |
 | `teacher.py` | `Predicate`, `RuleAST`, `TeacherError` | ✅ `compile_rule` | `parse_rule`, `predicate_to_spec/from_spec`, `rule_to_spec/from_spec`, `match_rule_against_object`, `match_rule_spec`, `teach_instance`, `deduce_from` |
-| `generalize.py` | `InstanceDescriptor` | ✅ `generalise_from_multiple`, `generalise_instance`, `match_concept_against_objects`, `evaluate_concept_chain`, `log_unruled_concept`, `induce_from_interaction` | — |
+| `generalize.py` | `InstanceDescriptor` | ✅ `generalise_from_multiple`, `generalise_instance`, `match_concept_against_objects`, `concept_has_executable_rule`, `evaluate_concept_chain`, `log_unruled_concept`, `induce_from_interaction`, `refine_concept`, `extract_instance_descriptor`, `extract_object_descriptor`, `align_instances` | — |
 | `persistence.py` | — | ✅ save/load functions | `enter_safe_mode`, `acknowledge_safe_mode`, `is_safe_mode`, `serialize_callable`, `is_registry_descriptor` (Appendix A/B) |
 | `errors.py` | All exception classes | ✅ | `AnyaError` (Appendix B) |
 

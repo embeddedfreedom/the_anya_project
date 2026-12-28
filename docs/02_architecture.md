@@ -62,7 +62,8 @@ raw input
           ▼
 ┌─────────────────┐
 │ Block 5: Memory │  remembers episodes, clusters unknowns, accepts
-│    & Teaching   │  one-shot human rules, persists everything
+│    & Teaching   │  one-shot human rules, proposes deterministic inductions
+│                 │  (core/generalize.py extension), persists everything
 └─────────────────┘
 ```
 
@@ -162,6 +163,11 @@ class Object:
     # Capped at MAX_AFFORDANCES_PER_OBJECT = 64
     threat_level: float = 0.0              # 0.0 harmless … 1.0 critical (clamped to [0,1])
     predictability: float = 1.0            # 1.0 predictable … 0.0 erratic (clamped to [0,1])
+
+    # --- Spatiotemporal generalisation (Block 5 extension) ---
+    supertype: str | None = None           # Shared abstract type, e.g. "rigid_body"
+    trajectory: list[dict] = field(default_factory=list)
+    # Time-ordered (t, space, kinematics) snapshots, capped at 1024 points
 ```
 
 #### `__post_init__` hardening
@@ -172,6 +178,8 @@ class Object:
 - All list fields truncated to their max entry counts
 - `threat_level` clamped to `[0.0, 1.0]`
 - `predictability` clamped to `[0.0, 1.0]`
+- `trajectory` truncated to `MAX_TRAJECTORY_POINTS = 1024`
+- `supertype` truncated to `MAX_SUPERTYPE_LENGTH = 128`
 
 ---
 
@@ -465,6 +473,18 @@ class Concept:
     # Property names overridden from base
     composition: dict | None = None    # Composition spec (Section 12)
     generator_spec: dict | None = None # Generator spec (Section 12)
+
+    # --- Inductive generalisation fields (Block 5 extension) ---
+    supertype: str | None = None
+    subtypes: list[str] = field(default_factory=list)
+    object_slots: int = 1              # Bound object variables (obj_1, obj_2, ...)
+    temporal_horizon: int = 1          # Steps spanned (1 = static)
+    generalized_from: list[str] = field(default_factory=list)
+    proposed_by: str = "human"         # "human" | "induction" | "composition"
+    layer_index: int = 0               # 0 = human root, 1+ = deduced layers
+    parent_concept: str | None = None
+    concept_chain: list[str] = field(default_factory=list)
+    layer: str = "human"               # "human" | "deduced" | "composed"
 ```
 
 #### Concept lifecycle states
@@ -1077,6 +1097,11 @@ class DecisionTrace:
     discrepancy_ids: list[str] = field(default_factory=list)
     # Discrepancy records raised during this decision (human retraining log)
 
+    # --- Runtime induction summary (Block 5 extension) ---
+    induction: dict[str, Any] = field(default_factory=dict)
+    # enabled, inductions_done, max_layers, budget_ms, elapsed_ms,
+    # budget_exhausted, records, discrepancy_ids
+
     # --- Metadata ---
     weights: dict[str, Any] = field(default_factory=dict)
     # Salience and cost weights used
@@ -1110,6 +1135,10 @@ class EngineConfig:
     salience_weights: dict[str, float] | None = None
     cost_weights: dict[str, float] | None = None
     unknown_policy: Any = None               # UnknownPolicy configuration
+    enable_inductive_generalisation: bool = False
+    # Opt-in runtime induction during agent interaction (Block 5 extension)
+    max_induction_layers: int = 3            # Max induced layer index; 0 disables
+    induction_budget_ms: float | None = None # Wall-clock budget per decision
 ```
 
 **Default salience weights:**
@@ -1179,7 +1208,8 @@ class ThoughtEngine:
                  profile: DomainProfile,
                  memory: MemorySystem,
                  config: EngineConfig | None = None,
-                 resolver: ConflictResolver | None = None)
+                 resolver: ConflictResolver | None = None,
+                 book: Any = None)
     def decide(self, world: WorldState,
                profile: DomainProfile | None = None,
                trace_id: str = "trace_0",
@@ -1187,7 +1217,8 @@ class ThoughtEngine:
 ```
 
 **Constructor:**
-- Stores profile, memory, config (defaults to `EngineConfig()`), resolver.
+- Stores profile, memory, config (defaults to `EngineConfig()`), resolver, and
+  the optional `ObjectBook` used for opt-in runtime induction.
 - Registers all conflict rules from `profile.conflict_rules` into the resolver.
 
 **`decide` — the nine-step cycle:**
@@ -1229,7 +1260,10 @@ class ThoughtEngine:
   c. `profile.predict_agent_action(copy, agent_id)` → predict other agents.
   d. Project horizon steps ahead (each step: apply predictions, evaluate).
   e. Consult memory at each projected step (`memory.predict_action`).
-  f. Record projection steps in `candidate.projection`.
+  f. If `config.enable_inductive_generalisation` is true, attempt bounded
+     runtime induction when two agents interact (Block 5 extension; see
+     "Runtime induction during agent interaction").
+  g. Record projection steps in `candidate.projection`.
 
 **Step 7 — Constraint & cost evaluation**
 - For each projected candidate:
@@ -1507,6 +1541,13 @@ Remember every decision cycle as an `Episode`, cluster unrecognized objects
 into the Unknown Bucket, accept one-shot human-taught rules, log discrepancies
 for human retraining, and persist everything atomically.
 
+Block 5 also hosts the deterministic inductive-generalisation extension
+(`core/generalize.py`): human-triggered multi-instance generalisation, concept
+layers/chaining, and opt-in runtime induction during agent interaction. It
+proposes explainable, provisional concepts; it is not neural or autonomous
+learning, and any induced concept without an executable rule is logged and
+never acted upon.
+
 ---
 
 ### Data flow: memory and teaching
@@ -1536,13 +1577,12 @@ for human retraining, and persist everything atomically.
 │    └─────────────────────────────────────────────────────────┘        │
 │           │                                                           │
 │           ▼                                                           │
-│    ┌─────────────────┐  ┌─────────────────┐                         │
-│    │   Teacher       │  │   Persistence   │                         │
-│    │   (compile_rule)│  │   (atomic save/ │                         │
-│    │   rule text →   │  │   load, fsync,  │                         │
-│    │   RuleAST →     │  │   quarantine)   │                         │
-│    │   Concept       │  │                 │                         │
-│    └─────────────────┘  └─────────────────┘                         │
+│    ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────────┐ │
+│    │   Teacher       │  │   Persistence   │  │  Generalize         │ │
+│    │   compile_rule, │  │   atomic save/  │  │  (Block 5 extension)│ │
+│    │   teach_instance│  │   load, fsync,  │  │  LGG, concept       │ │
+│    │   deduce_from   │  │   quarantine    │  │  layers, induction  │ │
+│    └─────────────────┘  └─────────────────┘  └─────────────────────┘ │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -1829,7 +1869,8 @@ concept mountain:
 
 **Supported predicates** (built-in, in `core/teacher.py`):
 - `object_is(<class>)` — object's class_name matches
-- `has_property(<key>, <value>)` — domain_state or metadata has key=value
+- `has_property(<key>, <value>)` — domain_state or metadata has key=value;
+  dotted paths such as `material.rigid` and `supertype` are supported
 - `has_color(<color>)` — object has the given color
 - `color_of(<target>)` — get object's color
 - `material(<target>)` — check material
@@ -1866,6 +1907,9 @@ as JSON AST nodes (`RuleAST`) and evaluated by `match_rule_against_object()`.
 - `rule_to_spec(ast) -> dict` — Serialize RuleAST.
 - `rule_from_spec(spec) -> RuleAST` — Deserialize.
 - `match_rule_spec(spec, obj, book=None, world=None) -> bool` — Evaluate spec.
+  Generalised specs with a `roles` list evaluate a `{role: Object}` mapping
+  via `match_concept_against_objects()`; single-role specs also accept one
+  object directly.
 
 ---
 
@@ -1879,9 +1923,10 @@ code (constraints, actions, reader, config) or teach a concept with
 `compile_rule()`.
 
 Discrepancies — misclassifications, unknown objects later taught, prediction
-errors, rejected teacher rules, constraint contradictions, fail-safes, and
-human-flagged decisions — are appended to `data/discrepancies.jsonl` with the
-linked episode and DecisionTrace ids. Logging never changes behavior. A human
+errors, rejected teacher rules, constraint contradictions, fail-safes,
+human-flagged decisions, and unruled induced concepts (`unruled_concept`) —
+are appended to `data/discrepancies.jsonl` with the linked episode and
+DecisionTrace ids. Logging never changes behavior. A human
 reviews the log, fixes the cause in domain code or via the Teacher, and
 records the resolution on the discrepancy.
 
@@ -1897,7 +1942,8 @@ more taught instances (N objects observed over M steps), ANYA generalises
 specific object names into variables, promotes concrete class names to shared
 supertypes, and captures spatiotemporal relations across time steps.
 
-**`generalise_from_multiple(positives, negatives, label)`**
+**`generalise_from_multiple(positives, negatives=None, label="concept",
+min_confidence=0.5)`**
 
 1. **Structural alignment**: map object roles across instances by shared
    supertype, attributes, and relations (e.g. `ball` in instance 1 ↔ `car`
@@ -1916,21 +1962,50 @@ supertypes, and captures spatiotemporal relations across time steps.
 Returns a `Concept` with `status="provisional"`, `proposed_by="induction"`,
 `layer="deduced"`.
 
-**`generalise_instance(objects, label, steps)`** — single-instance wrapper.
+**`extract_instance_descriptor(instance_id, objects, steps, label)`** (returns
+an `InstanceDescriptor`), **`extract_object_descriptor(obj)`** (one object's
+symbolic descriptor), and **`align_instances(instances)`** (aligns object IDs
+to shared `obj_1`, `obj_2`, ... roles) are descriptor and alignment helpers.
 
-**`match_concept_against_objects(recognizer_spec, bound_objects, book)`** —
-evaluate a compiled rule against bound objects at runtime.
+**`generalise_instance(objects, label, steps=None, min_confidence=0.5)`** —
+single-instance wrapper around `generalise_from_multiple()`.
 
-**`teach_instance(objects, label, book, steps, ...)`** (`core/teacher.py`) —
-creates layer 0 (human rule) + layer 1 (ANYA deduced, named `label::L1`)
-concepts in the book. Raises `TeacherError` if `label` already exists or no
-objects are supplied.
+**`match_concept_against_objects(recognizer_spec, bound_objects, book=None)`**
+— evaluate a compiled rule against a `{role: Object}` mapping at runtime.
 
-**`deduce_from(parent_concept, objects, book, label, steps, ..., max_layers=3)`**
-— creates additional deduced layers (`label::L{n}`) chained via
-`parent_concept` and `concept_chain`; raises `ValueError` when the next layer
-exceeds `max_layers` and reuses an identical existing layer instead of
-overwriting it.
+**`concept_has_executable_rule(concept)`** — True when a concept has a
+`recognizer_spec` or a parseable `human_rule`.
+
+**`refine_concept(concept, correction, new_label=None)`** — apply a human
+correction to a proposed concept, recording a version snapshot.
+
+**`evaluate_concept_chain(concept, bound_objects, book, max_layers=3,
+current_layer=0)`** — evaluate a concept through its own rule, parent lineage,
+and composition bases, returning `(matched, chain_trace)`. Composition
+`parameters.role_map` maps base roles onto global bound-object roles.
+
+**`log_unruled_concept(memory, concept, domain, decision_trace_id=None,
+objects_involved=None, reason=..., episode_id=None)`** — record a concept with
+no executable rule as an `unruled_concept` discrepancy and return its ID (or
+`None` when no memory is supplied); the concept is not acted upon.
+
+**`induce_from_interaction(objects, label, book, steps=None, max_layers=3,
+memory=None, domain="engine", decision_trace_id=None, min_confidence=0.5,
+parent_concept=None, episode_id=None)`** — engine-triggered runtime induction
+entry point. Returns `{"concept", "induced", "logged_unruled", "has_rule",
+"discrepancy_id", "reason", "layer_index"}`; returns `reason="layer_cap"`
+without creating a concept when the layer cap is exceeded.
+
+**`teach_instance(objects, label, book, steps=None, min_confidence=0.5,
+memory=None, domain="teacher")`** (`core/teacher.py`) — creates layer 0 (human
+rule) + layer 1 (ANYA deduced, named `label::L1`) concepts in the book.
+Raises `TeacherError` if `label` already exists or no objects are supplied.
+
+**`deduce_from(parent_concept, objects, book, label=None, steps=None,
+min_confidence=0.5, max_layers=3)`** — creates additional deduced layers
+(`label::L{n}`) chained via `parent_concept` and `concept_chain`; raises
+`ValueError` when the next layer exceeds `max_layers` and reuses an identical
+existing layer instead of overwriting it.
 
 ### Runtime induction during agent interaction
 
@@ -1963,8 +2038,11 @@ human must review and promote it.
 `max_layers=3` reaches from a layer-3 deduction to its layer-0 human root;
 `max_layers=0` evaluates only the concept itself). A concept's own executable
 rule is primary; explicit composition (`AND`/`OR`) constrains the match when
-present, and parent lineage contributes provenance and fallback. An unruled
-root evaluates to `False`; an unruled ancestor inside a chain is neutral.
+present, and parent lineage contributes provenance and fallback. Composition
+`parameters.role_map` (base name → `{base_role: bound_role}`) remaps base
+concept roles onto shared bound objects (e.g. a base `obj_1` can bind to
+global `obj_3`). An unruled root evaluates to `False`; an unruled ancestor
+inside a chain is neutral.
 
 The `DecisionTrace` gains an `induction` summary field:
 `enabled`, `inductions_done`, `max_layers`, `budget_ms`, `elapsed_ms`,
@@ -2166,6 +2244,7 @@ Here is how all five blocks interact during a single chess decision cycle:
 | Store episode | | | | | ✅ |
 | Cluster unknowns | | | | | ✅ |
 | Teach concepts | | | | | ✅ |
+| Induce concepts (Block 5 extension) | | | | | ✅ |
 | Persist data | | | | | ✅ |
 
 ---
@@ -2318,7 +2397,8 @@ core/mode.py          ← Mode + reachable_modes (Block 4)
 core/policy.py        ← AgentModel + prediction (Block 4)
 core/engine.py        ← ThoughtEngine + DecisionTrace (Block 4) → uses all above
 core/memory.py        ← Episode, UnknownBucket, MemorySystem (Block 5)
-core/teacher.py       ← compile_rule (Block 5) → uses book, Object
+core/teacher.py       ← compile_rule, teach_instance, deduce_from (Block 5) → uses book, Object
+core/generalize.py    ← inductive generalisation (Block 5 extension) → uses book, Object, teacher
 core/persistence.py   ← save/load (Block 5) → uses all records
 core/errors.py        ← exception hierarchy (used everywhere)
 ```
@@ -2748,6 +2828,7 @@ Every field in `DecisionTrace` (`core/engine.py` line 326) and when it is popula
 | `intentions` | If policy predictions made | `[{"agent_id": "agent_black", "intent": "Nf6", "confidence": 0.8}]` |
 | `abandoned_modes` | If modes abandoned | `[]` |
 | `budget_exhausted` | If budget ran out | `False` |
+| `induction` | Always | `{"enabled": True, "inductions_done": 1, "records": [...], ...}` |
 
 ---
 

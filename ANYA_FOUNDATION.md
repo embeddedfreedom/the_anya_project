@@ -408,6 +408,18 @@ class Concept:
     updated_at: float
     valid_until: float | None
     validation_stats: dict         # {"precision": ..., "recall": ..., "support": ..., "last_validated": ...}
+
+    # Inductive generalisation (Section 28)
+    supertype: str | None
+    subtypes: list[str]
+    object_slots: int
+    temporal_horizon: int
+    generalized_from: list[str]
+    proposed_by: str               # human | induction | composition
+    layer_index: int               # 0 = human root, 1+ = deduced
+    parent_concept: str | None
+    concept_chain: list[str]
+    layer: str                     # human | deduced | composed
 ```
 
 Core-required: a `properties` dict and `allowed_actions`. No physical property is required. The visual profile uses `size`, `rigid`, `deformable`, and `breakable`; other domains define their own attributes.
@@ -885,7 +897,7 @@ class DecisionTrace:
     # Extended traceable summaries (supplemental, not required):
     # working_memory_details, context_injection_details, abandoned_modes,
     # candidate_generation, mode_attempts, intentions, configuration_hash,
-    # budget_exhausted.
+    # budget_exhausted, induction (Section 28.6).
 ```
 
 Each candidate record contains:
@@ -1248,10 +1260,6 @@ AnyaError
 | `FailSafeRequired` | Invoke the domain fail-safe hook (Section 19.5); record the reason and result.                           |
 
 There is no bare `except: pass`. Every caught exception is either handled with a defined policy or re-raised.
-
----
-
-## 10. Atomic Action Primitives and Action Schemas
 
 ---
 
@@ -1838,13 +1846,17 @@ class Object:
     attachments: list[str]           # attachment ids
     metadata: dict                   # domain-specific fields
     last_accessed: float
+
+    # Inductive generalisation support (Section 28)
+    supertype: str | None            # shared abstract type, e.g. "rigid_body"
+    trajectory: list[dict]           # time-ordered (t, space, kinematics) snapshots, max 1024
 ```
 
 The core reads `domain_state`; `space`, `kinematics`, and `material` are optional profile payloads. Code that needs a position or velocity reads it through the profile adapter, never by assuming those keys exist.
 
 ### 16.2 Stored versus derived fields
 
-Stored: `id`, `previous_id`, `class_name`, `class_type`, `agent_id`, signatures, `domain_state`, and any non-empty `space`, `kinematics`, `material`, `actions_allowed`, `recognition_confidence`, `memory_links`, `constraints`, `attachments`, `metadata`. Optional physical fields are `None` for domains that do not use them.
+Stored: `id`, `previous_id`, `class_name`, `class_type`, `agent_id`, signatures, `domain_state`, and any non-empty `space`, `kinematics`, `material`, `actions_allowed`, `recognition_confidence`, `memory_links`, `constraints`, `attachments`, `metadata`, `supertype`, and `trajectory`. Optional physical fields are `None` for domains that do not use them.
 
 Derived each tick or each projection step: `relations`, `intentions`. `salience` is computed at admission to working memory and cached on the object for that decision cycle; it is recomputed, never trusted across cycles. They are recomputed from current records; stale values are never trusted.
 
@@ -2571,8 +2583,10 @@ evaluated concept, so `max_layers=3` reaches from a layer-3 deduction to its
 layer-0 human root; `max_layers=0` evaluates only the concept itself).  A
 concept's own executable rule is primary; explicit composition (`AND`/`OR`)
 constrains the match when present, and parent lineage contributes provenance
-and fallback.  An unruled root concept evaluates to `False`; an unruled
-ancestor inside a chain is neutral and does not contribute a match.
+and fallback. Composition `parameters.role_map` maps base roles onto shared
+bound objects (`{base_name: {base_role: bound_role}}`). An unruled root
+concept evaluates to `False`; an unruled ancestor inside a chain is neutral
+and does not contribute a match.
 
 The `DecisionTrace` gains an `induction` summary field:
 `enabled`, `inductions_done`, `max_layers`, `budget_ms`, `elapsed_ms`,

@@ -59,10 +59,6 @@ generalisation. Layer 0 is the human-written rule (specific objects). Layers
 Tracked via `layer_index`, `parent_concept`, `concept_chain`, and `layer`
 fields on `Concept`. Defined in `core/book.py`.
 
-**Concept chain** — The full lineage of a concept from its human-created
-root through all deduced layers (e.g. `["COLLISION", "COLLISION", "COLLISION"]`).
-Stored in `Concept.concept_chain`.
-
 **Deduced concept** — A concept proposed by ANYA's inductive generalisation
 engine rather than written directly by a human. Marked `layer="deduced"` and
 `proposed_by="induction"`. Starts as `provisional` until a human reviews and
@@ -113,6 +109,11 @@ promotes it.
 **Concept chain** — The full lineage of a concept from its human-created
 root through all deduced layers (e.g. `["COLLISION", "COLLISION", "COLLISION"]`).
 Stored in `Concept.concept_chain`.
+
+**Composition role map** — Optional `composition.parameters.role_map`
+(`{base_name: {base_role: bound_role}}`) used by `evaluate_concept_chain()`
+to evaluate base concepts whose local object roles differ from the shared
+bound-object names (e.g. mapping a base `obj_1` to global `obj_3`).
 
 **Concept lifecycle** — The states a concept passes through:
 `active` (usable for recognition), `provisional` (tentatively usable),
@@ -328,8 +329,8 @@ actively reasoning about in a decision cycle. Defined in `core/engine.py`
 | `core/mode.py` | `Mode` | `validate_mode`, `mode_graph`, `reachable_modes`, `mode_constraint_ids`, `mode_action_schemas` |
 | `core/policy.py` | `AgentObservation`, `StrategyShift`, `AgentModel` | `predict`, `derive_intentions` |
 | `core/memory.py` | `Episode`, `UnknownCluster`, `UnknownBucket`, `MemorySystem`, `AssociativeIndex`, `Discrepancy`, `DiscrepancyLog` | `signature_distance`, `query_memory` |
-| `core/teacher.py` | `Predicate`, `RuleAST`, `TeacherError` | `compile_rule`, `parse_rule`, `match_rule_against_object`, `match_rule_spec` |
-| `core/generalize.py` | `InstanceDescriptor` | `extract_instance_descriptor`, `generalise_from_multiple`, `generalise_instance`, `refine_concept`, `match_concept_against_objects`, `evaluate_concept_chain`, `log_unruled_concept`, `induce_from_interaction`, `teach_instance`, `deduce_from` |
+| `core/teacher.py` | `Predicate`, `RuleAST`, `TeacherError` | `compile_rule`, `parse_rule`, `match_rule_against_object`, `match_rule_spec`, `teach_instance`, `deduce_from` |
+| `core/generalize.py` | `InstanceDescriptor` | `extract_instance_descriptor`, `extract_object_descriptor`, `align_instances`, `generalise_from_multiple`, `generalise_instance`, `refine_concept`, `match_concept_against_objects`, `concept_has_executable_rule`, `evaluate_concept_chain`, `log_unruled_concept`, `induce_from_interaction` |
 | `core/persistence.py` | — | `save_book`, `load_book`, `save_world`, `load_world`, `append_trace`, `load_traces`, `append_episode`, `load_episodes`, `append_discrepancy`, `load_discrepancies`, `enter_safe_mode`, `acknowledge_safe_mode`, `is_safe_mode` |
 | `core/errors.py` | `AnyaError`, `PerceptionError`, `ConceptError`, `PersistenceError`, `ProjectionError`, `PluginError`, `FailSafeRequired` (plus `TeacherError` in `core/teacher.py`) | — |
 

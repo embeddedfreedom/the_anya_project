@@ -114,7 +114,7 @@ Documentation lives under [`docs/`](docs/README.md):
 │   └── log.py            # DecisionTrace renderer
 ├── config/
 │   └── settings.py       # framework defaults
-├── tests/                # unit tests (218 tests)
+├── tests/                # unit tests (219 tests)
 └── ANYA_FOUNDATION.md    # design specification and rationale
 ```
 
@@ -165,7 +165,8 @@ Documentation lives under [`docs/`](docs/README.md):
   Demos under `demos/`: `full_inductive_demo.py`,
   `inductive_generalization_demo.py`, `simple_induction_demo.py`,
   `n_layer_deduction.py`, `multi_object_deduction.py`,
-  `concept_interaction.py`, `runtime_induction_demo.py`, `show_deduction.py`,
+  `concept_interaction.py` (deductive shared-intersection composition),
+  `runtime_induction_demo.py`, `show_deduction.py`,
   `terrain_concept_demo.py`.
 
 **Deliberately excluded by design:** neural networks, LLMs, embeddings,
@@ -222,4 +223,4 @@ See [`docs/09_quick_start.md`](docs/09_quick_start.md) for running `ThoughtEngin
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 218 tests pass on `inductive_generalisation` (197 on `master`).
+All 219 tests pass on `inductive_generalisation` (197 on `master`).

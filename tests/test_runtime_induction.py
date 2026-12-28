@@ -600,6 +600,73 @@ class ChainAndUnruledTests(unittest.TestCase):
             evaluate_concept_chain(or_concept, {"obj_1": obj}, book)[0]
         )
 
+    def test_composition_role_map_evaluation(self) -> None:
+        book = ObjectBook()
+        approaches = Concept(
+            name="APPROACHES",
+            status="active",
+            recognizer_spec={
+                "op": "rule",
+                "roles": ["obj_1", "obj_2"],
+                "when": [
+                    {"op": "relation", "args": ["obj_1", "approaches", "obj_2"]}
+                ],
+                "must_not": [],
+            },
+        )
+        blocks = Concept(
+            name="BLOCKS",
+            status="active",
+            recognizer_spec={
+                "op": "rule",
+                "roles": ["obj_1", "obj_2"],
+                "when": [
+                    {"op": "relation", "args": ["obj_1", "blocks", "obj_2"]}
+                ],
+                "must_not": [],
+            },
+        )
+        book.add(approaches)
+        book.add(blocks)
+        composed = Concept(
+            name="STOPS_AT",
+            status="provisional",
+            composition={
+                "operator": "AND",
+                "bases": ["APPROACHES", "BLOCKS"],
+                "parameters": {
+                    "role_map": {
+                        "APPROACHES": {"obj_1": "obj_1", "obj_2": "obj_2"},
+                        "BLOCKS": {"obj_1": "obj_3", "obj_2": "obj_2"},
+                    }
+                },
+            },
+        )
+        book.add(composed)
+        car = _mk("car_1", "car", relations={"approaches": ["int_1"]})
+        junction = _mk("int_1", "intersection")
+        pedestrian = _mk(
+            "ped_1", "pedestrian", relations={"blocks": ["int_1"]}
+        )
+        bound = {"obj_1": car, "obj_2": junction, "obj_3": pedestrian}
+        matched, trace = evaluate_concept_chain(composed, bound, book)
+        self.assertTrue(matched)
+        self.assertEqual(
+            trace,
+            ["STOPS_AT", "APPROACHES", "BLOCKS"],
+        )
+        pedestrian.relations = {}
+        self.assertFalse(
+            evaluate_concept_chain(composed, bound, book)[0]
+        )
+        self.assertFalse(
+            evaluate_concept_chain(
+                composed,
+                {"obj_1": car, "obj_2": junction},
+                book,
+            )[0]
+        )
+
     def test_induce_unruled_logged_not_acted_upon(self) -> None:
         book = ObjectBook()
         memory = MemorySystem()

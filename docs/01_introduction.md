@@ -195,7 +195,7 @@ referenced in `03_core_reference.md`.
 | 2 | **Object Book** | Recognizes objects against named concepts (symbolic match, signature match, or human-taught rule). | `core/book.py` |
 | 3 | **Thought Copy** | Deep-copies the world so candidate actions can be projected without mutating reality. Also hosts the conflict resolver. | `core/copy.py`, `core/relations.py` |
 | 4 | **Thought Engine** | The decision loop: admit to working memory, generate candidates, project ahead, evaluate constraints and costs, pick the best, emit a trace. | `core/engine.py`, `core/goal.py`, `core/constraint.py`, `core/mode.py`, `core/policy.py` |
-| 5 | **Memory & Teaching** | Remembers episodes, clusters unknowns, accepts one-shot human rules, persists everything. | `core/memory.py`, `core/teacher.py`, `core/persistence.py`, `core/errors.py` |
+| 5 | **Memory & Teaching** | Remembers episodes, clusters unknowns, accepts one-shot human rules, proposes deterministic inductive generalisations (Block 5 extension), persists everything. | `core/memory.py`, `core/teacher.py`, `core/generalize.py`, `core/persistence.py`, `core/errors.py` |
 
 The full reference for each module, including exact class and function
 signatures, is in `03_core_reference.md`.
@@ -334,7 +334,7 @@ Run the full test suite from the repository root:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 218 tests pass on `inductive_generalisation` (197 on `master`).
+All 219 tests pass on `inductive_generalisation` (197 on `master`).
 
 ---
 

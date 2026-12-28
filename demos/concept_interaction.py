@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Diptopal Basu <embeddedfreedom@gmail.com>
 """
-Concept interaction demo.
+Intersection concept-interaction demo.
 
-Two base concepts share an object slot:
-  Concept A: APPROACHES — obj_1 approaches obj_2  (car approaches intersection)
-  Concept B: BRAKING    — obj_1 has braking affordance  (the car can brake)
+Two base concepts share the intersection object:
+  Concept A: APPROACHES — car approaches intersection
+  Concept B: BLOCKS     — pedestrian blocks intersection
 
-They share object `obj_1` (the car).  ANYA composes them into a third concept:
-  Concept C: STOPS_AT   — APPROACHES(obj_1, obj_2) AND BRAKING(obj_1)
-                          → car stops at intersection
+Both base concepts are created through `teach_instance()`, producing a
+human layer (layer 0) and an executable deduced layer (layer 1).  ANYA
+composes those deduced layers into a third concept:
+  Concept C: STOPS_AT — APPROACHES(obj_1, obj_2) AND BLOCKS(obj_3, obj_2)
+                        with BLOCKS roles mapped into the shared object map
+                        → car stops at the intersection
 
-This shows concepts interacting through shared objects, with concept creation
-through `teach_instance()` and real composition evaluation through
-`evaluate_concept_chain()`.
+The composed concept is evaluated through `evaluate_concept_chain()`
+against a positive case (pedestrian blocking) and a negative case
+(pedestrian not blocking).
 """
 
 from __future__ import annotations
@@ -25,9 +28,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from core.book import ObjectBook, Concept
-from core.object import Object
+from core.book import Concept, ObjectBook
 from core.generalize import evaluate_concept_chain
+from core.object import Object
 from core.teacher import teach_instance
 
 
@@ -52,7 +55,7 @@ def main():
     book = ObjectBook()
 
     print("=" * 60)
-    print("CONCEPT INTERACTION DEMO")
+    print("INTERSECTION CONCEPT INTERACTION DEMO")
     print("=" * 60)
     print()
 
@@ -85,51 +88,62 @@ def main():
     )
     concept_a = taught_a["deduced"]  # APPROACHES::L1 (executable generalisation)
 
-    print(f"  Created human layer:  {taught_a['human'].name}")
+    print(f"  Created human layer:   {taught_a['human'].name} "
+          f"(layer_index={taught_a['human'].layer_index})")
     print(f"  Created deduced layer: {concept_a.name} "
-          f"(layer_index={concept_a.layer_index})")
+          f"(layer_index={concept_a.layer_index}, "
+          f"parent={concept_a.parent_concept})")
     print(f"  rule: {concept_a.human_rule.replace(chr(10), ' | ')}")
     print()
 
     # ------------------------------------------------------------------
-    # Concept B: BRAKING — car has braking capability
+    # Concept B: BLOCKS — pedestrian blocks intersection
     # ------------------------------------------------------------------
-    print("CONCEPT B: BRAKING  (1 object, shared car slot)")
+    print("CONCEPT B: BLOCKS  (2 objects, shares the intersection object)")
     print("-" * 60)
 
-    braking_car = make_obj(
-        "car_1", "car", velocity=5.0, rigid=True,
-        affordances=["can_move", "can_collide", "can_brake"],
-        relations={},
+    pedestrian = make_obj(
+        "pedestrian_1", "pedestrian", velocity=1.0, rigid=True,
+        affordances=["can_move", "can_block"],
+        relations={"blocks": ["intersection_1"]},
     )
 
-    print("  Object: car_1 (car with affordance can_brake)")
+    print("  Objects: pedestrian_1 (pedestrian), intersection_1 (intersection)")
+    print("  Relation: pedestrian_1.blocks → intersection_1")
     print()
 
     taught_b = teach_instance(
-        objects={"car_1": braking_car},
-        label="BRAKING",
+        objects={"pedestrian_1": pedestrian, "intersection_1": intersection},
+        label="BLOCKS",
         book=book,
         steps=[0, 1, 2],
     )
-    concept_b = taught_b["deduced"]  # BRAKING::L1
+    concept_b = taught_b["deduced"]  # BLOCKS::L1
 
-    print(f"  Created human layer:  {taught_b['human'].name}")
+    print(f"  Created human layer:   {taught_b['human'].name} "
+          f"(layer_index={taught_b['human'].layer_index})")
     print(f"  Created deduced layer: {concept_b.name} "
-          f"(layer_index={concept_b.layer_index})")
+          f"(layer_index={concept_b.layer_index}, "
+          f"parent={concept_b.parent_concept})")
     print(f"  rule: {concept_b.human_rule.replace(chr(10), ' | ')}")
     print()
 
     # ------------------------------------------------------------------
-    # Concept C: STOPS_AT — interaction of A + B through shared obj_1
+    # Concept C: STOPS_AT — interaction of A + B through shared obj_2
     # ------------------------------------------------------------------
     print("CONCEPT C: STOPS_AT  (interaction of A + B)")
     print("-" * 60)
-    print(f"  Composition: {concept_a.name}(obj_1, obj_2) AND {concept_b.name}(obj_1)")
-    print("  Shared object: obj_1 (the car)")
-    print("  Result: car approaches intersection AND can brake → stops at it")
+    print(f"  Composition: {concept_a.name}(obj_1, obj_2) AND "
+          f"{concept_b.name}(obj_3, obj_2)")
+    print("  Shared object: obj_2 (the intersection)")
+    print("  Result: car approaches intersection AND pedestrian blocks it "
+          "→ STOPS_AT")
     print()
 
+    role_map = {
+        concept_a.name: {"obj_1": "obj_1", "obj_2": "obj_2"},
+        concept_b.name: {"obj_1": "obj_3", "obj_2": "obj_2"},
+    }
     composed = Concept(
         name="STOPS_AT",
         version=1,
@@ -137,10 +151,10 @@ def main():
         source="composed",
         class_type="object",
         supertype="rigid_body",
-        subtypes=["car", "intersection"],
-        object_slots=2,
+        subtypes=["car", "intersection", "pedestrian"],
+        object_slots=3,
         temporal_horizon=3,
-        generalized_from=["car_1", "intersection_1"],
+        generalized_from=["car_1", "pedestrian_1", "intersection_1"],
         proposed_by="composition",
         layer_index=0,
         parent_concept=None,
@@ -151,7 +165,10 @@ def main():
         composition={
             "operator": "AND",
             "bases": [concept_a.name, concept_b.name],
-            "parameters": {"shared_object": "obj_1"},
+            "parameters": {
+                "shared_object": "obj_2",
+                "role_map": role_map,
+            },
         },
         allowed_actions=[],
         min_confidence=0.5,
@@ -161,50 +178,70 @@ def main():
 
     print(f"  Created composed concept: {composed.name} "
           f"(bases={composed.composition['bases']})")
+    print(f"  Role map: {role_map}")
     print(f"  ObjectBook concepts: {sorted(book.concepts)}")
+    assert concept_a.name in book.concepts
+    assert concept_b.name in book.concepts
+    assert composed.name in book.concepts
     print()
 
     # ------------------------------------------------------------------
-    # Evaluate the composed concept on a new car/intersection pair.
+    # Evaluate the composed concept on a new car/intersection/pedestrian
+    # scenario: positive and negative.
     # ------------------------------------------------------------------
     print("CONCEPT INTERACTION IN ACTION:")
     print("-" * 60)
 
     new_car = make_obj(
         "car_2", "car", velocity=3.0, rigid=True,
-        affordances=["can_move", "can_collide", "can_brake"],
+        affordances=["can_move", "can_collide"],
         relations={"approaches": ["intersection_2"]},
     )
     new_intersection = make_obj(
         "intersection_2", "intersection", velocity=0.0, rigid=True,
         affordances=["can_block"],
     )
-
-    matched, chain_trace = evaluate_concept_chain(
-        composed,
-        {"obj_1": new_car, "obj_2": new_intersection},
-        book,
-        max_layers=3,
+    blocking_pedestrian = make_obj(
+        "pedestrian_2", "pedestrian", velocity=1.0, rigid=True,
+        affordances=["can_move", "can_block"],
+        relations={"blocks": ["intersection_2"]},
     )
-    print(f"  Braking car approaches intersection: matched={matched}")
+
+    bound_match = {
+        "obj_1": new_car,
+        "obj_2": new_intersection,
+        "obj_3": blocking_pedestrian,
+    }
+    matched, chain_trace = evaluate_concept_chain(
+        composed, bound_match, book, max_layers=3,
+    )
+    print("  Car approaches intersection + pedestrian blocks it:")
+    print(f"    matched={matched}")
     print(f"    chain trace: {' -> '.join(chain_trace)}")
     assert matched is True
     assert concept_a.name in chain_trace
     assert concept_b.name in chain_trace
 
-    non_braking_car = make_obj(
-        "car_3", "car", velocity=3.0, rigid=True,
-        affordances=["can_move", "can_collide"],
-        relations={"approaches": ["intersection_2"]},
+    non_blocking_pedestrian = make_obj(
+        "pedestrian_3", "pedestrian", velocity=1.0, rigid=True,
+        affordances=["can_move", "can_block"],
+        relations={},
     )
-    negative_matched, _ = evaluate_concept_chain(
+    negative_matched, negative_trace = evaluate_concept_chain(
         composed,
-        {"obj_1": non_braking_car, "obj_2": new_intersection},
+        {
+            "obj_1": new_car,
+            "obj_2": new_intersection,
+            "obj_3": non_blocking_pedestrian,
+        },
         book,
         max_layers=3,
     )
-    print(f"  Non-braking car approaches intersection: matched={negative_matched}")
+    print("  Car approaches intersection + pedestrian does not block it:")
+    print(f"    matched={negative_matched}")
+    print(f"    chain trace: {' -> '.join(negative_trace)}")
     assert negative_matched is False
+    assert concept_b.name in negative_trace
     print()
 
     # ------------------------------------------------------------------
