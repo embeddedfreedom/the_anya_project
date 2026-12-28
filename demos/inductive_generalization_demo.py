@@ -43,7 +43,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from core.book import ObjectBook
-from core.generalize import generalise_instance, refine_concept
+from core.generalize import evaluate_concept_chain, refine_concept
 from core.memory import MemorySystem
 from core.object import Object
 from core.teacher import teach_instance
@@ -85,6 +85,35 @@ def make_wall() -> Object:
             {"t": 0.2, "space": {"position": [0.5, 0.0]}, "kinematics": {"velocity": [0.0, 0.0]}},
         ],
     )
+
+
+def make_review_pair() -> tuple[Object, Object]:
+    """Two new objects that satisfy the learned rule, including trajectories."""
+    ball = Object(
+        id="ball_2",
+        class_name="ball",
+        supertype="rigid_body",
+        domain_state={"size": "small", "color": "blue"},
+        space={"position": [1.0, 0.0]},
+        kinematics={"velocity": [3.0, 0.0], "acceleration": [0.0, 0.0]},
+        material={"rigid": True, "deformable": False},
+        affordances=["can_move", "can_collide"],
+        relations={"collision_course": ["wall_2"]},
+        trajectory=[{"t": 0.0}, {"t": 0.1}, {"t": 0.2}],
+    )
+    wall = Object(
+        id="wall_2",
+        class_name="wall",
+        supertype="rigid_body",
+        domain_state={"size": "large", "color": "gray"},
+        space={"position": [1.5, 0.0]},
+        kinematics={"velocity": [0.0, 0.0], "acceleration": [0.0, 0.0]},
+        material={"rigid": True, "deformable": False},
+        affordances=["can_block"],
+        relations={},
+        trajectory=[{"t": 0.0}, {"t": 0.1}, {"t": 0.2}],
+    )
+    return ball, wall
 
 
 def main() -> None:
@@ -141,6 +170,32 @@ def main() -> None:
     assert stored.temporal_horizon == 3
     assert stored.supertype == "rigid_body"
     print("  ✓ Provisional concept stored in ObjectBook.")
+    print()
+
+    # Verify the executable rule on new objects, including the trajectory
+    # constraint learned from the positive trajectories.
+    review_ball, review_wall = make_review_pair()
+    matched, chain_trace = evaluate_concept_chain(
+        proposal,
+        {"obj_1": review_ball, "obj_2": review_wall},
+        book,
+        max_layers=3,
+    )
+    print("Executable check on a new trajectory-bearing pair:")
+    print(f"  matched={matched}")
+    print(f"  chain={' -> '.join(chain_trace)}")
+    assert matched is True
+    assert chain_trace == ["sanction::L1", "sanction"]
+
+    review_ball.trajectory = review_ball.trajectory[:1]
+    short_traj_matched, _ = evaluate_concept_chain(
+        proposal,
+        {"obj_1": review_ball, "obj_2": review_wall},
+        book,
+        max_layers=3,
+    )
+    print(f"  matched with too-short trajectory={short_traj_matched}")
+    assert short_traj_matched is False
     print()
 
     print("Step 2: Human reviews and corrects ANYA's conclusion.")

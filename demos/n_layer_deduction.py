@@ -8,9 +8,11 @@ Shows ANYA creating multiple layers from objects with attributes:
 Layer 0 (human):  ball_1 hits wall_1 -> COLLISION
 Layer 1 (ANYA):   obj_1 hits obj_2 -> COLLISION  (deduced from layer 0)
 Layer 2 (ANYA):   any object hits any object -> COLLISION  (deduced from layer 1)
+Layer 3 (ANYA):   further generalised layer while within max_layers
 
 Each layer is saved as a separate Concept in the Object Book, linked by
-parent_concept and concept_chain.
+parent_concept and concept_chain.  The demo also verifies executable chain
+evaluation and the max_layers cap.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from core.book import ObjectBook
+from core.generalize import evaluate_concept_chain
 from core.object import Object
 from core.teacher import teach_instance, deduce_from
 
@@ -112,27 +115,98 @@ def main():
     print()
 
     # ------------------------------------------------------------------
-    # Show all layers in the book.
+    # A third deduced layer still fits under the default max_layers=3.
+    # ------------------------------------------------------------------
+    truck = make_obj("truck_1", "truck", velocity=4.0, rigid=True)
+    gate = make_obj("gate_1", "gate", velocity=0.0, rigid=True)
+
+    layer3 = deduce_from(
+        parent_concept=layer2,
+        objects={"truck_1": truck, "gate_1": gate},
+        book=book,
+        label="COLLISION",
+        steps=[0, 1, 2],
+    )
+
+    print(f"LAYER 3 (ANYA deduced from layer 2):")
+    print(f"  name={layer3.name}, layer_index={layer3.layer_index}")
+    print(f"  parent_concept={layer3.parent_concept}")
+    print(f"  concept_chain={layer3.concept_chain}")
+    print()
+
+    # ------------------------------------------------------------------
+    # Evaluate the deepest layer against new objects and prove the
+    # chain of parents is walked.
+    # ------------------------------------------------------------------
+    print("EVALUATE LAYER 3 AGAINST NEW OBJECTS (bike hits fence):")
+    bike = make_obj("bike_1", "bike", velocity=3.0, rigid=True)
+    fence = make_obj("fence_1", "fence", velocity=0.0, rigid=True)
+    matched, chain_trace = evaluate_concept_chain(
+        layer3,
+        {"obj_1": bike, "obj_2": fence},
+        book,
+        max_layers=3,
+    )
+    print(f"  matched={matched}")
+    print(f"  chain_trace={' -> '.join(chain_trace)}")
+    assert matched is True
+    assert chain_trace == [
+        "COLLISION::L3",
+        "COLLISION::L2",
+        "COLLISION::L1",
+        "COLLISION",
+    ]
+
+    soft = make_obj("soft_1", "soft", velocity=0.0, rigid=False)
+    rejected, _ = evaluate_concept_chain(
+        layer3,
+        {"obj_1": bike, "obj_2": soft},
+        book,
+        max_layers=3,
+    )
+    print(f"  non-rigid object matched={rejected}")
+    assert rejected is False
+    print()
+
+    # ------------------------------------------------------------------
+    # Attempting one more layer exceeds max_layers and is rejected.
+    # ------------------------------------------------------------------
+    print("ATTEMPT LAYER 4 BEYOND max_layers=3:")
+    try:
+        deduce_from(
+            parent_concept=layer3,
+            objects={
+                "boat_1": make_obj("boat_1", "boat", velocity=1.0, rigid=True),
+                "dock_1": make_obj("dock_1", "dock", velocity=0.0, rigid=True),
+            },
+            book=book,
+            label="COLLISION",
+            steps=[0, 1, 2],
+            max_layers=3,
+        )
+    except ValueError as exc:
+        print(f"  rejected as expected: {exc}")
+    else:
+        raise AssertionError("deduce_from should reject a layer beyond max_layers")
+    assert "COLLISION::L4" not in book.concepts
+    print()
+
+    # ------------------------------------------------------------------
+    # Show all created layers in the book.
     # ------------------------------------------------------------------
     print("ALL LAYERS IN OBJECT BOOK:")
     print("-" * 60)
-    for name, concept in book.concepts.items():
-        print(f"  {name}: layer_index={concept.layer_index}, "
+    for concept in sorted(book.concepts.values(), key=lambda c: c.layer_index):
+        print(f"  {concept.name}: layer_index={concept.layer_index}, "
               f"layer={concept.layer}, "
               f"parent={concept.parent_concept}, "
               f"chain={concept.concept_chain}, "
               f"status={concept.status}")
+    assert len(book.concepts) == 4
+    assert [c.layer_index for c in book.concepts.values()] == [0, 1, 2, 3]
     print()
-
-    # ------------------------------------------------------------------
-    # Show that ANYA can keep deducing (N layers).
-    # ------------------------------------------------------------------
-    print("ANYA can continue deducing layers up to the configured cap:")
-    print("  layer_index 0 -> human rule (specific objects)")
-    print("  layer_index 1 -> deduced (variables + shared supertype)")
-    print("  layer_index 2 -> deduced again (further generalised)")
-    print("  ... capped by max_layers (default 3)")
-    print()
+    print("=" * 60)
+    print("DEMO COMPLETE")
     print("=" * 60)
 
 

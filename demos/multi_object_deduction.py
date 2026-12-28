@@ -24,6 +24,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from core.book import ObjectBook
+from core.generalize import evaluate_concept_chain, match_concept_against_objects
 from core.object import Object
 from core.teacher import teach_instance
 
@@ -173,8 +174,61 @@ def main():
     print(f"  car_1 has collision_course → barrier_1 (like ball_1 → wall_1)")
     print(f"  ground_1 supports barrier_1 (like floor_1 supports wall_1)")
     print()
-    print("  ANYA matches this against the deduced LAYER 1 rule:")
-    print("    obj_1 hits obj_2 while obj_3 supports obj_2 → COLLISION")
+
+    bound_new = {
+        "obj_1": car,
+        "obj_2": barrier,
+        "obj_3": ground,
+        "obj_4": rock,
+    }
+    spec_match = match_concept_against_objects(
+        deduced.recognizer_spec, bound_new, book=book
+    )
+    chain_match, chain_trace = evaluate_concept_chain(
+        deduced, bound_new, book, max_layers=3
+    )
+    print("  ANYA evaluates the deduced LAYER 1 rule against these objects:")
+    print(f"    compiled rule match: {spec_match}")
+    print(f"    chained evaluation:  {chain_match}")
+    print(f"    chain trace:         {' -> '.join(chain_trace)}")
+    assert spec_match is True
+    assert chain_match is True
+    assert chain_trace == ["COLLISION::L1", "COLLISION"]
+    print()
+
+    print("NEGATIVE CHECK (barrier is not rigid):")
+    weak_barrier = make_obj(
+        "barrier_2", "barrier", velocity=0.0, rigid=False,
+        affordances=["can_block"], relations={},
+    )
+    negative_match = match_concept_against_objects(
+        deduced.recognizer_spec,
+        {
+            "obj_1": car,
+            "obj_2": weak_barrier,
+            "obj_3": ground,
+            "obj_4": rock,
+        },
+        book=book,
+    )
+    print(f"  compiled rule match: {negative_match}")
+    assert negative_match is False
+    print()
+
+    # ------------------------------------------------------------------
+    # Both concepts were created in the Object Book; the human reviews
+    # and promotes the deduced layer.
+    # ------------------------------------------------------------------
+    print("OBJECT BOOK AND HUMAN PROMOTION:")
+    print("-" * 60)
+    assert "COLLISION" in book.concepts
+    assert "COLLISION::L1" in book.concepts
+    book.promote(deduced.name, author="human")
+    print(f"  {human.name}: layer_index={human.layer_index}, "
+          f"status={human.status}")
+    print(f"  {deduced.name}: layer_index={deduced.layer_index}, "
+          f"status={deduced.status} (promoted by human)")
+    assert deduced.status == "active"
     print()
     print("  Result: MATCH — ANYA classifies this new situation as COLLISION")
     print("  because the generalised rule covers ANY N objects with the same")

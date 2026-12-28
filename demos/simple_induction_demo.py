@@ -15,9 +15,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from core.book import ObjectBook, Concept
+from core.book import ObjectBook
 from core.object import Object
-from core.generalize import generalise_instance
+from core.generalize import generalise_instance, match_concept_against_objects
 
 
 def main():
@@ -25,6 +25,8 @@ def main():
     print("SIMPLE INDUCTIVE DEDUCTION DEMO")
     print("=" * 60)
     print()
+
+    book = ObjectBook()
 
     # ------------------------------------------------------------------
     # STEP 1: Human creates objects with attributes.
@@ -86,6 +88,9 @@ def main():
         steps=steps,
         min_confidence=0.5,
     )
+    book.add(concept)
+    assert concept.name in book.concepts
+    assert book.concepts[concept.name].status == "provisional"
 
     print(f"  Label given by human: 'sanction'")
     print(f"  Objects in instance: ball_1, wall_1")
@@ -153,17 +158,19 @@ def main():
         relations={},
     )
 
-    # Check that the same rule pattern matches car + barrier
-    from core.generalize import extract_object_descriptor
-    car_desc = extract_object_descriptor(car)
-    barrier_desc = extract_object_descriptor(barrier)
+    bound = {"obj_1": car, "obj_2": barrier}
+    matched = match_concept_against_objects(
+        concept.recognizer_spec, bound, book=book
+    )
 
     print(f"  New objects: car_1 (class=car), barrier_1 (class=barrier)")
     print(f"  Both share supertype: rigid_body")
     print(f"  car has kinematics + collision_course relation -> matches pattern")
     print(f"  barrier is rigid -> matches pattern")
+    print(f"  Evaluated compiled rule: {'MATCH' if matched else 'NO MATCH'}")
+    assert matched is True
     print()
-    print("  ANYA would classify this as matching 'sanction' (the deduced concept)")
+    print("  ANYA classifies this as matching 'sanction' (the deduced concept)")
     print("  because the generalised rule says: any obj_1 + any obj_2,")
     print("  both rigid_body, obj_1 moving toward obj_2 and stopping -> sanction.")
     print()

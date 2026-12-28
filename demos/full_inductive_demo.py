@@ -9,8 +9,9 @@ Positives:
   1. ball hits wall and stops → COLLISION
   2. car hits barrier and stops → COLLISION
 
-Negative:
+Negatives:
   3. ball bounces off wall (doesn't stop) → NOT COLLISION
+  4. soft ball hits wall → NOT COLLISION (material value differs)
 
 ANYA performs Least General Generalisation across the positives:
 - obj_1 and obj_2 share supertype rigid_body
@@ -19,10 +20,13 @@ ANYA performs Least General Generalisation across the positives:
 
 Negative refinement adds must_not:
 - obj_1.material.bouncy != True  (bouncing objects are not collisions)
+- obj_1.material.rigid != False   (non-rigid objects are not collisions)
 
 Result: a generalised concept that matches truck+gate, car+barrier,
-ball+wall, but NOT sandbag+debris (sandbag is not rigid) and NOT
-bouncing_ball+wall (bouncy objects are excluded).
+ball+wall, but NOT sandbag+debris (sandbag is not rigid), NOT
+bouncing_ball+wall (bouncy objects are excluded), and NOT soft_ball+wall
+(rigid material value differs). The concept is stored in the ObjectBook as
+a provisional proposal awaiting human review.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from core.book import ObjectBook
 from core.generalize import (
     extract_instance_descriptor,
     generalise_from_multiple,
@@ -117,17 +122,38 @@ def main():
         "neg1", {"ball_1": n1_o1, "wall_1": n1_o2}, [0, 1, 2], "BOUNCE"
     )
 
+    n2_o1 = make_obj(
+        "ball_1", "ball", velocity=2.0, rigid=False,
+        affordances=["can_move", "can_collide"],
+        relations={"collision_course": ["wall_1"]},
+    )
+    n2_o2 = make_obj(
+        "wall_1", "wall", velocity=0.0,
+        affordances=["can_block"], relations={},
+    )
+    print("  Instance 4: soft ball (rigid=False) + wall → not a collision")
+    print("  Outcome: material value differs from the positive rigid=True")
+    print()
+
+    neg2 = extract_instance_descriptor(
+        "neg2", {"ball_1": n2_o1, "wall_1": n2_o2}, [0, 1, 2], "NOT_COLLISION"
+    )
+
     # ------------------------------------------------------------------
     # Generalise
     # ------------------------------------------------------------------
     print("ANYA PERFORMS INDUCTIVE GENERALISATION")
     print("-" * 60)
 
+    book = ObjectBook()
     concept = generalise_from_multiple(
         positives=[pos1, pos2],
-        negatives=[neg1],
+        negatives=[neg1, neg2],
         label="COLLISION",
     )
+    book.add(concept)
+    assert book.concepts[concept.name] is concept
+    assert concept.status == "provisional"
 
     print(f"Concept: {concept.name}")
     print(f"Object slots: {concept.object_slots}")
@@ -137,6 +163,11 @@ def main():
     print("Generalised rule (human-readable):")
     for line in concept.human_rule.splitlines():
         print(f"  {line}")
+    print()
+    assert "must_not:" in concept.human_rule
+    assert "obj_1.material.bouncy != True" in concept.human_rule
+    assert "obj_1.material.rigid != False" in concept.human_rule
+    print(f"  ✓ Stored in ObjectBook as provisional proposal '{concept.name}'.")
     print()
 
     # ------------------------------------------------------------------
@@ -151,29 +182,41 @@ def main():
                             affordances=["can_move", "can_collide"],
                             relations={"collision_course": ["gate_1"]}),
           "obj_2": make_obj("gate_1", "gate", velocity=0.0,
-                            affordances=["can_block"], relations={})}),
+                            affordances=["can_block"], relations={})},
+         True),
         ("car + barrier (same as positive instance 2)",
          {"obj_1": make_obj("car_1", "car", velocity=5.0,
                             affordances=["can_move", "can_collide"],
                             relations={"collision_course": ["barrier_1"]}),
           "obj_2": make_obj("barrier_1", "barrier", velocity=0.0,
-                            affordances=["can_block"], relations={})}),
+                            affordances=["can_block"], relations={})},
+         True),
         ("sandbag + debris (sandbag is NOT rigid)",
          {"obj_1": make_obj("sandbag_1", "sandbag", velocity=1.0, rigid=False,
                             affordances=["can_move", "can_collide"],
                             relations={"collision_course": ["debris_1"]}),
           "obj_2": make_obj("debris_1", "debris", velocity=0.0,
-                            affordances=["can_block"], relations={})}),
+                            affordances=["can_block"], relations={})},
+         False),
         ("bouncing ball + wall (negative pattern)",
          {"obj_1": make_obj("bounce_ball_1", "ball", velocity=2.0, bouncy=True,
                             affordances=["can_move", "can_collide"],
                             relations={"collision_course": ["wall_1"]}),
           "obj_2": make_obj("wall_1", "wall", velocity=0.0,
-                            affordances=["can_block"], relations={})}),
+                            affordances=["can_block"], relations={})},
+         False),
+        ("soft ball + wall (rigid material value differs)",
+         {"obj_1": make_obj("soft_ball_1", "ball", velocity=2.0, rigid=False,
+                            affordances=["can_move", "can_collide"],
+                            relations={"collision_course": ["wall_1"]}),
+          "obj_2": make_obj("wall_1", "wall", velocity=0.0,
+                            affordances=["can_block"], relations={})},
+         False),
     ]
 
-    for desc, bound in test_cases:
+    for desc, bound, expected in test_cases:
         result = match_concept_against_objects(concept.recognizer_spec, bound)
+        assert result is expected, f"{desc}: expected {expected}, got {result}"
         status = "MATCH" if result else "NO MATCH"
         print(f"  {desc}: {status}")
 
@@ -181,11 +224,12 @@ def main():
     print("=" * 60)
     print("SUMMARY")
     print("=" * 60)
-    print("  ANYA generalised from 2 positive instances + 1 negative instance.")
+    print("  ANYA generalised from 2 positive instances + 2 negative instances.")
     print("  The LGG found: both objects rigid_body, obj_1 moves/collides,")
-    print("  obj_2 blocks.  The negative added: obj_1 must NOT be bouncy.")
+    print("  obj_2 blocks.  Negatives added: obj_1 must NOT be bouncy and")
+    print("  must NOT have material.rigid == False.")
     print("  The concept correctly matches new objects (truck+gate) and")
-    print("  rejects non-matches (sandbag not rigid, bouncing ball excluded).")
+    print("  rejects non-matches (sandbag, bouncing ball, soft ball).")
     print()
     print("=" * 60)
 

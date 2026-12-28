@@ -177,6 +177,8 @@ def main():
         negatives=[neg1],
         label="mountain_general",
     )
+    book.add(generalised)
+    assert book.concepts[generalised.name] is generalised
 
     print(f"  Concept: {generalised.name}")
     print(f"  Object slots: {generalised.object_slots}")
@@ -193,6 +195,8 @@ def main():
     bound = {"obj_1": new_mtn}
     result = match_concept_against_objects(generalised.recognizer_spec, bound)
     print(f"  New mountain vs generalised concept: {'MATCH' if result else 'NO MATCH'}")
+    assert result is True
+    print(f"  Stored in ObjectBook: {'mountain_general' in book.concepts}")
     print()
 
     print("=" * 60)

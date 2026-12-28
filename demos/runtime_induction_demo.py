@@ -22,12 +22,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from core.book import Concept, ObjectBook
+from core.book import ObjectBook
 from core.engine import EngineConfig, ThoughtEngine
 from core.generalize import (
     evaluate_concept_chain,
     induce_from_interaction,
-    log_unruled_concept,
 )
 from core.memory import MemorySystem
 from core.object import Object
@@ -83,6 +82,10 @@ def main() -> None:
         print(f"    chain={record['concept_chain']}")
         print(f"    objects={record['objects']}")
     print(f"  Book concepts: {sorted(book.concepts)}")
+    assert trace["induction"]["records"], "expected at least one induced concept"
+    for record in trace["induction"]["records"]:
+        assert record["name"] in book.concepts
+        assert book.concepts[record["name"]].status == "provisional"
     print()
 
     # Step 2: evaluate the induced concept through the chain evaluator.
@@ -98,6 +101,8 @@ def main() -> None:
             )
             print(f"  Matches original ego/lead: {matched}")
             print(f"  Chain trace: {' -> '.join(chain_trace)}")
+            assert matched is True
+            assert chain_trace == [concept.name]
     print()
 
     # Step 3: layer cap blocks deeper runtime induction.
@@ -123,42 +128,65 @@ def main() -> None:
           f"(layer_index={layer1['concept'].layer_index})")
     print(f"  Layer 2 with max_layers=1: induced={layer2['induced']}, "
           f"reason={layer2['reason']}")
+    assert layer1["induced"] is True
+    assert layer2["induced"] is False
+    assert layer2["reason"] == "layer_cap"
+    assert layer2["concept"] is None
     print()
 
-    # Step 4: unruled concept is logged but not acted upon.
-    print("STEP 4: Unruled concept logged, not acted upon")
+    # Step 4: create an unruled concept via runtime induction; it is logged
+    # but not acted upon.
+    print("STEP 4: Unruled concept created, logged, not acted upon")
     print("-" * 60)
-    unruled = Concept(
-        name="MYSTERY_INTERACTION",
-        status="provisional",
-        proposed_by="induction",
-        layer_index=1,
-        layer="deduced",
-        concept_chain=["MYSTERY_INTERACTION"],
-        human_rule=None,
-        recognizer_spec=None,
-    )
-    disc_id = log_unruled_concept(
+    unruled_result = induce_from_interaction(
+        {},
+        label="MYSTERY_INTERACTION",
+        book=book,
         memory=memory,
-        concept=unruled,
         domain="demo",
         decision_trace_id="demo_runtime",
-        objects_involved=["obj_a", "obj_b"],
     )
-    print(f"  Logged discrepancy: {disc_id}")
-    print(f"  evaluate root unruled concept: "
-          f"{evaluate_concept_chain(unruled, {}, book)}")
+    unruled = unruled_result["concept"]
+    assert unruled_result["induced"] is True
+    assert unruled_result["has_rule"] is False
+    assert unruled_result["logged_unruled"] is True
+    assert unruled_result["discrepancy_id"] is not None
+    assert unruled.status == "provisional"
+    print(f"  Created concept: {unruled.name} "
+          f"(status={unruled.status}, has_rule={unruled_result['has_rule']})")
+    print(f"  Logged discrepancy: {unruled_result['discrepancy_id']}")
+    unruled_matched, unruled_trace = evaluate_concept_chain(unruled, {}, book)
+    print(f"  evaluate root unruled concept: matched={unruled_matched}, "
+          f"trace={' -> '.join(unruled_trace)}")
+    assert unruled_matched is False
+    print()
+
+    # Step 5: the engine never promotes induced concepts; a human does.
+    print("STEP 5: Human review promotes the runtime-induced concept")
+    print("-" * 60)
+    induced_record = trace["induction"]["records"][0]
+    induced_name = induced_record["name"]
+    print(f"  Before review: {induced_name} "
+          f"status={book.concepts[induced_name].status}")
+    book.promote(induced_name, author="human")
+    print(f"  After review:  {induced_name} "
+          f"status={book.concepts[induced_name].status} (promoted by human)")
+    assert book.concepts[induced_name].status == "active"
+    assert induced_name in {c.name for c in book.active_concepts()}
     print()
 
     unruled_discrepancies = [
         d for d in memory.discrepancies.entries if d.kind == "unruled_concept"
     ]
+    assert len(unruled_discrepancies) == 1
     print("=" * 60)
     print("SUMMARY")
     print("=" * 60)
     print(f"  Runtime induction records: {len(trace['induction']['records'])}")
     print(f"  Unruled discrepancies logged: {len(unruled_discrepancies)}")
     print(f"  Layer cap enforced: {layer2['induced'] is False}")
+    print(f"  Human promotion applied: "
+          f"{book.concepts[induced_name].status == 'active'}")
     print("=" * 60)
 
 
