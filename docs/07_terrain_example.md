@@ -477,3 +477,8 @@ teaching path (`compile_rule()`) and via inductive generalisation
 The generalised concept uses shared supertypes (`terrain`), material properties
 (`rigid`), and affordances (`can_block`) to recognise new terrain objects of
 the same category never seen during teaching.
+
+For a live desktop demonstration of multi-concept composition (APPROACHES ∧
+BLOCKS → STOPS_AT) with role-map binding and per-tick evaluation, see
+`demos/visualize_av_deduction.py` and its
+[full walkthrough](18_av_deduction_demo.md).

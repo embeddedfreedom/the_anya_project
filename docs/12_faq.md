@@ -186,6 +186,9 @@ This is **not** neural learning — no embeddings, no gradients, no backpropagat
 The human supplies the label and approves or corrects ANYA's proposed
 generalisation before it becomes active.
 
+For a live desktop demo of concept composition and chain evaluation, run
+`demos/visualize_av_deduction.py` (see `docs/18_av_deduction_demo.md`).
+
 ### Q: Can ANYA learn on its own through inductive generalisation?
 
 No autonomous learning loop exists. Inductive generalisation is normally

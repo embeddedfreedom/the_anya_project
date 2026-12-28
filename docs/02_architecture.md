@@ -2044,6 +2044,13 @@ concept roles onto shared bound objects (e.g. a base `obj_1` can bind to
 global `obj_3`). An unruled root evaluates to `False`; an unruled ancestor
 inside a chain is neutral.
 
+> **Live demo:** `demos/visualize_av_deduction.py` (see
+> `docs/18_av_deduction_demo.md`) evaluates `APPROACHES ∧ BLOCKS → STOPS_AT`
+> on every tick of an AV corridor scene, displaying per-concept match status,
+> the chain trace, and the Thought Engine decision trace in a PySide6 + pygame
+> visualiser. This is the same `evaluate_concept_chain()` call wrapped in a
+> live UI.
+
 The `DecisionTrace` gains an `induction` summary field:
 `enabled`, `inductions_done`, `max_layers`, `budget_ms`, `elapsed_ms`,
 `budget_exhausted`, `records`, `discrepancy_ids`.
