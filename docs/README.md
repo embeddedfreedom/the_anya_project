@@ -34,7 +34,7 @@ the actual code.
 | `13_performance.md` | Cost model, tuning knobs, scaling recommendations | Performance |
 | `14_diagrams.md` | ASCII architecture, data flow, and decision-cycle diagrams | Visual reference |
 | `17_corridor_demo.md` | Corridor pipeline walkthrough: world building, loop, scenarios, visualiser, tests | Integration example |
-| `18_av_deduction_demo.md` | AV deductive reasoning visualiser walkthrough: concept chain, scene, UI, tick loop. **Note:** deduction results are for display only — the Thought Engine does not use them to decide actions. | Integration example |
+| `18_av_deduction_demo.md` | AV deductive reasoning visualiser walkthrough: concept chain, live Thought-Copy deductions (`enable_thought_deductions=True`), scene, UI, tick loop. | Integration example |
 
 ## Domain locations on `master`
 

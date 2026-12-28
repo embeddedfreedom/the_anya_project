@@ -251,6 +251,146 @@ class AVProfile(DomainProfile):
     def apply_candidate(self, world: WorldState, candidate: dict[str, Any]) -> None:
         apply_candidate(world, candidate)
 
+    def derive_relations(self, world: WorldState) -> int:
+        """Recompute spatiotemporal relations from AV positions and velocities.
+
+        Clears and recomputes ``approaches``, ``blocks``, and ``hits`` on the
+        Thought Copy so deductions always see fresh geometric state:
+        - ``approaches``: moving object heading toward a target within 50 m
+          and 6 m lateral corridor offset.
+        - ``blocks``: pedestrian or non-ego vehicle within 6 m of an
+          ``intersection`` object.
+        - ``hits``: collidable object within collision margin (2 m) of
+          another object (excluding traffic lights).
+        """
+        from domains.av.constraints import COLLISION_MARGIN
+
+        approach_range = 50.0
+        lateral_margin = 6.0
+        block_radius = 6.0
+        updated = 0
+
+        objects = list(world.objects.values())
+        for obj in objects:
+            if obj.relations is None:
+                obj.relations = {}
+            for key in ("approaches", "blocks", "hits"):
+                obj.relations.pop(key, None)
+
+        for a in objects:
+            pos_a = a.space.get("position") if a.space else None
+            if pos_a is None or a.class_name == "traffic_light":
+                continue
+            ax, ay = float(pos_a[0]), float(pos_a[1])
+            vel_a = (a.kinematics or {}).get("velocity", (0.0, 0.0))
+            vx, vy = float(vel_a[0]), float(vel_a[1])
+            speed_a = (vx * vx + vy * vy) ** 0.5
+
+            for b in objects:
+                if b.id == a.id or b.class_name == "traffic_light":
+                    continue
+                pos_b = b.space.get("position") if b.space else None
+                if pos_b is None:
+                    continue
+                bx, by = float(pos_b[0]), float(pos_b[1])
+                dx, dy = bx - ax, by - ay
+                dist = (dx * dx + dy * dy) ** 0.5
+
+                # hits: physical contact within collision margin.
+                if (
+                    dist < COLLISION_MARGIN
+                    and (
+                        a.class_name == "vehicle"
+                        or "can_collide" in (a.affordances or [])
+                    )
+                    and b.class_name != "intersection"
+                ):
+                    a.relations.setdefault("hits", []).append(b.id)
+                    updated += 1
+
+                # approaches: moving object heading toward a target object.
+                if (
+                    speed_a > 0.1
+                    and 0.0 < dist <= approach_range
+                    and abs(dy) <= lateral_margin
+                    and (vx * dx + vy * dy) > 0.0
+                ):
+                    a.relations.setdefault("approaches", []).append(b.id)
+                    updated += 1
+
+                # blocks: pedestrian or non-ego vehicle inside intersection zone.
+                if (
+                    b.class_name == "intersection"
+                    and a.class_name in ("pedestrian", "vehicle")
+                    and a.id != (world.context or {}).get("ego_id", "ego")
+                    and dist <= block_radius
+                ):
+                    a.relations.setdefault("blocks", []).append(b.id)
+                    updated += 1
+
+        return updated
+
+    def apply_deduction_effect(
+        self, world: WorldState, deduction: dict[str, Any]
+    ) -> bool:
+        """Apply an active (human-promoted) deduction to an AV Thought Copy.
+
+        - ``STOPS_AT`` (or ``STOPS_AT::*``): stops the approaching vehicle
+          (``obj_1``) and records ``must_yield_to`` toward ``obj_2``.
+        - ``COLLISION`` (or ``COLLISION::*``): halts the colliding object
+          (``obj_1``), marks ``status = "impact_stopped"``, and records
+          ``impacted`` toward ``obj_2``.
+        """
+        name = str(deduction.get("concept", ""))
+        objs = deduction.get("objects") or {}
+        changed = False
+
+        if name == "STOPS_AT" or name.startswith("STOPS_AT::"):
+            ego = world.objects.get(objs.get("obj_1", ""))
+            target_id = objs.get("obj_2")
+            if ego is not None:
+                if ego.kinematics is None:
+                    ego.kinematics = {"velocity": (0.0, 0.0)}
+                vel = ego.kinematics.get("velocity", (0.0, 0.0))
+                if abs(float(vel[0])) > 1e-9 or abs(float(vel[1])) > 1e-9:
+                    ego.kinematics["velocity"] = (0.0, 0.0)
+                    changed = True
+                if ego.domain_state.get("status") != "deduced_stop":
+                    ego.domain_state["status"] = "deduced_stop"
+                    changed = True
+                if target_id:
+                    if ego.relations is None:
+                        ego.relations = {}
+                    yields = ego.relations.setdefault("must_yield_to", [])
+                    if target_id not in yields:
+                        yields.append(target_id)
+                        changed = True
+            return changed
+
+        if name == "COLLISION" or name.startswith("COLLISION::"):
+            mover = world.objects.get(objs.get("obj_1", ""))
+            target_id = objs.get("obj_2")
+            if mover is not None:
+                if mover.kinematics is None:
+                    mover.kinematics = {"velocity": (0.0, 0.0)}
+                vel = mover.kinematics.get("velocity", (0.0, 0.0))
+                if abs(float(vel[0])) > 1e-9 or abs(float(vel[1])) > 1e-9:
+                    mover.kinematics["velocity"] = (0.0, 0.0)
+                    changed = True
+                if mover.domain_state.get("status") != "impact_stopped":
+                    mover.domain_state["status"] = "impact_stopped"
+                    changed = True
+                if target_id:
+                    if mover.relations is None:
+                        mover.relations = {}
+                    impacted = mover.relations.setdefault("impacted", [])
+                    if target_id not in impacted:
+                        impacted.append(target_id)
+                        changed = True
+            return changed
+
+        return False
+
     def active_agent_ids(self, world: WorldState) -> list[str]:
         """Ego plus other moving vehicles for the next projected step."""
         ego_id = (world.context or {}).get("ego_id", "ego")

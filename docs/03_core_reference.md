@@ -1308,10 +1308,15 @@ root evaluates to `False`; an unruled ancestor inside a chain is neutral.
 > and the chain trace in a PySide6 + pygame visualiser. This is the same
 > `evaluate_concept_chain()` call — the visualiser just wraps it in a live UI.
 >
-> **⚠️ Note:** The verdict returned by `evaluate_concept_chain()` is **not fed
-> into the Thought Engine**. The engine selects actions based on constraints,
-> goals, and costs; deduction results are for visualisation, debugging, and
-> explainability only.
+> **Note (opt-in Thought-Copy deductions):** By default
+> (`enable_thought_deductions=False`), the Thought Engine does not call
+> `evaluate_concept_chain()`. When `enable_thought_deductions=True` and a
+> `book` is supplied, `_run_thought_deduction_cycle()` evaluates executable
+> concepts inside each Thought Copy (`WorldState.deductions`), calling
+> `profile.derive_relations()` before evaluation and
+> `profile.apply_deduction_effect()` synchronously at the end of each pass
+> **only for `status == "active"` (human-promoted)** concepts. `provisional`
+> concepts are recorded for observation and never mutate the Thought Copy.
 
 **`log_unruled_concept(memory, concept, domain, decision_trace_id=None,
 objects_involved=None, reason="concept has no executable rule",

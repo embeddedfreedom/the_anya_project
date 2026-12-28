@@ -285,6 +285,7 @@ class Candidate:
     projection: list[dict[str, Any]] = field(default_factory=list)
     memories_consulted: list[str] = field(default_factory=list)
     unknown_objects: list[str] = field(default_factory=list)
+    deductions: list[dict[str, Any]] = field(default_factory=list)
     context_changed: bool = False
     stale: bool = False
     revalidated: bool = False
@@ -324,6 +325,7 @@ class Candidate:
             "projection": copy.deepcopy(self.projection),
             "memories_consulted": list(self.memories_consulted),
             "unknown_objects": list(self.unknown_objects),
+            "deductions": copy.deepcopy(self.deductions),
             "context_changed": self.context_changed,
             "stale": self.stale,
             "revalidated": self.revalidated,
@@ -371,6 +373,7 @@ class DecisionTrace:
     configuration_hash: str = ""
     budget_exhausted: bool = False
     induction: dict[str, Any] = field(default_factory=dict)
+    deductions: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -407,6 +410,7 @@ class DecisionTrace:
             "mode_attempts": self.mode_attempts,
             "intentions": self.intentions,
             "induction": self.induction,
+            "deductions": self.deductions,
         }
 
 
@@ -433,6 +437,10 @@ class EngineConfig:
         enable_inductive_generalisation: bool = False,
         max_induction_layers: int = 3,
         induction_budget_ms: float | None = None,
+        enable_thought_deductions: bool = False,
+        max_deduction_passes: int = 2,
+        max_deduction_layers: int = 3,
+        include_provisional_deductions: bool = True,
     ) -> None:
         self.abandonment_threshold = abandonment_threshold
         self.max_projections = max_projections
@@ -449,6 +457,12 @@ class EngineConfig:
         )
         self.max_induction_layers = max(0, int(max_induction_layers))
         self.induction_budget_ms = induction_budget_ms
+        self.enable_thought_deductions = bool(enable_thought_deductions)
+        self.max_deduction_passes = max(1, int(max_deduction_passes))
+        self.max_deduction_layers = max(0, int(max_deduction_layers))
+        self.include_provisional_deductions = bool(
+            include_provisional_deductions
+        )
 
 
 class ThoughtEngine:
@@ -484,6 +498,7 @@ class ThoughtEngine:
         self._induction_records: list[dict[str, Any]] = []
         self._induction_discrepancy_ids: list[str] = []
         self._induction_keys: set[tuple[str, str, str]] = set()
+        self._deduction_records: list[dict[str, Any]] = []
         self._current_trace_id: str | None = None
         self._current_episode_id: str | None = None
 
@@ -1007,22 +1022,26 @@ class ThoughtEngine:
                 step_memories.append(ep.id)
             if ep.id not in candidate.memories_consulted:
                 candidate.memories_consulted.append(ep.id)
-        steps.append(
-            {
-                "step": 1,
-                "world_state_hash": state_hash,
-                "agent_predictions": {
-                    agent_id: {
-                        "action_id": candidate.action_id,
-                        "schema": candidate.schema,
-                        "confidence": 1.0,
-                        "basis": "self",
-                    }
-                },
-                "events": [],
-                "memories": step_memories,
-            }
-        )
+        step1_record: dict[str, Any] = {
+            "step": 1,
+            "world_state_hash": state_hash,
+            "agent_predictions": {
+                agent_id: {
+                    "action_id": candidate.action_id,
+                    "schema": candidate.schema,
+                    "confidence": 1.0,
+                    "basis": "self",
+                }
+            },
+            "events": [],
+            "memories": step_memories,
+        }
+        if self.config.enable_thought_deductions:
+            self._run_thought_deduction_cycle(
+                projected, profile, candidate, 1, step1_record
+            )
+            step1_record["world_state_hash"] = self._hash_state(projected)
+        steps.append(step1_record)
         projected.step += 1
         projected.timestamp += projected.time_step
 
@@ -1163,15 +1182,19 @@ class ThoughtEngine:
                     step_memories.append(ep.id)
                 if ep.id not in candidate.memories_consulted:
                     candidate.memories_consulted.append(ep.id)
-            steps.append(
-                {
-                    "step": step,
-                    "world_state_hash": state_hash,
-                    "agent_predictions": step_predictions,
-                    "events": [],
-                    "memories": step_memories,
-                }
-            )
+            step_record: dict[str, Any] = {
+                "step": step,
+                "world_state_hash": state_hash,
+                "agent_predictions": step_predictions,
+                "events": [],
+                "memories": step_memories,
+            }
+            if self.config.enable_thought_deductions:
+                self._run_thought_deduction_cycle(
+                    projected, profile, candidate, step, step_record
+                )
+                step_record["world_state_hash"] = self._hash_state(projected)
+            steps.append(step_record)
 
         # Conflict detection on the projected copy (Section 7.4).
         candidate_dict = self._candidate_to_dict(candidate)
@@ -1311,6 +1334,223 @@ class ThoughtEngine:
         self._inductions_done += 1
         if result.get("logged_unruled") and result.get("discrepancy_id"):
             self._induction_discrepancy_ids.append(result["discrepancy_id"])
+
+    # -- bidirectional thought-copy deductions ------------------------------
+
+    @staticmethod
+    def _concept_role_names(concept: Any) -> list[str]:
+        """Return the ordered role names needed to bind a concept."""
+        spec = getattr(concept, "recognizer_spec", None)
+        if isinstance(spec, dict) and spec.get("roles"):
+            return [str(r) for r in spec["roles"]]
+        composition = getattr(concept, "composition", None)
+        if isinstance(composition, dict):
+            params = composition.get("parameters") or {}
+            role_map = params.get("role_map") if isinstance(params, dict) else None
+            if isinstance(role_map, dict):
+                roles: set[str] = set()
+                for mapping in role_map.values():
+                    if isinstance(mapping, dict):
+                        roles.update(str(gr) for gr in mapping.values())
+                if roles:
+                    return sorted(roles)
+            slots = int(getattr(concept, "object_slots", 0) or 0)
+            if slots > 0:
+                return [f"obj_{i + 1}" for i in range(slots)]
+        return []
+
+    def _run_thought_deduction_cycle(
+        self,
+        projected: WorldState,
+        profile: DomainProfile,
+        candidate: Candidate,
+        step: int,
+        step_record: dict[str, Any],
+    ) -> None:
+        """Run bounded bidirectional world <-> deduction passes on a Thought Copy.
+
+        Each pass:
+          1. Calls ``profile.derive_relations(projected)`` so spatiotemporal
+             relations reflect the current Thought Copy state.
+          2. Evaluates executable concepts in ``self.book`` against object
+             bindings (including passive objects such as walls/barriers).
+          3. Records matches on ``projected.deductions``, ``candidate.deductions``,
+             ``step_record["deductions"]``, and ``self._deduction_records``.
+          4. For ``status == "active"`` (human-promoted) concepts only, calls
+             ``profile.apply_deduction_effect(projected, record)``.  Provisional
+             concepts are read-only observations and never mutate the world.
+          5. Repeats up to ``config.max_deduction_passes`` whenever an active
+             effect changed the world so chained deductions can fire.
+        """
+        if not self.config.enable_thought_deductions:
+            return
+        if self.book is None:
+            return
+
+        concepts_dict = getattr(self.book, "concepts", {}) or {}
+        if not concepts_dict:
+            return
+
+        import itertools
+        from core.generalize import evaluate_concept_chain
+
+        max_bindings = 256
+        seen_in_step: set[tuple[str, tuple[tuple[str, str], ...]]] = set()
+        applied_in_step: set[tuple[str, tuple[tuple[str, str], ...]]] = set()
+        step_deductions: list[dict[str, Any]] = []
+
+        # Order atomic/deduced concepts before composed concepts deterministically.
+        candidate_concepts = []
+        for concept in concepts_dict.values():
+            status = getattr(concept, "status", "provisional")
+            if status == "retired":
+                continue
+            if status != "active" and not self.config.include_provisional_deductions:
+                continue
+            has_spec = isinstance(getattr(concept, "recognizer_spec", None), dict) and bool(
+                concept.recognizer_spec.get("roles")
+            )
+            has_comp = isinstance(getattr(concept, "composition", None), dict) and bool(
+                concept.composition.get("bases")
+            )
+            if not (has_spec or has_comp):
+                continue
+            candidate_concepts.append(concept)
+
+        candidate_concepts.sort(
+            key=lambda c: (
+                1 if getattr(c, "composition", None) else 0,
+                int(getattr(c, "layer_index", 0) or 0),
+                str(getattr(c, "name", "")),
+            )
+        )
+        if not candidate_concepts:
+            return
+
+        derive_fn = getattr(profile, "derive_relations", None)
+        effect_fn = getattr(profile, "apply_deduction_effect", None)
+
+        for pass_idx in range(1, self.config.max_deduction_passes + 1):
+            # 1. World -> Deduction: refresh spatiotemporal relations.
+            if callable(derive_fn):
+                try:
+                    derive_fn(projected)
+                except Exception as exc:
+                    step_record.setdefault("events", []).append(
+                        {
+                            "type": "deduction_error",
+                            "stage": "derive_relations",
+                            "step": step,
+                            "pass": pass_idx,
+                            "exception_type": type(exc).__name__,
+                            "message": str(exc),
+                        }
+                    )
+
+            world_changed = False
+            pass_records: list[tuple[tuple[str, tuple[tuple[str, str], ...]], dict[str, Any]]] = []
+            obj_ids = sorted(projected.objects.keys())
+
+            for concept in candidate_concepts:
+                roles = self._concept_role_names(concept)
+                if not roles or len(roles) > len(obj_ids):
+                    continue
+
+                bindings_checked = 0
+                for combo in itertools.permutations(obj_ids, len(roles)):
+                    bindings_checked += 1
+                    if bindings_checked > max_bindings:
+                        break
+                    obj_map = {role: oid for role, oid in zip(roles, combo)}
+                    key = (concept.name, tuple(sorted(obj_map.items())))
+                    if key in seen_in_step:
+                        continue
+
+                    bound_objs = {
+                        role: projected.objects[oid]
+                        for role, oid in obj_map.items()
+                    }
+                    try:
+                        matched, chain_trace = evaluate_concept_chain(
+                            concept,
+                            bound_objs,
+                            self.book,
+                            max_layers=self.config.max_deduction_layers,
+                        )
+                    except Exception as exc:
+                        step_record.setdefault("events", []).append(
+                            {
+                                "type": "deduction_error",
+                                "stage": "evaluate_concept_chain",
+                                "concept": concept.name,
+                                "step": step,
+                                "pass": pass_idx,
+                                "exception_type": type(exc).__name__,
+                                "message": str(exc),
+                            }
+                        )
+                        continue
+
+                    if not matched:
+                        continue
+
+                    seen_in_step.add(key)
+                    record: dict[str, Any] = {
+                        "concept": concept.name,
+                        "layer": getattr(concept, "layer", "deduced"),
+                        "layer_index": int(getattr(concept, "layer_index", 0) or 0),
+                        "status": getattr(concept, "status", "provisional"),
+                        "objects": obj_map,
+                        "step": step,
+                        "pass": pass_idx,
+                        "chain_trace": list(chain_trace),
+                        "effect_applied": False,
+                        "source": "deduction",
+                    }
+                    pass_records.append((key, record))
+
+            # 4. Deduction -> World (synchronous end-of-pass): ONLY active
+            # (human-promoted) concepts can mutate the Thought Copy so pass
+            # results never depend on concept iteration order.
+            for key, record in pass_records:
+                if (
+                    record["status"] == "active"
+                    and key not in applied_in_step
+                    and callable(effect_fn)
+                ):
+                    try:
+                        changed = bool(effect_fn(projected, record))
+                    except Exception as exc:
+                        changed = False
+                        step_record.setdefault("events", []).append(
+                            {
+                                "type": "deduction_error",
+                                "stage": "apply_deduction_effect",
+                                "concept": record["concept"],
+                                "step": step,
+                                "pass": pass_idx,
+                                "exception_type": type(exc).__name__,
+                                "message": str(exc),
+                            }
+                        )
+                    if changed:
+                        record["effect_applied"] = True
+                        applied_in_step.add(key)
+                        world_changed = True
+
+                # Record inside the Thought Copy and trace structures.
+                projected.deductions.append(copy.deepcopy(record))
+                candidate.deductions.append(copy.deepcopy(record))
+                step_deductions.append(copy.deepcopy(record))
+                trace_entry = copy.deepcopy(record)
+                trace_entry["action_id"] = candidate.action_id
+                self._deduction_records.append(trace_entry)
+
+            if not world_changed:
+                break
+
+        if step_deductions:
+            step_record["deductions"] = step_deductions
 
     # -- constraint / unknown evaluation ----------------------------------
 
@@ -2034,6 +2274,7 @@ class ThoughtEngine:
         self._induction_records = []
         self._induction_discrepancy_ids = []
         self._induction_keys = set()
+        self._deduction_records = []
         decision_timestamp = time.time()
         self._current_goals = list(world.goals)
 
@@ -2603,6 +2844,18 @@ class ThoughtEngine:
                 ),
                 "records": list(self._induction_records),
                 "discrepancy_ids": list(self._induction_discrepancy_ids),
+            },
+            deductions={
+                "enabled": self.config.enable_thought_deductions,
+                "max_passes": self.config.max_deduction_passes,
+                "max_layers": self.config.max_deduction_layers,
+                "deductions_count": len(self._deduction_records),
+                "effects_applied": sum(
+                    1
+                    for rec in self._deduction_records
+                    if rec.get("effect_applied")
+                ),
+                "records": list(self._deduction_records),
             },
             configuration_hash=configuration_hash,
         )

@@ -55,6 +55,7 @@ def make_vehicle_object(
         id=vehicle_id,
         class_name="vehicle",
         class_type="object",
+        supertype="rigid_body",
         agent_id="agent_" + vehicle_id,
         domain_state={
             "color": color,
@@ -63,6 +64,8 @@ def make_vehicle_object(
         },
         space={"position": tuple(position)},
         kinematics={"velocity": tuple(velocity)},
+        material={"rigid": True, "deformable": False},
+        affordances=["can_move", "can_collide"],
         actions_allowed=["move", "rotate", "stop", "mode_switch"],
     )
 
@@ -75,8 +78,11 @@ def make_pedestrian_object(
         id=ped_id,
         class_name="pedestrian",
         class_type="object",
+        supertype="rigid_body",
         domain_state={},
         space={"position": tuple(position)},
+        material={"rigid": True, "deformable": False},
+        affordances=["can_move"],
         actions_allowed=[],
     )
 

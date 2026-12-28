@@ -437,9 +437,12 @@ Summary (intersection)
                 in a side panel.
             </p>
             <p class="output-note" style="color: #f59e0b;">
-                ⚠️ Deduction verdicts are for visualisation and debugging only — the Thought Engine does
-                <strong>not</strong> use them to select actions. The engine decides independently via
-                geometric constraints, goals, and cost weights.
+                Note: <code>enable_thought_deductions</code> defaults to <code>False</code>. When enabled
+                (as in <code>demos/visualize_av_deduction.py</code> on branch <code>deduction_world_interaction</code>),
+                each Thought Copy runs a bounded bidirectional loop: <code>derive_relations()</code> grounds
+                spatiotemporal relations, <code>evaluate_concept_chain()</code> records matches in
+                <code>WorldState.deductions</code>, and only human-promoted (<code>active</code>) concepts
+                apply effects back onto the Thought Copy.
             </p>
             <div class="table-wrap">
                 <table>

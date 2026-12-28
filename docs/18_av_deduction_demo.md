@@ -17,14 +17,17 @@ generalisation system's concept chain evaluation can be displayed side by
 side in a single live desktop window. The AV intersection scene is a minimal
 corridor-like setup — not autonomous-driving software.
 
-> **⚠️ Important:** Deductive concept chain evaluation (`evaluate_concept_chain()`)
-> is for **visualisation and debugging only**. Its results are displayed in the
-> HUD (per-concept ✓/✗ indicators and the "Why no match" detail) but are **NOT
-> used by the Thought Engine** to influence candidate selection, costs, or
-> feasibility. The engine selects actions based on geometric constraints,
-> goals, and cost weights — independent of deduction verdicts. This separation
-> is intentional: deduction provides a semantic overlay for explainability
-> without coupling concept evaluation to decision-making.
+> **Note (bidirectional Thought-Copy deductions):** The visualiser enables
+> `EngineConfig(enable_thought_deductions=True)` and shares its `ObjectBook`
+> with `ThoughtEngine`. On every projection step, `AVProfile.derive_relations()`
+> computes `approaches`, `blocks`, and `hits` from actual positions and
+> velocities inside the Thought Copy, and `evaluate_concept_chain()` records
+> matching concepts in `WorldState.deductions` and `DecisionTrace["deductions"]`.
+> `STOPS_AT` starts as `provisional` (read-only observation); toggling
+> **Promote STOPS_AT (active effect)** promotes it to `active` so
+> `AVProfile.apply_deduction_effect()` halts the ego and records
+> `must_yield_to` inside the Thought Copy. Outside this visualiser,
+> `enable_thought_deductions` defaults to `False`.
 
 To run:
 
@@ -251,12 +254,13 @@ engine's decision is still shown honestly in the trace panels.
 visualiser needs the ego to start far left and approach the intersection, so
 `_make_av_world()` builds a custom world from scratch via the AVReader.
 
-**Why inject the `blocks` relation?** The live world's pedestrian object
-does not naturally have a `blocks` relation toward the intersection.
-`build_deduction_bound()` injects both the `approaches` relation on the ego
-and the `blocks` relation on the pedestrian so the concept chain evaluates
-against the visual scene. This is a demonstration fixture, not a production
-annotation pipeline.
+**Derived spatiotemporal relations (no hardcoded injection).** The
+intersection object (`intersection_viz`) lives directly inside the world
+returned by `_make_av_world()`. On every projection step (and in
+`build_deduction_bound()`), `AVProfile.derive_relations()` computes
+`approaches`, `blocks`, and `hits` from actual object positions and
+velocities. As the ego passes the intersection, `approaches` clears
+automatically.
 
 **No shared objects with the corridor pipeline.** The visualiser builds its
 own world, engine, and deduction pipeline. It does not import from

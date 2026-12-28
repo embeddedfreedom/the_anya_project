@@ -16,12 +16,16 @@
 
 Shows an autonomous-vehicle corridor scene with cars approaching an
 intersection, the Thought Engine's decision process (candidates, costs,
-selected action), AND the deductive concept chain evaluation
-(APPROACHES ∧ BLOCKS → STOPS_AT) — all in one live desktop window.
+selected action), AND live bidirectional thought deductions
+(APPROACHES ∧ BLOCKS → STOPS_AT) evaluated inside each Thought Copy.
 
-⚠️ Concept chain verdicts are for visualisation and debugging only.
-The Thought Engine does NOT use them to select actions — it decides
-independently via geometric constraints, goals, and cost weights.
+When ``enable_thought_deductions=True`` (enabled here), ``AVProfile``
+derives spatiotemporal relations (``approaches``, ``blocks``, ``hits``)
+from actual positions/velocities inside every Thought Copy.  Provisional
+concepts are observed in the trace only; once promoted to ``active``
+(via the "Promote STOPS_AT (Active)" checkbox), ``STOPS_AT`` applies its
+effect back onto the Thought Copy (halting the ego and recording
+``must_yield_to``).
 
 Run:
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_av_deduction.py
@@ -221,7 +225,12 @@ class DeductionPipeline:
             allowed_actions=[], min_confidence=0.5, distance_threshold=0.3,
         )
         self.book.add(self.composed)
-        self.book.promote(self.composed.name, author="human")
+
+    def set_composed_active(self, active: bool) -> None:
+        if active:
+            self.book.promote(self.composed.name, author="human")
+        else:
+            self.composed.status = "provisional"
 
     def evaluate(self, bound: dict[str, Object]
                  ) -> tuple[bool, list[str]]:
@@ -256,6 +265,10 @@ def _make_av_world() -> WorldState:
     }
     result = reader.read(raw, {})
     objects = {obj.id: obj for obj in result.objects}
+    objects["intersection_viz"] = _make_av_obj(
+        "intersection_viz", "intersection", INTERSECTION_X_M, 0.0,
+        affordances=["can_block"],
+    )
     return WorldState(
         world_id="world_av_viz",
         parent_world_id=None,
@@ -290,13 +303,21 @@ class AVSceneState:
     intersection, and the concept chain evaluates live.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, book: ObjectBook | None = None) -> None:
+        self.book = book
         self.world = _make_av_world()
         self.ego_id = self.world.context.get("ego_id", "ego")
         self.memory = MemorySystem()
         self.engine = ThoughtEngine(
             PROFILE, self.memory,
-            EngineConfig(horizon=2, max_projections=1000),
+            EngineConfig(
+                horizon=2,
+                max_projections=1000,
+                enable_thought_deductions=True,
+                max_deduction_passes=2,
+                max_deduction_layers=3,
+            ),
+            book=self.book,
         )
         self.step = 0
         self.path: list[tuple[float, float]] = []
@@ -310,7 +331,14 @@ class AVSceneState:
         self.memory = MemorySystem()
         self.engine = ThoughtEngine(
             PROFILE, self.memory,
-            EngineConfig(horizon=2, max_projections=1000),
+            EngineConfig(
+                horizon=2,
+                max_projections=1000,
+                enable_thought_deductions=True,
+                max_deduction_passes=2,
+                max_deduction_layers=3,
+            ),
+            book=self.book,
         )
         self.step = 0
         self.path = []
@@ -772,82 +800,35 @@ class SceneRenderer:
 def build_deduction_bound(av: AVSceneState) -> dict[str, Object]:
     """Map live AV world objects into the STOPS_AT role map.
 
-    obj_1 = ego vehicle (approaches the intersection)
-    obj_2 = intersection (shared object)
-    obj_3 = any pedestrian or other vehicle (potential blocker)
-
-    The concept chain requires:
-    - obj_1: affordances=[can_move, can_collide], relations={approaches: [obj_2_id]}
-    - obj_2: affordances=[can_block]
-    - obj_3: if it has a 'blocks' relation toward obj_2, STOPS_AT matches
+    Relations (``approaches``, ``blocks``, ``hits``) are derived from actual
+    object positions and velocities via ``PROFILE.derive_relations()`` —
+    never injected/hardcoded.
     """
+    PROFILE.derive_relations(av.world)
     ego = av.world.objects.get(av.ego_id)
-    inter_id = "intersection_viz"
+    intersection = av.world.objects.get("intersection_viz")
 
-    # Create the intersection object with correct affordances for concept matching
-    intersection = _make_av_obj(
-        inter_id, "intersection", INTERSECTION_X_M, 0.0,
-        affordances=["can_block"],
-    )
-
-    # Ensure ego has the 'approaches' relation toward the intersection
-    if ego is not None:
-        ego.relations["approaches"] = [inter_id]
-        # Ensure ego has the expected affordances for concept matching
-        if "can_move" not in (ego.affordances or []):
-            ego.affordances = list(ego.affordances or []) + ["can_move"]
-        if "can_collide" not in (ego.affordances or []):
-            ego.affordances = list(ego.affordances or []) + ["can_collide"]
-        # Ensure material has required fields for concept matching
-        if ego.material is None:
-            ego.material = {"rigid": True, "deformable": False}
-        else:
-            ego.material.setdefault("rigid", True)
-            ego.material.setdefault("deformable", False)
-        if not ego.supertype:
-            ego.supertype = "rigid_body"
-
-    # Find a pedestrian, or the first non-ego vehicle as a "blocker"
+    # Find a pedestrian, or the first non-ego vehicle as a potential blocker.
     blocker: Object | None = None
     for obj in av.world.objects.values():
-        if obj.id == av.ego_id:
+        if obj.id in (av.ego_id, "intersection_viz"):
             continue
         if obj.class_name == "pedestrian":
             blocker = obj
             break
     if blocker is None:
         for obj in av.world.objects.values():
-            if obj.id != av.ego_id and obj.class_name == "vehicle":
+            if obj.id not in (av.ego_id, "intersection_viz") and obj.class_name == "vehicle":
                 blocker = obj
                 break
-    if blocker is None:
-        blocker = _make_av_obj(
-            "blocker_viz", "vehicle", INTERSECTION_X_M, 2.0, 0.0, 0.0,
-            affordances=["can_move"],
-        )
 
-    # Ensure blocker has a 'blocks' relation and proper affordances for matching
+    bound: dict[str, Object] = {}
+    if ego is not None:
+        bound["obj_1"] = ego
+    if intersection is not None:
+        bound["obj_2"] = intersection
     if blocker is not None:
-        blocker.relations["blocks"] = [inter_id]
-        if "can_move" not in (blocker.affordances or []):
-            blocker.affordances = list(blocker.affordances or []) + ["can_move"]
-        # BLOCKS::L1 checks obj_1 (blocker) for rigid material
-        if blocker.material is None:
-            blocker.material = {"rigid": True, "deformable": False}
-        elif blocker.material.get("rigid") is None:
-            blocker.material["rigid"] = True
-        if blocker.material.get("deformable") is None:
-            blocker.material["deformable"] = False
-        if blocker.supertype is None or blocker.supertype == "":
-            blocker.supertype = "rigid_body"
-
-    bound: dict[str, Object] = {
-        "obj_1": ego if ego is not None else _make_av_obj(
-            "ego_viz", "car", 0, 0, affordances=["can_move", "can_collide"]
-        ),
-        "obj_2": intersection,
-        "obj_3": blocker,
-    }
+        bound["obj_3"] = blocker
     return bound
 
 
@@ -861,9 +842,9 @@ class AVDeductionVisualizer(QMainWindow):
         self.setWindowTitle("ANYA — AV Corridor Deductive Reasoning Visualiser")
         self.resize(1560, 860)
 
-        # Core state
-        self.av = AVSceneState()
+        # Core state (share the ObjectBook between DeductionPipeline and ThoughtEngine)
         self.deduction = DeductionPipeline()
+        self.av = AVSceneState(book=self.deduction.book)
         self.deduction_bound: dict[str, Object] = {}
         self.deduction_matched: bool | None = None
         self.deduction_trace: list[str] = []
@@ -899,12 +880,15 @@ class AVDeductionVisualizer(QMainWindow):
         self.chk_deduction = QCheckBox("Show concept chain")
         self.chk_deduction.setChecked(True)
         self.chk_deduction.stateChanged.connect(lambda: self._refresh())
+        self.chk_active = QCheckBox("Promote STOPS_AT (active effect)")
+        self.chk_active.setChecked(False)
+        self.chk_active.stateChanged.connect(self._toggle_active)
         self.slider_speed = QSlider(Qt.Horizontal)
         self.slider_speed.setRange(50, 2000)
         self.slider_speed.setValue(STEP_DELAY_MS)
         self.slider_speed.valueChanged.connect(self._set_speed)
         for w in (self.btn_step, self.btn_play, self.btn_reset,
-                  self.chk_deduction):
+                  self.chk_deduction, self.chk_active):
             ctrl_layout.addWidget(w)
         ctrl_layout.addWidget(QLabel("Step delay (ms):"))
         ctrl_layout.addWidget(self.slider_speed)
@@ -986,6 +970,10 @@ class AVDeductionVisualizer(QMainWindow):
         if self._playing:
             self.timer.stop()
             self.timer.start(value)
+
+    def _toggle_active(self) -> None:
+        self.deduction.set_composed_active(self.chk_active.isChecked())
+        self._update_hud()
 
     def _compute_concept_status(self) -> dict[str, bool]:
         """Determine per-concept match status for display.
@@ -1246,6 +1234,32 @@ class AVDeductionVisualizer(QMainWindow):
                             concept_lines.append(f"  {cname}: no match")
                         break
                 concept_lines.append("  → Composition AND fails")
+            # Show live deduced attribute rules from the Object Book.
+            concept_lines.append("")
+            concept_lines.append("Deduced attribute rules:")
+            for cname in ["APPROACHES::L1", "BLOCKS::L1"]:
+                cobj = self.deduction.book.concepts.get(cname)
+                if cobj and cobj.human_rule:
+                    concept_lines.append(f"  [{cname}] ({cobj.status}):")
+                    for line in cobj.human_rule.splitlines():
+                        concept_lines.append(f"    {line}")
+            # Show live ThoughtEngine deductions from Thought Copies.
+            ded_summary = (trace or {}).get("deductions", {})
+            if ded_summary.get("enabled"):
+                concept_lines.append("")
+                concept_lines.append(
+                    f"Thought Engine deductions: "
+                    f"{ded_summary.get('deductions_count', 0)} match(es), "
+                    f"{ded_summary.get('effects_applied', 0)} effect(s) applied  "
+                    f"[STOPS_AT={self.deduction.composed.status}]"
+                )
+                for rec in ded_summary.get("records", [])[:12]:
+                    eff = " → WORLD UPDATED" if rec.get("effect_applied") else ""
+                    concept_lines.append(
+                        f"  s{rec.get('step')}p{rec.get('pass')} "
+                        f"{rec.get('action_id')}: {rec.get('concept')} "
+                        f"{rec.get('objects')}{eff}"
+                    )
         else:
             concept_lines.append("Enable 'Show concept chain' to evaluate.")
         self.txt_concept.setPlainText("\n".join(concept_lines))

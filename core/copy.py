@@ -52,6 +52,7 @@ class WorldState:
     goals: list[Any] = field(default_factory=list)
     constraints: list[Any] = field(default_factory=list)
     attachments: dict[str, Any] = field(default_factory=dict)
+    deductions: list[dict[str, Any]] = field(default_factory=list)
 
 
 def copy_world(world: WorldState, new_world_id: str | None = None) -> WorldState:

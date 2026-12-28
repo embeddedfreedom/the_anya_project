@@ -161,10 +161,12 @@ Documentation lives under [`docs/`](docs/README.md):
   intersection scene (road, vehicles, signals, pedestrians) with live
   deductive concept-chain evaluation (`APPROACHES ∧ BLOCKS → STOPS_AT`).
   Side-panel tabs show the Thought Engine's decision trace, candidate
-  evaluations, and concept-chain status per tick. Requires `pygame` and
-  `PySide6`. **Teaching visualiser, not a reference domain.**
-  **Deduction verdicts are for display only — the Thought Engine does not use
-  them to select actions.**
+  evaluations, and live Thought-Copy deductions per tick (with a toggle to
+  promote `STOPS_AT` from `provisional` observation to an `active` effect).
+  Requires `pygame` and `PySide6`. **Teaching visualiser, not a reference domain.**
+  On branch `deduction_world_interaction`, `enable_thought_deductions=True`
+  feeds **active (human-promoted)** deductions back into each Thought Copy;
+  `provisional` deductions remain read-only observations.
 - **Reference profiles** — AV (`domains/av/`), tic-tac-toe (`domains/tictactoe/`): lightweight stubs with reader, objects, actions, constraints, modes, fail-safe, and `DomainProfile`. AV includes working collision avoidance, speed limit, traffic light, and comfort constraints. Minimal compared to the full showcases (`chess`, `maze`). Tic-tac-toe has a walkthrough in `docs/15_ttt_example.md`.
   **Reference implementations — demonstrate domain-neutrality, not production systems.**
 - **Inductive generalisation** (branch `inductive_generalisation`) —

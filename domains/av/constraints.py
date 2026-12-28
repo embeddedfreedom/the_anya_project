@@ -101,6 +101,17 @@ def evaluate_candidate(
             ego.kinematics.get("velocity", (0.0, 0.0))
         )
 
+    # --- Active deduced impact / yield consequences on the Thought Copy ---
+    ego_status = ego.domain_state.get("status")
+    if ego_status == "impact_stopped":
+        impacted = (ego.relations or {}).get("impacted") or []
+        target = f" with {', '.join(str(x) for x in impacted)}" if impacted else ""
+        hard.append(f"safety: deduced collision{target}")
+    elif ego_status == "deduced_stop":
+        yields = (ego.relations or {}).get("must_yield_to") or []
+        target = f" for {', '.join(str(x) for x in yields)}" if yields else ""
+        soft.append(f"deduction: STOPS_AT active{target}")
+
     # --- Speed limit check ---
     speed_limit = float(ego.domain_state.get("speed_limit", 30.0) or 30.0)
     if ego_speed > speed_limit:

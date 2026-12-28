@@ -259,3 +259,26 @@ class DomainProfile:
     def invoke_context_fact(self, world: Any, fact: dict[str, Any]) -> bool:
         """Alias for :meth:`apply_context_fact` used by the engine."""
         return self.apply_context_fact(world, fact)
+
+    def derive_relations(self, world: Any) -> int:
+        """Recompute spatiotemporal relations on a Thought Copy.
+
+        Domains override this hook to derive relations (e.g. ``approaches``,
+        ``hits``, ``blocks``) from current positions, velocities, and geometry
+        before deductions are evaluated.  Returns the number of relations
+        added or updated; the default is a no-op returning 0.
+        """
+        return 0
+
+    def apply_deduction_effect(
+        self, world: Any, deduction: dict[str, Any]
+    ) -> bool:
+        """Apply an active (human-promoted) deduction's effect to a Thought Copy.
+
+        Called only for ``status == "active"`` concepts inside a Thought Copy
+        so deductions can interact back with the spatiotemporal world (e.g.
+        halting a rigid body on ``COLLISION`` or recording a derived relation
+        that enables further deductions).  Provisional concepts are never
+        passed here.  Returns ``True`` when the world changed.
+        """
+        return False

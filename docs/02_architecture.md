@@ -2051,10 +2051,16 @@ inside a chain is neutral.
 > visualiser. This is the same `evaluate_concept_chain()` call wrapped in a
 > live UI.
 >
-> **⚠️ Note:** Concept chain evaluation results are displayed for visualisation
-> but are **not used by the Thought Engine** to select actions. The engine
-> decides independently via constraints, goals, and cost weights. Deduction
-> verdicts are a semantic overlay for explainability, not a decision input.
+> **Note (opt-in Thought-Copy deductions):** By default
+> (`enable_thought_deductions=False`), `evaluate_concept_chain()` is for
+> observation and explainability only. When `enable_thought_deductions=True`
+> and a `book` is passed to `ThoughtEngine`, each projection step runs a
+> bounded bidirectional loop inside the Thought Copy (`WorldState.deductions`):
+> `profile.derive_relations()` grounds spatiotemporal relations from geometry,
+> `evaluate_concept_chain()` records matches, and **only `status == "active"`
+> (human-promoted)** concepts invoke `profile.apply_deduction_effect()` to feed
+> consequences back into the Thought Copy. `provisional` concepts remain
+> read-only observations.
 
 The `DecisionTrace` gains an `induction` summary field:
 `enabled`, `inductions_done`, `max_layers`, `budget_ms`, `elapsed_ms`,
