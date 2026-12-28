@@ -334,7 +334,7 @@ Run the full test suite from the repository root:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 197 tests pass on `master`.
+All 218 tests pass on `inductive_generalisation` (197 on `master`).
 
 ---
 
@@ -344,7 +344,7 @@ All domain implementations are on `master`:
 
 - `master` — contains core, docs, reference domains (`chess`, `maze`, `tictactoe`, `av`), `demos/terrain_bucket_demo.py`, and `visualize_maze.py`.
 - `av` is a lightweight reference profile (no dedicated `tests/domains/test_*.py` suites yet). It runs through `ThoughtEngine` but is minimal compared to the full showcases (`chess`, `maze`, `tictactoe`).
-- `inductive_generalisation` — adds `core/generalize.py` (multi-example Least General Generalisation with negative refinement, structural alignment, compiled executable predicates), new fields on `Object` (`supertype`, `trajectory`) and `Concept` (`layer_index`, `parent_concept`, `concept_chain`, `layer`), `teach_instance()`/`deduce_from()` in `core/teacher.py`, and runtime inductive generalisation during agent interaction in `core/engine.py` (opt-in via `EngineConfig.enable_inductive_generalisation`, `max_induction_layers`, `induction_budget_ms`). All inductive generalisation demos live under `demos/`.
+- `inductive_generalisation` — adds `core/generalize.py` (multi-example Least General Generalisation with negative refinement, structural alignment, compiled executable predicates), new fields on `Object` (`supertype`, `trajectory`) and `Concept` (`layer_index`, `parent_concept`, `concept_chain`, `layer`), `teach_instance()`/`deduce_from()` in `core/teacher.py`, and runtime inductive generalisation during agent interaction in `core/engine.py` (opt-in via `EngineConfig.enable_inductive_generalisation`, `max_induction_layers`, `induction_budget_ms`). Deduction depth is capped; induced concepts with no executable rule are logged as `unruled_concept` discrepancies and never acted upon. All inductive generalisation demos live under `demos/`. See §28 of `ANYA_FOUNDATION.md`, `02_architecture.md`, and `03_core_reference.md`.
 
 **Domain maturity note:** None of the domain profiles (chess, maze, AV, tic-tac-toe) are
 hardened production systems. They are reference implementations demonstrating that ANYA's

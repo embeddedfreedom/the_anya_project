@@ -138,8 +138,9 @@ emits one. Defined in `core/engine.py` (`DecisionTrace`).
 
 **Discrepancy** — A case where ANYA's output disagreed with observed reality
 or human expectation (misclassification, wrong prediction, rejected rule,
-fail-safe, or human-flagged decision). Logged for human review; never used to
-change behavior automatically. See Foundation §9.7.
+fail-safe, human-flagged decision, or an induced concept with no executable
+rule). Logged for human review; never used to change behavior automatically.
+See Foundation §9.7.
 
 **Discrepancy log** — Append-only log (`data/discrepancies.jsonl`) of
 discrepancies linked to episodes and DecisionTraces, so a human can retrain
@@ -328,7 +329,7 @@ actively reasoning about in a decision cycle. Defined in `core/engine.py`
 | `core/policy.py` | `AgentObservation`, `StrategyShift`, `AgentModel` | `predict`, `derive_intentions` |
 | `core/memory.py` | `Episode`, `UnknownCluster`, `UnknownBucket`, `MemorySystem`, `AssociativeIndex`, `Discrepancy`, `DiscrepancyLog` | `signature_distance`, `query_memory` |
 | `core/teacher.py` | `Predicate`, `RuleAST`, `TeacherError` | `compile_rule`, `parse_rule`, `match_rule_against_object`, `match_rule_spec` |
-| `core/generalize.py` | `InstanceDescriptor` | `generalise_from_multiple`, `generalise_instance`, `match_concept_against_objects`, `teach_instance`, `deduce_from` |
+| `core/generalize.py` | `InstanceDescriptor` | `extract_instance_descriptor`, `generalise_from_multiple`, `generalise_instance`, `refine_concept`, `match_concept_against_objects`, `evaluate_concept_chain`, `log_unruled_concept`, `induce_from_interaction`, `teach_instance`, `deduce_from` |
 | `core/persistence.py` | — | `save_book`, `load_book`, `save_world`, `load_world`, `append_trace`, `load_traces`, `append_episode`, `load_episodes`, `append_discrepancy`, `load_discrepancies`, `enter_safe_mode`, `acknowledge_safe_mode`, `is_safe_mode` |
 | `core/errors.py` | `AnyaError`, `PerceptionError`, `ConceptError`, `PersistenceError`, `ProjectionError`, `PluginError`, `FailSafeRequired` (plus `TeacherError` in `core/teacher.py`) | — |
 

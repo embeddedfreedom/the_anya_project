@@ -26,7 +26,7 @@ the actual code.
 | `06_maze_example.md` | Maze domain walkthrough (`domains/maze/`) | Concrete example 2 |
 | `07_terrain_example.md` | Terrain bucket demo walkthrough (`demos/terrain_bucket_demo.py`) | Concrete example 3 |
 | `08_glossary.md` | Plain-English definitions of every term | Quick reference |
-| *`inductive_generalisation`* | *Inductive generalisation demos under `demos/` (branch `inductive_generalisation`)* | *Multi-example concept learning* |
+| *`inductive_generalisation`* | *Inductive generalisation demos under `demos/` (branch `inductive_generalisation`)* | *Multi-example concept learning, runtime induction* |
 | `09_quick_start.md` | Your first thirty minutes: run, read output, make a change | First run |
 | `10_installation.md` | Install, verify, run tests, virtual environments | Setup |
 | `11_troubleshooting.md` | Symptoms, causes, and fixes for common problems | Debugging |
@@ -44,7 +44,10 @@ the actual code.
 - **Terrain** (`07_terrain_example.md`) documents `demos/terrain_bucket_demo.py`.
 - **Inductive generalisation** (branch `inductive_generalisation`) — demos under `demos/` show multi-example concept learning, N-layer concept chaining, concept interaction, runtime induction during agent interaction, and terrain concept induction:
   - `demos/full_inductive_demo.py` — multi-example LGG with negative refinement
+  - `demos/inductive_generalization_demo.py` — human-in-the-loop correction and refinement flow
+  - `demos/simple_induction_demo.py` — single-instance generalisation
   - `demos/n_layer_deduction.py` — N-layer concept chains (human → deduced → deduced…)
+  - `demos/multi_object_deduction.py` — multi-object role alignment and deduction
   - `demos/concept_interaction.py` — interacting concepts through shared objects
   - `demos/runtime_induction_demo.py` — runtime induction during Thought Engine projection, layer capping, unruled-concept logging
   - `demos/terrain_concept_demo.py` — terrain object categories via one-shot teaching and induction
@@ -61,5 +64,5 @@ Run the full test suite from the repository root:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 197 tests pass on `master`.
+All 218 tests pass on `inductive_generalisation` (197 on `master`).
 

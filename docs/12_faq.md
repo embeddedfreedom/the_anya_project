@@ -202,8 +202,8 @@ Yes — but only if you opt in. Set
 Engine attempts inductive generalisation during projection whenever two agents
 interact. It is bounded by `max_induction_layers` (default 3) and
 `induction_budget_ms` (default `None`). Induced concepts with no executable
-rule are logged as discrepancies but never acted upon; a human must review and
-promote them.
+rule are logged as `unruled_concept` discrepancies but never acted upon; a
+human must review and promote them.
 
 ### Q: Can ANYA recognise object categories like "mountain terrain"?
 

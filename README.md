@@ -95,6 +95,7 @@ Documentation lives under [`docs/`](docs/README.md):
 │   ├── policy.py         # §8.5 agent policy / prediction
 │   ├── memory.py         # §9.1-9.4 episodes, index, Unknown Bucket
 │   ├── teacher.py        # §9.5-9.6 one-shot rule teaching
+│   ├── generalize.py     # §28 inductive generalisation (multi-object LGG, layers)
 │   └── persistence.py    # §9.8 atomic save/load with corruption detection
 ├── domains/              # reference domain profiles (not production systems)
 │   ├── chess/            # chess domain profile (full showcase)
@@ -113,7 +114,7 @@ Documentation lives under [`docs/`](docs/README.md):
 │   └── log.py            # DecisionTrace renderer
 ├── config/
 │   └── settings.py       # framework defaults
-├── tests/                # unit tests (197 tests)
+├── tests/                # unit tests (218 tests)
 └── ANYA_FOUNDATION.md    # design specification and rationale
 ```
 
@@ -157,10 +158,15 @@ Documentation lives under [`docs/`](docs/README.md):
 - **Inductive generalisation** (branch `inductive_generalisation`) —
   `core/generalize.py` adds multi-example Least General Generalisation (LGG)
   with negative example refinement, structural alignment across instances, and
-  compiled executable predicates for runtime matching. Demos under `demos/`:
-  `full_inductive_demo.py`, `n_layer_deduction.py`,
-  `concept_interaction.py`, `multi_object_deduction.py`,
-  `runtime_induction_demo.py`, `terrain_concept_demo.py`.
+  compiled executable predicates for runtime matching. Runtime induction during
+  agent interaction is opt-in (`EngineConfig.enable_inductive_generalisation`),
+  bounded by `max_induction_layers` and `induction_budget_ms`; unruled induced
+  concepts are logged as `unruled_concept` discrepancies and never acted upon.
+  Demos under `demos/`: `full_inductive_demo.py`,
+  `inductive_generalization_demo.py`, `simple_induction_demo.py`,
+  `n_layer_deduction.py`, `multi_object_deduction.py`,
+  `concept_interaction.py`, `runtime_induction_demo.py`, `show_deduction.py`,
+  `terrain_concept_demo.py`.
 
 **Deliberately excluded by design:** neural networks, LLMs, embeddings,
 gradient training, minimax/alpha-beta, transposition tables, iterative
@@ -216,4 +222,4 @@ See [`docs/09_quick_start.md`](docs/09_quick_start.md) for running `ThoughtEngin
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 197 tests pass on `master`.
+All 218 tests pass on `inductive_generalisation` (197 on `master`).
