@@ -28,8 +28,9 @@ problem area.
 
 No packages to install for the core engine, domain models, terrain demo, or
 corridor pipeline demo — ANYA uses only the Python standard library. (The
-optional GUI visualizers, such as `visualize_maze.py` and
-`visualize_corridor.py`, require `pygame` and `PySide6`.)
+optional GUI visualizers, such as `visualize_maze.py`,
+`visualize_corridor.py`, and `visualize_av_deduction.py`, require `pygame`
+and `PySide6`.)
 
 ---
 
@@ -178,6 +179,14 @@ unknown objects):
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_corridor.py --scenario intersection
+```
+
+AV deductive reasoning visualizer (intersection scene with live concept
+chain evaluation — APPROACHES ∧ BLOCKS → STOPS_AT — decision trace,
+candidates panel, and per-tick deduction overlay):
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_av_deduction.py
 ```
 
 Maze visualizer:

@@ -48,7 +48,10 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSlider,
+    QTabWidget,
     QTextEdit,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -489,11 +492,78 @@ class ConceptSceneRenderer:
 # PySide6 window
 # ---------------------------------------------------------------------------
 
+class ConceptLayerTreeBuilder:
+    """Builds a QTreeWidget showing the concept layer hierarchy."""
+
+    @staticmethod
+    def build(tree: QTreeWidget, book: Any, root_name: str) -> None:
+        tree.clear()
+        root_concept = book.concepts.get(root_name)
+        if root_concept is None:
+            return
+        root_item = QTreeWidgetItem([f"{root_concept.name}  [{root_concept.layer}]  {root_concept.status}"])
+        root_item.setToolTip(0, root_concept.human_rule or "(composed)")
+        tree.addTopLevelItem(root_item)
+        ConceptLayerTreeBuilder._populate(tree, root_item, book, root_concept)
+
+    @staticmethod
+    def _populate(tree: QTreeWidget, parent_item: QTreeWidgetItem,
+                  book: Any, concept: Any) -> None:
+        # Show composition bases
+        if concept.composition:
+            bases = concept.composition.get("bases", [])
+            op = concept.composition.get("operator", "AND")
+            comp_item = QTreeWidgetItem([f"composition {op}"])
+            comp_item.setForeground(0, _qcol(COL_COMPOSED))
+            parent_item.addChild(comp_item)
+            role_map = concept.composition.get("parameters", {}).get("role_map", {})
+            for base_name in bases:
+                base = book.concepts.get(base_name)
+                if base is None:
+                    QTreeWidgetItem([f"✗ {base_name}  [missing]"])
+                    continue
+                base_item = QTreeWidgetItem([
+                    f"{base.name}  [{base.layer}]  {base.status}"
+                ])
+                mapping = role_map.get(base.name, role_map.get(base_name, {}))
+                if mapping:
+                    mapping_str = "  {" + ", ".join(
+                        f"{k}←{v}" for k, v in mapping.items()
+                    ) + "}"
+                    map_item = QTreeWidgetItem([mapping_str])
+                    map_item.setForeground(0, _qcol(COL_HUD_DIM))
+                    base_item.addChild(map_item)
+                parent_item.addChild(base_item)
+                ConceptLayerTreeBuilder._populate(tree, base_item, book, base)
+            return
+
+        # Show parent chain for deduced layers
+        if concept.parent_concept:
+            parent = book.concepts.get(concept.parent_concept)
+            if parent:
+                parent_item_text = (
+                    f"parent: {parent.name}  [{parent.layer}]  {parent.status}"
+                )
+                parent_item = QTreeWidgetItem([parent_item_text])
+                parent_item.setForeground(0, _qcol(COL_DEDUCED))
+                parent_item.addChild(parent_item)
+                if parent.parent_concept:
+                    ConceptLayerTreeBuilder._populate(
+                        tree, parent_item, book, parent
+                    )
+
+
+def _qcol(colour: tuple) -> object:
+    """Convert an RGB tuple to a QColor-compatible object."""
+    from PySide6.QtGui import QColor
+    return QColor(*colour[:3])
+
+
 class DeductiveIntersectionVisualizer(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("ANYA — Deductive Intersection Concept Visualiser")
-        self.setMinimumSize(CANVAS_W + HUD_W, SCENE_H + 20)
+        self.setMinimumSize(CANVAS_W + HUD_W + 60, SCENE_H + 20)
 
         self.data = ConceptPipelineResult()
         self.show_negative = False
@@ -525,7 +595,7 @@ class DeductiveIntersectionVisualizer(QWidget):
         canvas_layout.addWidget(self.lbl_canvas)
         main.addWidget(canvas_frame, stretch=3)
 
-        # -- Right panel --
+        # -- Right panel with tabs --
         panel = QFrame()
         panel.setStyleSheet(
             f"background-color: rgb{COL_PANEL_BG}; "
@@ -533,7 +603,9 @@ class DeductiveIntersectionVisualizer(QWidget):
         )
         panel_layout = QVBoxLayout(panel)
         panel_layout.setSpacing(6)
+        panel_layout.setContentsMargins(6, 6, 6, 6)
 
+        # Header
         title = QLabel("Deductive Intersection")
         title.setStyleSheet(
             "color: #e0e3f5; font-size: 16px; font-weight: bold;"
@@ -548,25 +620,27 @@ class DeductiveIntersectionVisualizer(QWidget):
         subtitle.setWordWrap(True)
         panel_layout.addWidget(subtitle)
 
-        # Toggle
+        # Controls row
+        ctrl_row = QHBoxLayout()
         self.btn_toggle = QPushButton("Switch to Negative Case")
         self.btn_toggle.setStyleSheet(
             "background-color: #64aaff; color: #0e161b; "
-            "font-weight: bold; padding: 6px; border-radius: 4px;"
+            "font-weight: bold; padding: 4px 8px; border-radius: 4px;"
         )
         self.btn_toggle.clicked.connect(self._toggle_case)
-        panel_layout.addWidget(self.btn_toggle)
+        ctrl_row.addWidget(self.btn_toggle)
 
-        # Auto-animate
-        self.chk_animate = QCheckBox("Auto-animate (2 fps)")
+        self.chk_animate = QCheckBox("Animate")
         self.chk_animate.setStyleSheet("color: #e0e3f5; font-size: 12px;")
         self.chk_animate.stateChanged.connect(self._on_animate_changed)
-        panel_layout.addWidget(self.chk_animate)
+        ctrl_row.addWidget(self.chk_animate)
+        panel_layout.addLayout(ctrl_row)
 
         # Speed slider for car position
         speed_row = QHBoxLayout()
-        speed_row.addWidget(QLabel("Car x:"))
-        speed_row.setStyleSheet("color: #e0e3f5; font-size: 11px;")
+        lbl_car_x = QLabel("Car x:")
+        lbl_car_x.setStyleSheet("color: #e0e3f5; font-size: 11px;")
+        speed_row.addWidget(lbl_car_x)
         self.slider_car_x = QSlider(Qt.Orientation.Horizontal)
         self.slider_car_x.setMinimum(-50)
         self.slider_car_x.setMaximum(55)
@@ -575,32 +649,59 @@ class DeductiveIntersectionVisualizer(QWidget):
         speed_row.addWidget(self.slider_car_x)
         panel_layout.addLayout(speed_row)
 
-        # -- HUD text --
-        hud_frame = QFrame()
-        hud_frame.setStyleSheet(
-            "border: 1px solid #30323c; border-radius: 4px;"
+        # -- Tab widget --
+        self.tabs = QTabWidget()
+        self.tabs.setStyleSheet(
+            "QTabWidget::pane { border: 1px solid #30323c; border-radius: 4px; "
+            "background: #0e161b; }"
+            "QTabBar::tab { background: #1a1e30; color: #aab; "
+            "padding: 4px 10px; border: 1px solid #30323c; "
+            "border-bottom: none; border-radius: 4px 4px 0 0; }"
+            "QTabBar::tab:selected { background: #0e161b; color: #64aaff; }"
         )
-        hud_layout = QVBoxLayout(hud_frame)
-        hud_layout.setSpacing(4)
 
-        hud_title = QLabel("Concept Evaluation")
-        hud_title.setStyleSheet(
-            "color: #64aaff; font-size: 13px; font-weight: bold;"
-        )
-        hud_layout.addWidget(hud_title)
-
+        # Tab 1: Concept Evaluation HUD
+        hud_tab = QWidget()
+        hud_layout = QVBoxLayout(hud_tab)
+        hud_layout.setContentsMargins(4, 4, 4, 4)
         self.txt_hud = QTextEdit()
         self.txt_hud.setReadOnly(True)
-        self.txt_hud.setMinimumHeight(220)
+        self.txt_hud.setMinimumHeight(240)
         self.txt_hud.setStyleSheet(
             "background-color: #0e161b; color: #e0e3f5; "
             "border: none; font-family: monospace; font-size: 12px;"
         )
         hud_layout.addWidget(self.txt_hud)
-        panel_layout.addWidget(hud_frame)
+        self.tabs.addTab(hud_tab, "Evaluation")
 
-        panel_layout.addStretch()
+        # Tab 2: Concept Layer Tree
+        tree_tab = QWidget()
+        tree_layout = QVBoxLayout(tree_tab)
+        tree_layout.setContentsMargins(4, 4, 4, 4)
+        self.tree_concepts = QTreeWidget()
+        self.tree_concepts.setHeaderLabel("Concept Layer Hierarchy")
+        self.tree_concepts.setStyleSheet(
+            "background-color: #0e161b; color: #e0e3f5; "
+            "border: none; font-family: monospace; font-size: 12px;"
+        )
+        tree_layout.addWidget(self.tree_concepts)
+        self.tabs.addTab(tree_tab, "Layer Tree")
 
+        # Tab 3: Predicate Trace
+        trace_tab = QWidget()
+        trace_layout = QVBoxLayout(trace_tab)
+        trace_layout.setContentsMargins(4, 4, 4, 4)
+        self.txt_predicate_trace = QTextEdit()
+        self.txt_predicate_trace.setReadOnly(True)
+        self.txt_predicate_trace.setMinimumHeight(240)
+        self.txt_predicate_trace.setStyleSheet(
+            "background-color: #0e161b; color: #e0e3f5; "
+            "border: none; font-family: monospace; font-size: 12px;"
+        )
+        trace_layout.addWidget(self.txt_predicate_trace)
+        self.tabs.addTab(trace_tab, "Predicate Trace")
+
+        panel_layout.addWidget(self.tabs, stretch=1)
         main.addWidget(panel, stretch=2)
 
         # Timer for animation
@@ -614,6 +715,79 @@ class DeductiveIntersectionVisualizer(QWidget):
         raw = self.surface.get_buffer().raw
         image = QImage(raw, CANVAS_W, SCENE_H, QImage.Format.Format_RGBA8888)
         self.lbl_canvas.setPixmap(QPixmap.fromImage(image))
+
+    def _build_predicate_trace(self) -> str:
+        """Build a detailed predicate-level evaluation trace."""
+        d = self.data
+        lines = ["── Predicate Evaluation ──", ""]
+
+        for concept_name in ["STOPS_AT", "APPROACHES::L1", "BLOCKS::L1"]:
+            concept = d.book.concepts.get(concept_name)
+            if concept is None:
+                continue
+            lines.append(f"▸ {concept_name}  [{concept.layer}]")
+
+            if concept.composition:
+                op = concept.composition.get("operator", "AND")
+                bases = concept.composition.get("bases", [])
+                lines.append(f"  Composition: {op}  bases={bases}")
+                role_map = concept.composition.get(
+                    "parameters", {}
+                ).get("role_map", {})
+                for base_name in bases:
+                    mapping = role_map.get(base_name, {})
+                    if mapping:
+                        lines.append(f"    {base_name} role_map: {mapping}")
+                lines.append("")
+
+            spec = concept.recognizer_spec
+            if spec and isinstance(spec, dict) and "roles" in spec:
+                bound = d.neg_bound if self.show_negative else d.pos_bound
+                from core.generalize import match_concept_against_objects
+                try:
+                    matched = match_concept_against_objects(spec, bound, book=d.book)
+                except Exception:
+                    matched = False
+                # Show each predicate
+                for pred in spec.get("when", []):
+                    op = pred.get("op", "?")
+                    args = pred.get("args", [])
+                    try:
+                        from core.generalize import match_concept_against_objects as mcao
+                        ok = mcao({"op": "rule", "roles": spec.get("roles", []),
+                                    "when": [pred], "must_not": [],
+                                    "properties": {}, "actions": [], "threshold": 0.3},
+                                   bound, book=d.book) if spec.get("roles") else True
+                    except Exception:
+                        ok = False
+                    icon = "✓" if ok else "✗"
+                    lines.append(f"  {icon} {op}({', '.join(str(a) for a in args)})")
+                for pred in spec.get("must_not", []):
+                    op = pred.get("op", "?")
+                    args = pred.get("args", [])
+                    lines.append(f"  ⊘ must_not: {op}({', '.join(str(a) for a in args)})")
+                lines.append(f"  ── result: {'✓ MATCH' if matched else '✗ NO MATCH'}")
+                lines.append("")
+
+            if concept.human_rule:
+                lines.append(f"  Rule: {concept.human_rule.replace(chr(10), ' | ')}")
+                lines.append("")
+
+        # Show relation evaluation
+        lines.append("── Relation Checks ──")
+        bound = d.neg_bound if self.show_negative else d.pos_bound
+        for role, obj in bound.items():
+            for rel, targets in (obj.relations or {}).items():
+                if isinstance(targets, (list, tuple)):
+                    for t in targets:
+                        lines.append(f"  {role}.{rel} → {t}  ✓")
+                else:
+                    lines.append(f"  {role}.{rel} → {targets}  ✓")
+            if not obj.relations:
+                lines.append(f"  {role} has no relations  ✗")
+        lines.append("")
+
+        return "\n".join(lines)
 
     def _update_hud(self) -> None:
         d = self.data
@@ -664,7 +838,25 @@ class DeductiveIntersectionVisualizer(QWidget):
                 lines.append("  BLOCKS::L1 failed: pedestrian has no 'blocks' relation")
             lines.append("  Composition AND → STOPS_AT not satisfied")
 
+        # Composition details
+        lines.append("")
+        lines.append("Composition rule:")
+        lines.append("  STOPS_AT(obj_1, obj_2, obj_3) :=")
+        lines.append("    APPROACHES(obj_1, obj_2) ∧ BLOCKS(obj_3, obj_2)")
+        lines.append("  Role map:")
+        for base_name, mapping in d.composed.composition.get(
+            "parameters", {}
+        ).get("role_map", {}).items():
+            lines.append(f"    {base_name}: {mapping}")
+
         self.txt_hud.setPlainText("\n".join(lines))
+
+        # Update concept tree
+        ConceptLayerTreeBuilder.build(self.tree_concepts, d.book, "STOPS_AT")
+        self.tree_concepts.expandAll()
+
+        # Update predicate trace
+        self.txt_predicate_trace.setPlainText(self._build_predicate_trace())
 
     def _toggle_case(self) -> None:
         self.show_negative = not self.show_negative

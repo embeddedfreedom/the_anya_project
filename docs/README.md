@@ -34,6 +34,7 @@ the actual code.
 | `13_performance.md` | Cost model, tuning knobs, scaling recommendations | Performance |
 | `14_diagrams.md` | ASCII architecture, data flow, and decision-cycle diagrams | Visual reference |
 | `17_corridor_demo.md` | Corridor pipeline walkthrough: world building, loop, scenarios, visualiser, tests | Integration example |
+| `18_av_deduction_demo.md` | AV deductive reasoning visualiser walkthrough: concept chain, scene, UI, tick loop | Integration example |
 
 ## Domain locations on `master`
 
@@ -53,8 +54,13 @@ the actual code.
   - `demos/terrain_concept_demo.py` — terrain object categories via one-shot teaching and induction
 - **Corridor pipeline** (`17_corridor_demo.md`) documents the scenario
   presets and world building in `demos/corridor_pipeline_demo.py`, the
-  scenario-selectable `demos/visualize_corridor.py`, and
+  scenario-selectable `demos/visualize_corridor.py`, the AV deductive
+  reasoning visualiser `demos/visualize_av_deduction.py`, and
   `tests/test_e2e_pipeline.py`.
+- **AV deductive reasoning** (`18_av_deduction_demo.md`) documents the
+  AV corridor deductive reasoning visualiser in
+  `demos/visualize_av_deduction.py`, the concept chain evaluation via
+  `core/generalize.py`, and the scene/UI architecture.
 
 ## Testing
 

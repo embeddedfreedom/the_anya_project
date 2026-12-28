@@ -10,6 +10,7 @@ A complete walkthrough of the corridor end-to-end pipeline fixture:
 - `demos/corridor_pipeline_demo.py` — headless simulation, world building,
   and scenario presets.
 - `demos/visualize_corridor.py` — optional PySide6 + pygame visualiser.
+- `demos/visualize_av_deduction.py` — optional AV corridor + deductive reasoning visualiser.
 - `tests/test_e2e_pipeline.py` — integration tests for the caller loop.
 
 **Maturity:** this is a **teaching and integration fixture**, not a fifth
@@ -32,6 +33,9 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/corridor_pipeline_demo.py -
 
 # Optional visualiser (requires pygame and PySide6)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_corridor.py --scenario intersection
+
+# Optional AV deductive reasoning visualiser (requires pygame and PySide6)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_av_deduction.py
 
 # Integration tests
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.test_e2e_pipeline -v
@@ -716,7 +720,9 @@ overtaking 220, unavoidable 10; `DEFAULT_MAX_TICKS = 400`.
 - **Rule-based fixture, not inductive teaching.** The corridor scenarios use
   coded domain constraints and policies, not `core/generalize.py`. For
   inductive concept layers and shared-intersection composition, run
-  `demos/concept_interaction.py` (see `docs/03_core_reference.md`).
+  `demos/concept_interaction.py` (see `docs/03_core_reference.md`) or the
+  AV deduction visualiser `demos/visualize_av_deduction.py` (see
+  `docs/18_av_deduction_demo.md`).
 - **Red-light runner caveat.** The shipped intersection preset is ego green +
   cross red; it does not exercise ego red + runner. The existing red-light
   check is distance-to-signal based and does not cover the roadside

@@ -1302,6 +1302,12 @@ global bound-object names (`{base_name: {base_role: bound_role}}`), so base
 concepts created on different local templates can share objects. An unruled
 root evaluates to `False`; an unruled ancestor inside a chain is neutral.
 
+> **Live demo:** `demos/visualize_av_deduction.py` (see
+> `docs/18_av_deduction_demo.md`) evaluates `APPROACHES ∧ BLOCKS → STOPS_AT`
+> on every tick of an AV corridor scene, displaying per-concept match status
+> and the chain trace in a PySide6 + pygame visualiser. This is the same
+> `evaluate_concept_chain()` call — the visualiser just wraps it in a live UI.
+
 **`log_unruled_concept(memory, concept, domain, decision_trace_id=None,
 objects_involved=None, reason="concept has no executable rule",
 episode_id=None)`** — logs a concept with no executable rule (`human_rule`

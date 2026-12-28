@@ -61,6 +61,7 @@ Documentation lives under [`docs/`](docs/README.md):
 - [`docs/13_performance.md`](docs/13_performance.md) — cost model, tuning, scaling
 - [`docs/14_diagrams.md`](docs/14_diagrams.md) — architecture and data-flow diagrams
 - [`docs/17_corridor_demo.md`](docs/17_corridor_demo.md) — corridor end-to-end pipeline walkthrough, world building, and scenario extension guide
+- [`docs/18_av_deduction_demo.md`](docs/18_av_deduction_demo.md) — AV corridor deductive reasoning visualiser walkthrough, concept chain evaluation, and scene architecture
 
 ## Principles
 
@@ -108,6 +109,8 @@ Documentation lives under [`docs/`](docs/README.md):
 ├── demos/
 │   ├── corridor_pipeline_demo.py  # scenario presets; runs to destination (headless)
 │   ├── visualize_corridor.py      # optional PySide6 + pygame corridor visualiser
+│   ├── visualize_av_deduction.py  # optional AV corridor + deductive concept chain visualiser
+│   ├── visualize_concept_interaction.py  # optional composition reasoning visualiser
 │   └── terrain_bucket_demo.py     # Unknown Bucket + one-shot teaching demo
 ├── docs/                 # documentation (see list above)
 ├── trace/
@@ -153,6 +156,13 @@ Documentation lives under [`docs/`](docs/README.md):
   [`docs/17_corridor_demo.md`](docs/17_corridor_demo.md) for the full
   walkthrough, world-building details, and how to add scenarios.
   **Teaching fixture, not a reference domain.**
+- **AV corridor deductive reasoning visualiser** — `demos/visualize_av_deduction.py`:
+  optional PySide6 + pygame desktop visualiser that merges the corridor
+  intersection scene (road, vehicles, signals, pedestrians) with live
+  deductive concept-chain evaluation (`APPROACHES ∧ BLOCKS → STOPS_AT`).
+  Side-panel tabs show the Thought Engine's decision trace, candidate
+  evaluations, and concept-chain status per tick. Requires `pygame` and
+  `PySide6`. **Teaching visualiser, not a reference domain.**
 - **Reference profiles** — AV (`domains/av/`), tic-tac-toe (`domains/tictactoe/`): lightweight stubs with reader, objects, actions, constraints, modes, fail-safe, and `DomainProfile`. AV includes working collision avoidance, speed limit, traffic light, and comfort constraints. Minimal compared to the full showcases (`chess`, `maze`). Tic-tac-toe has a walkthrough in `docs/15_ttt_example.md`.
   **Reference implementations — demonstrate domain-neutrality, not production systems.**
 - **Inductive generalisation** (branch `inductive_generalisation`) —

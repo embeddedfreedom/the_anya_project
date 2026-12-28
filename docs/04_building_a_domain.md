@@ -651,7 +651,9 @@ fail-safe). Reachable presets run until the ego reaches its destination
 (x=80m) rather than stopping at a fixed tick count; otherwise the scenario
 ends on fail-safe or the safety tick cap. See
 `demos/visualize_corridor.py` for a live PySide6 + pygame view with a scenario
-selector, and `tests/test_e2e_pipeline.py` for the integration assertions.
+selector, and `demos/visualize_av_deduction.py` for a live AV intersection
+scene with deductive concept chain evaluation (APPROACHES ∧ BLOCKS → STOPS_AT).
+See `tests/test_e2e_pipeline.py` for the integration assertions.
 For the complete world-building walkthrough, tick-by-tick loop, scenario
 timeline, visualiser mapping, and extension guide, see
 [`17_corridor_demo.md`](17_corridor_demo.md).

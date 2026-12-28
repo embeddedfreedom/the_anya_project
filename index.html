@@ -419,6 +419,59 @@ Summary (intersection)
         </section>
 
         <section class="glass-card">
+            <h2 class="section-title">Deductive concept chain reasoning</h2>
+            <p>
+                ANYA composes taught and deduced concepts into higher-level rules through a shared-object
+                binding mechanism. The <code>evaluate_concept_chain()</code> function in
+                <code>core/generalize.py</code> walks concept layers — human rule, deduced predicate,
+                composed AND/OR chains — and returns a match verdict with a trace of which layers fired.
+            </p>
+            <p>
+                The AV corridor deductive reasoning visualiser (<code>demos/visualize_av_deduction.py</code>)
+                demonstrates this live: as an ego vehicle approaches an intersection, the visualiser evaluates
+                <code>APPROACHES(ego, intersection) ∧ BLOCKS(pedestrian, intersection) → STOPS_AT(ego, intersection, pedestrian)</code>
+                on every tick, overlaying the match result on the road scene and showing the per-concept status
+                in a side panel.
+            </p>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Concept</th><th>Layer</th><th>Role</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><code>APPROACHES</code></td>
+                            <td>human / deduced</td>
+                            <td>Recognises that a moving rigid body is heading toward a second object (shared intersection)</td>
+                        </tr>
+                        <tr>
+                            <td><code>BLOCKS</code></td>
+                            <td>human / deduced</td>
+                            <td>Recognises that a third object (pedestrian or vehicle) blocks access to the intersection</td>
+                        </tr>
+                        <tr>
+                            <td><code>STOPS_AT</code></td>
+                            <td>composed (AND)</td>
+                            <td>Composed from APPROACHES(obj1, obj2) ∧ BLOCKS(obj3, obj2) — requires a shared <code>obj_2</code></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="media-placeholder" id="deduction-recording-placeholder" role="note" aria-label="AV deduction visualiser screen recording">
+                <div style="display: flex; align-items: center; justify-content: center; height: 100%; color: #64748b; font-style: italic;">
+                    🎥 AV deduction visualiser recording placeholder — intersection scene with concept chain overlay.
+                </div>
+                <p class="output-note">
+                    AV corridor deductive reasoning visualiser — intersection scene with live concept chain
+                    (APPROACHES ∧ BLOCKS → STOPS_AT) evaluation, Thought Engine trace, and candidate panel.
+                    Requires <code>pygame</code> and <code>PySide6</code>. See the
+                    <a href="https://github.com/embeddedfreedom/the_anya_project/blob/master/docs/18_av_deduction_demo.md" target="_blank" rel="noopener noreferrer">full walkthrough</a>
+                    for the architecture, scene layout, tick loop, and extension guide.
+                </p>
+            </div>
+        </section>
+
+        <section class="glass-card">
             <h2 class="section-title">Spatial reasoning scope</h2>
             <p>
                 Spatial reasoning in ANYA is concrete and domain-local. Spatial state lives in
@@ -476,7 +529,16 @@ Summary (intersection)
                     <p>Full pipeline loop live: scenario selector, tracked ids, Object Book labels, signals, stop zones, lane changes, collision risk, fail-safe, and DecisionTrace HUD.</p>
                     <code>demos/visualize_corridor.py</code>
                 </div>
+                <div class="domain-card">
+                    <span class="tag">deductive reasoning</span>
+                    <h3>AV Deduction Visualiser</h3>
+                    <p>Intersection scene with live concept chain evaluation (APPROACHES ∧ BLOCKS → STOPS_AT), Thought Engine decision trace, candidates panel, and per-tick deduction overlay.</p>
+                    <code>demos/visualize_av_deduction.py</code>
+                </div>
             </div>
+            <p class="output-note" style="margin-top: 16px;">
+                <strong>Note:</strong> Visualisers under <code>domains/&lt;name&gt;/visualiser/</code> are per-domain profile visualisers that display the engine's decisions for a single <code>decide()</code> call. Visualisers under <code>demos/</code> are standalone pipeline or teaching demos that run a full multi-tick loop with their own world setup and side panels. An AV name appears in both categories because the domain-level visualiser (<code>domains/av/visualiser/visualize_av.py</code>) shows one decision in the reference AV profile, while the demo-level visualiser (<code>demos/visualize_av_deduction.py</code>) runs a full corridor scene with live deductive concept chain evaluation &mdash; they are different tools.
+            </p>
             <p>Visualisers are optional and require <code>PySide6</code> and <code>pygame</code>. The core, domains, and headless corridor scenarios run on the standard library alone.</p>
         </section>
 
@@ -493,6 +555,9 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/corridor_pipeline_demo.py -
 
 # Optional corridor visualiser (requires pygame + PySide6)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_corridor.py --scenario intersection
+
+# Optional AV deductive reasoning visualiser (requires pygame + PySide6)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_av_deduction.py
 
 # Full unit test suite (186 tests)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t . -q</code></pre>
