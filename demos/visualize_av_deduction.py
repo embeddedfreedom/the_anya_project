@@ -199,7 +199,7 @@ class DeductionPipeline:
             source="composed", class_type="object", supertype="rigid_body",
             subtypes=["car", "intersection", "pedestrian"],
             object_slots=3, temporal_horizon=3,
-            generalized_from=["car_teach", "ped_teach", "inter_teach"],
+            generalized_from=["car_teach", "ped_teach", "intersection_teach"],
             proposed_by="composition", layer_index=0,
             parent_concept=None,
             concept_chain=[self.approach_deduced.name,
@@ -1020,7 +1020,7 @@ class AVDeductionVisualizer(QMainWindow):
                     "parameters", {}
                 ).get("role_map", {})
                 for base_name, mapping in role_map.items():
-                    if base_name == cname or cname.startswith(base_name):
+                    if base_name == cname:
                         remapped: dict[str, Object] = {}
                         for base_role, global_role in mapping.items():
                             if global_role in bound:
@@ -1135,7 +1135,9 @@ class AVDeductionVisualizer(QMainWindow):
             budget = trace.get("budget", {})
             dec_lines.append(f"  elapsed: {budget.get('elapsed_ms', 0):.2f}ms")
             limit_ms = budget.get('limit_ms')
-            dec_lines.append(f"  limit:   {limit_ms if limit_ms is not None else 'n/a'}ms")
+            dec_lines.append(
+                f"  limit:   {f'{limit_ms}ms' if limit_ms is not None else 'n/a'}"
+            )
             dec_lines.append(f"  exhausted: {trace.get('budget_exhausted')}")
             dec_lines.append("")
             dec_lines.append("Reason:")
@@ -1196,13 +1198,46 @@ class AVDeductionVisualizer(QMainWindow):
                         if concept and concept.recognizer_spec:
                             spec = concept.recognizer_spec
                             roles = spec.get("roles", [])
-                            checks = []
+                            # Remap bound via STOPS_AT's role_map
+                            cb = self.deduction_bound
+                            stops_at = self.deduction.book.concepts.get("STOPS_AT")
+                            if stops_at and stops_at.composition:
+                                role_map = stops_at.composition.get(
+                                    "parameters", {}
+                                ).get("role_map", {})
+                                for base_name, mapping in role_map.items():
+                                    if base_name == cname:
+                                        remapped: dict[str, Object] = {}
+                                        for base_role, global_role in mapping.items():
+                                            if global_role in cb:
+                                                remapped[str(base_role)] = cb[global_role]
+                                        if remapped:
+                                            cb = remapped
+                                        break
+                            # Check each predicate individually, show only the first failure
                             for pred in spec.get("when", []):
-                                checks.append(f"{pred.get('op', '?')}")
-                            concept_lines.append(
-                                f"  {cname}: predicates {', '.join(checks)} "
-                                f"failed on roles {roles}"
-                            )
+                                single_spec = {
+                                    "op": "rule", "roles": roles,
+                                    "when": [pred], "must_not": [],
+                                    "properties": {}, "actions": [],
+                                    "threshold": 0.3,
+                                }
+                                try:
+                                    pred_ok = match_concept_against_objects(
+                                        single_spec, cb, book=self.deduction.book,
+                                    )
+                                except Exception:
+                                    pred_ok = False
+                                if not pred_ok:
+                                    op = pred.get("op", "?")
+                                    args = pred.get("args", [])
+                                    concept_lines.append(
+                                        f"  {cname}: {op}({', '.join(str(a) for a in args)}) "
+                                        f"failed on roles {roles}"
+                                    )
+                                    break
+                            else:
+                                concept_lines.append(f"  {cname}: recognizer failed on roles {roles}")
                         else:
                             concept_lines.append(f"  {cname}: no match")
                         break

@@ -754,7 +754,7 @@ class DeductiveIntersectionVisualizer(QWidget):
                 ).get("role_map", {})
                 bound = {}
                 for base_name, mapping in role_map.items():
-                    if base_name in concept.name or concept.name in base_name:
+                    if base_name == concept.name:
                         for base_role, global_role in mapping.items():
                             if global_role in raw_bound:
                                 bound[str(base_role)] = raw_bound[global_role]
