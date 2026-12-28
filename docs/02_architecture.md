@@ -2050,6 +2050,11 @@ inside a chain is neutral.
 > the chain trace, and the Thought Engine decision trace in a PySide6 + pygame
 > visualiser. This is the same `evaluate_concept_chain()` call wrapped in a
 > live UI.
+>
+> **⚠️ Note:** Concept chain evaluation results are displayed for visualisation
+> but are **not used by the Thought Engine** to select actions. The engine
+> decides independently via constraints, goals, and cost weights. Deduction
+> verdicts are a semantic overlay for explainability, not a decision input.
 
 The `DecisionTrace` gains an `induction` summary field:
 `enabled`, `inductions_done`, `max_layers`, `budget_ms`, `elapsed_ms`,

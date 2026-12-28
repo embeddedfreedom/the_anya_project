@@ -17,6 +17,15 @@ generalisation system's concept chain evaluation can be displayed side by
 side in a single live desktop window. The AV intersection scene is a minimal
 corridor-like setup — not autonomous-driving software.
 
+> **⚠️ Important:** Deductive concept chain evaluation (`evaluate_concept_chain()`)
+> is for **visualisation and debugging only**. Its results are displayed in the
+> HUD (per-concept ✓/✗ indicators and the "Why no match" detail) but are **NOT
+> used by the Thought Engine** to influence candidate selection, costs, or
+> feasibility. The engine selects actions based on geometric constraints,
+> goals, and cost weights — independent of deduction verdicts. This separation
+> is intentional: deduction provides a semantic overlay for explainability
+> without coupling concept evaluation to decision-making.
+
 To run:
 
 ```bash

@@ -163,6 +163,8 @@ Documentation lives under [`docs/`](docs/README.md):
   Side-panel tabs show the Thought Engine's decision trace, candidate
   evaluations, and concept-chain status per tick. Requires `pygame` and
   `PySide6`. **Teaching visualiser, not a reference domain.**
+  **Deduction verdicts are for display only — the Thought Engine does not use
+  them to select actions.**
 - **Reference profiles** — AV (`domains/av/`), tic-tac-toe (`domains/tictactoe/`): lightweight stubs with reader, objects, actions, constraints, modes, fail-safe, and `DomainProfile`. AV includes working collision avoidance, speed limit, traffic light, and comfort constraints. Minimal compared to the full showcases (`chess`, `maze`). Tic-tac-toe has a walkthrough in `docs/15_ttt_example.md`.
   **Reference implementations — demonstrate domain-neutrality, not production systems.**
 - **Inductive generalisation** (branch `inductive_generalisation`) —

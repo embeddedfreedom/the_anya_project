@@ -19,6 +19,10 @@ intersection, the Thought Engine's decision process (candidates, costs,
 selected action), AND the deductive concept chain evaluation
 (APPROACHES ∧ BLOCKS → STOPS_AT) — all in one live desktop window.
 
+⚠️ Concept chain verdicts are for visualisation and debugging only.
+The Thought Engine does NOT use them to select actions — it decides
+independently via geometric constraints, goals, and cost weights.
+
 Run:
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_av_deduction.py
 """
