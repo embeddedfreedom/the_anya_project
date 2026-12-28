@@ -13,13 +13,13 @@
     <link rel="icon" type="image/png" href="embeddedfreedom.png?v=1">
     <link rel="apple-touch-icon" href="embeddedfreedom.png?v=1">
     <title>ANYA — Classical Symbolic Agent Showcase — Embedded Freedom</title>
-    <meta name="description" content="ANYA is a deterministic, classical-symbolic agent showcase: five core blocks, explicit Thought Copy projection, explainable DecisionTrace, one-shot teaching, reference domains for chess, maze, autonomous vehicles, and tic-tac-toe, and a corridor end-to-end pipeline fixture.">
+    <meta name="description" content="ANYA is a deterministic, classical-symbolic agent showcase: five core blocks, explicit Thought Copy projection, explainable DecisionTrace, one-shot teaching, inductive generalisation and deductive concept chain evaluation, reference domains for chess, maze, autonomous vehicles, and tic-tac-toe, and a corridor end-to-end pipeline fixture.">
     <meta name="author" content="Embedded Freedom">
     <link rel="canonical" href="https://anya.embeddedfreedom.dev/">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://anya.embeddedfreedom.dev/">
     <meta property="og:title" content="ANYA — Classical Symbolic Agent Showcase">
-    <meta property="og:description" content="A deterministic, explainable classical-symbolic agent showcase with five core blocks, four reference domains, and a corridor end-to-end pipeline fixture.">
+    <meta property="og:description" content="A deterministic, explainable classical-symbolic agent showcase with five core blocks, four reference domains, inductive generalisation and deductive concept chain evaluation, and a corridor end-to-end pipeline fixture.">
     <link rel="stylesheet" href="anya.css">
 </head>
 <body>
@@ -87,7 +87,7 @@
                 <li><strong>Object Book</strong> — classical concept matching with explicit <code>MATCH</code>, <code>UNKNOWN</code>, and <code>DISPUTED</code> outcomes.</li>
                 <li><strong>Thought Copy</strong> — clones the world and projects candidate actions forward; reality is never mutated before commit.</li>
                 <li><strong>Thought Engine</strong> — evaluates goals, constraints, modes, and multi-agent projections (<code>active_agent_ids()</code> / <code>predict_agent_action()</code> hooks), then selects an action, switches mode, or invokes fail-safe.</li>
-                <li><strong>Memory &amp; Teaching</strong> — episodes, one-shot rule teaching, Unknown Bucket clustering, and an append-only discrepancy log for human review.</li>
+                <li><strong>Memory &amp; Teaching</strong> — episodes, one-shot rule teaching (<code>teach_instance</code>), inductive generalisation (multi-example LGG with negative refinement), deductive concept chain evaluation (<code>evaluate_concept_chain</code>), Unknown Bucket clustering, and an append-only discrepancy log for human review.</li>
             </ol>
         </section>
 
@@ -275,7 +275,7 @@ Final mode: normal</code></pre>
                 <div class="domain-card domain-card--wide">
                     <span class="tag">teaching demo</span>
                     <h3>Terrain</h3>
-                    <p>Static contour-shape recognition (not spatial reasoning): classical shape signatures, Unknown Bucket clustering, and one-shot human teaching (<code>demos/terrain_bucket_demo.py</code>). One mountain example becomes a reusable concept.</p>
+                    <p>Static contour-shape recognition (not spatial reasoning): classical shape signatures, Unknown Bucket clustering, and one-shot human teaching (<code>demos/terrain_bucket_demo.py</code>). One mountain example becomes a reusable concept. See also the <a href="#deduction-section">deductive concept chain</a> visualiser for multi-concept composition.</p>
                     <pre class="domain-output"><code>$ python3 demos/terrain_bucket_demo.py
 Step 1 — Extract classical shape signatures
     mountain   type=mountain aspect=1.286 shape_valid=True
@@ -357,6 +357,8 @@ Step 6 — Generalization: new drawings never seen before
                     Corridor visualiser screen recording — intersection red-light-runner scenario.
                     Live PySide6 + pygame view: tracked objects, both signals, stop zones,
                     collision-risk rejection, and DecisionTrace HUD.
+                    See also the <a href="#deduction-section">deductive concept chain reasoning</a>
+                    visualiser for live concept composition over the same scene.
                 </p>
             </div>
             <div class="table-wrap">
@@ -419,7 +421,7 @@ Summary (intersection)
             <p class="output-note">Trimmed excerpt from an actual run; signals are static per preset except baseline's tick-40 red→green change.</p>
         </section>
 
-        <section class="glass-card">
+        <section class="glass-card" id="deduction-section">
             <h2 class="section-title">Deductive concept chain reasoning</h2>
             <p>
                 ANYA composes taught and deduced concepts into higher-level rules through a shared-object
@@ -497,6 +499,7 @@ Summary (intersection)
                         <li><strong>Used</strong> — deep-copied world state with time metadata, forward projection of candidate actions, <code>active_agent_ids()</code> / <code>predict_agent_action()</code> hooks, classical contour/movement signature extraction, and <code>Tracker</code> identity persistence in the corridor fixture loop.</li>
                         <li><strong>Present but not wired</strong> — <code>derive_relations()</code> spatial relation predicates and generic kinematic projection helpers remain available but are not called by the engine or reference domains; the corridor fixture supplies caller-loop integration rather than adding core wiring.</li>
                         <li><strong>Not spatial reasoning</strong> — Terrain extracts contour shape signatures for classification and teaching; it does not reason about object relations, navigation, or motion.</li>
+                        <li><strong>Deductive concept chains</strong> — <code>evaluate_concept_chain()</code> in <code>core/generalize.py</code> composes human and deduced concepts via AND/OR with role-map binding, evaluated against the live object bound on every tick of the <a href="#deduction-section">AV deduction visualiser</a>.</li>
                     </ul>
                 </div>
             </div>
