@@ -51,6 +51,46 @@ def make_obj(oid: str, class_name: str, velocity: float = 0.0,
     )
 
 
+# ---------------------------------------------------------------------------
+# ASCII tree renderer for concept layer chains
+# ---------------------------------------------------------------------------
+
+def _render_concept_tree(book: ObjectBook, root_name: str, indent: str = "",
+                         _is_last: bool = True) -> None:
+    """Print an ASCII tree of the concept layer chain rooted at *root_name*."""
+    concept = book.concepts.get(root_name)
+    if concept is None:
+        return
+    layer_tag = concept.layer  # "human" | "deduced" | "composed"
+    status_tag = concept.status  # active | provisional
+    connector = "└── " if _is_last else "├── "
+    print(f"{indent}{connector}{concept.name}  [{layer_tag}]  status={status_tag}")
+
+    # Show composition bases
+    if concept.composition:
+        bases = concept.composition.get("bases", [])
+        child_indent = indent + ("    " if _is_last else "│   ")
+        print(f"{child_indent}├─ composition AND")
+        for i, base in enumerate(bases):
+            child = book.concepts.get(base)
+            if child is None:
+                base_conn = "└── " if i == len(bases) - 1 else "├── "
+                print(f"{child_indent}│   {base_conn}{base}  [missing]")
+                continue
+            is_last_child = i == len(bases) - 1
+            _render_concept_tree(book, base, child_indent + "│   ", is_last_child)
+        return
+
+    # Show parent chain for deduced layers
+    if concept.parent_concept:
+        parent = book.concepts.get(concept.parent_concept)
+        if parent:
+            child_indent = indent + ("    " if _is_last else "│   ")
+            print(f"{child_indent}└─ parent: {parent.name}  [{parent.layer}]")
+            if parent.parent_concept:
+                _render_concept_tree(book, parent.name, child_indent + "  ", True)
+
+
 def main():
     book = ObjectBook()
 
@@ -250,6 +290,15 @@ def main():
     book.promote(composed.name, author="human")
     print(f"  Human review promoted {composed.name}: status={composed.status}")
     assert composed.status == "active"
+    print()
+
+    # ------------------------------------------------------------------
+    # Visualise the concept layer tree.
+    # ------------------------------------------------------------------
+    print("CONCEPT LAYER TREE")
+    print("-" * 60)
+    print()
+    _render_concept_tree(book, "STOPS_AT")
     print()
 
     print("=" * 60)

@@ -1235,6 +1235,32 @@ class CorridorVisualizer(QMainWindow):
             candidate_lines.append(
                 f"Fail-safe: {trace['fail_safe'].get('message', '')}"
             )
+
+        # Show runtime induction trace, if any.
+        induction = trace.get("induction", {})
+        if induction.get("enabled") and induction.get("records"):
+            candidate_lines.append("")
+            candidate_lines.append("─ Induction ─" + "─" * 30)
+            for rec in induction["records"]:
+                candidate_lines.append(
+                    f"  {rec['name']}  "
+                    f"layer={rec['layer_index']}  "
+                    f"status={rec['status']}  "
+                    f"has_rule={rec['has_rule']}"
+                )
+
+        # Show concept chain trace for intersection scenarios.
+        for candidate in trace.get("candidates", []):
+            rej = candidate.get("rejection_reason", "")
+            if "concept" in rej.lower() and "YIELD" in rej:
+                candidate_lines.append("")
+                candidate_lines.append("─ Concept chain ─" + "─" * 28)
+                parts = rej.split(";")
+                for p in parts:
+                    if "concept" in p.lower():
+                        candidate_lines.append(f"  {p.strip()}")
+                break
+
         self.txt_candidates.setPlainText("\n".join(candidate_lines))
 
 
