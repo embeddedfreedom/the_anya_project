@@ -441,6 +441,8 @@ class EngineConfig:
         max_deduction_passes: int = 2,
         max_deduction_layers: int = 3,
         include_provisional_deductions: bool = True,
+        enable_auto_composition: bool = False,
+        max_auto_compositions: int = 8,
     ) -> None:
         self.abandonment_threshold = abandonment_threshold
         self.max_projections = max_projections
@@ -463,6 +465,8 @@ class EngineConfig:
         self.include_provisional_deductions = bool(
             include_provisional_deductions
         )
+        self.enable_auto_composition = bool(enable_auto_composition)
+        self.max_auto_compositions = max(0, int(max_auto_compositions))
 
 
 class ThoughtEngine:
@@ -499,6 +503,7 @@ class ThoughtEngine:
         self._induction_discrepancy_ids: list[str] = []
         self._induction_keys: set[tuple[str, str, str]] = set()
         self._deduction_records: list[dict[str, Any]] = []
+        self._auto_composed_records: list[dict[str, Any]] = []
         self._current_trace_id: str | None = None
         self._current_episode_id: str | None = None
 
@@ -1552,6 +1557,33 @@ class ThoughtEngine:
         if step_deductions:
             step_record["deductions"] = step_deductions
 
+        # Optional auto-composition: propose provisional AND concepts from
+        # co-occurring matches in this step that share an object ID.
+        if (
+            self.config.enable_auto_composition
+            and step_deductions
+            and len(self._auto_composed_records) < self.config.max_auto_compositions
+        ):
+            from core.generalize import compose_concepts_from_matches
+
+            remaining = (
+                self.config.max_auto_compositions
+                - len(self._auto_composed_records)
+            )
+            newly_composed = compose_concepts_from_matches(
+                step_deductions,
+                self.book,
+                max_compositions=remaining,
+            )
+            for comp_rec in newly_composed:
+                comp_entry = dict(comp_rec)
+                comp_entry["step"] = step
+                comp_entry["action_id"] = candidate.action_id
+                self._auto_composed_records.append(comp_entry)
+                step_record.setdefault("auto_composed", []).append(
+                    copy.deepcopy(comp_entry)
+                )
+
     # -- constraint / unknown evaluation ----------------------------------
 
     def _apply_unknown_policy(
@@ -2275,6 +2307,7 @@ class ThoughtEngine:
         self._induction_discrepancy_ids = []
         self._induction_keys = set()
         self._deduction_records = []
+        self._auto_composed_records = []
         decision_timestamp = time.time()
         self._current_goals = list(world.goals)
 
@@ -2856,6 +2889,7 @@ class ThoughtEngine:
                     if rec.get("effect_applied")
                 ),
                 "records": list(self._deduction_records),
+                "auto_composed": list(self._auto_composed_records),
             },
             configuration_hash=configuration_hash,
         )

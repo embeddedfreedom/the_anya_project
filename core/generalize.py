@@ -35,6 +35,7 @@ approves or corrects ANYA's proposed generalisation.
 from __future__ import annotations
 
 import copy
+import re
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -489,6 +490,7 @@ def generalise_from_multiple(
         updated_at=time.time(),
     )
     return concept
+
 
 
 def _lgg_descriptors(
@@ -1558,3 +1560,230 @@ def refine_concept(
             concept.human_rule += f"\n  and context matches {correction}"
 
     return concept
+
+
+# ============================================================================
+# Automatic concept composition from co-occurring shared-object matches
+# ============================================================================
+
+def _strip_layer_suffix(name: str) -> str:
+    return re.sub(r"::L\d+(?:::\d+)?$", "", str(name)) or str(name)
+
+
+def _is_lineage_pair(concept_a: Concept, concept_b: Concept) -> bool:
+    """True when one concept is a direct parent/ancestor of the other."""
+    return (
+        concept_a.parent_concept == concept_b.name
+        or concept_b.parent_concept == concept_a.name
+        or (
+            concept_a.name in (concept_b.concept_chain or [])
+            and concept_a.name != concept_b.name
+        )
+        or (
+            concept_b.name in (concept_a.concept_chain or [])
+            and concept_a.name != concept_b.name
+        )
+    )
+
+
+def _composition_signature(
+    bases: list[str],
+    role_map: dict[str, dict[str, str]],
+) -> tuple[tuple[str, ...], tuple[tuple[str, tuple[tuple[str, str], ...]], ...]]:
+    """Canonical deduplication key for an AND composition."""
+    sorted_bases = tuple(sorted(bases))
+    sorted_map = tuple(
+        (b, tuple(sorted((role_map.get(b) or {}).items())))
+        for b in sorted_bases
+    )
+    return (sorted_bases, sorted_map)
+
+
+def compose_concepts_from_matches(
+    matches: list[dict[str, Any]],
+    book: Any,
+    max_compositions: int = 8,
+    max_slots: int = 6,
+) -> list[dict[str, Any]]:
+    """Auto-propose provisional composed concepts from co-occurring matches.
+
+    Inspects pairs of distinct non-composed concepts that matched in the same
+    thought step and share at least one object ID.  For each new canonical
+    ``(bases, role_map)`` combination, creates a ``status="provisional"``
+    composed ``Concept`` (operator ``"AND"``) in ``book`` with unified global
+    role names (``obj_1``, ``obj_2``, ...).
+
+    Safety & anti-explosion invariants:
+    - Never self-promotes: every proposed concept stays ``provisional`` until
+      a human reviews and promotes it.
+    - Never composes composed concepts, retired concepts, self-pairs, or
+      parent/child lineage pairs.
+    - Deduplicates by canonical ``(bases, role_map)`` and never overwrites an
+      existing concept in ``book`` (chooses ``::2``, ``::3``, ... on name
+      collision).
+    - Bounded by ``max_compositions`` and ``max_slots``.
+
+    Returns a list of summary dicts for newly proposed concepts.
+    """
+    if book is None or not matches or max_compositions <= 0:
+        return []
+    concepts_dict = getattr(book, "concepts", {}) or {}
+    if not concepts_dict:
+        return []
+
+    # Build deduplication set of existing AND compositions in the book.
+    existing_sigs: set[Any] = set()
+    for existing in concepts_dict.values():
+        comp = getattr(existing, "composition", None)
+        if not isinstance(comp, dict):
+            continue
+        if str(comp.get("operator", "AND")).upper() != "AND":
+            continue
+        bases = [str(b) for b in (comp.get("bases") or [])]
+        params = comp.get("parameters") or {}
+        rmap = params.get("role_map") if isinstance(params, dict) else {}
+        if isinstance(rmap, dict) and bases:
+            existing_sigs.add(_composition_signature(bases, rmap))
+
+    # Filter to valid atomic/deduced match entries with non-empty object bindings.
+    eligible: list[tuple[str, Concept, dict[str, str]]] = []
+    for rec in matches:
+        cname = str(rec.get("concept", ""))
+        objs = rec.get("objects")
+        if not cname or not isinstance(objs, dict) or not objs:
+            continue
+        concept = concepts_dict.get(cname)
+        if concept is None:
+            continue
+        if getattr(concept, "status", "provisional") == "retired":
+            continue
+        if getattr(concept, "composition", None):
+            continue
+        eligible.append((cname, concept, {str(k): str(v) for k, v in objs.items()}))
+
+    proposed: list[dict[str, Any]] = []
+    for i in range(len(eligible)):
+        if len(proposed) >= max_compositions:
+            break
+        name_i, concept_i, objs_i = eligible[i]
+        for j in range(i + 1, len(eligible)):
+            if len(proposed) >= max_compositions:
+                break
+            name_j, concept_j, objs_j = eligible[j]
+            if name_i == name_j:
+                continue
+            if _is_lineage_pair(concept_i, concept_j):
+                continue
+
+            # Canonical ordering so (A, B) and (B, A) produce the same key.
+            if name_i < name_j:
+                name_a, concept_a, objs_a = name_i, concept_i, objs_i
+                name_b, concept_b, objs_b = name_j, concept_j, objs_j
+            else:
+                name_a, concept_a, objs_a = name_j, concept_j, objs_j
+                name_b, concept_b, objs_b = name_i, concept_i, objs_i
+
+            shared_ids = set(objs_a.values()) & set(objs_b.values())
+            if not shared_ids:
+                continue
+
+            # Unify object IDs into deterministic global roles (obj_1, obj_2, ...).
+            id_to_global: dict[str, str] = {}
+            global_to_id: dict[str, str] = {}
+
+            def _assign(oid: str) -> str:
+                if oid not in id_to_global:
+                    grole = f"obj_{len(id_to_global) + 1}"
+                    id_to_global[oid] = grole
+                    global_to_id[grole] = oid
+                return id_to_global[oid]
+
+            map_a: dict[str, str] = {}
+            for base_role in sorted(objs_a):
+                map_a[base_role] = _assign(objs_a[base_role])
+            map_b: dict[str, str] = {}
+            for base_role in sorted(objs_b):
+                map_b[base_role] = _assign(objs_b[base_role])
+
+            if len(id_to_global) > max_slots:
+                continue
+
+            role_map = {name_a: map_a, name_b: map_b}
+            bases = [name_a, name_b]
+            sig = _composition_signature(bases, role_map)
+            if sig in existing_sigs:
+                continue
+
+            shared_roles = sorted(id_to_global[oid] for oid in shared_ids)
+            base_name = (
+                f"{_strip_layer_suffix(name_a)}_AND_{_strip_layer_suffix(name_b)}"
+            )
+            candidate_name = base_name
+            suffix = 2
+            while candidate_name in concepts_dict:
+                candidate_name = f"{base_name}::{suffix}"
+                suffix += 1
+
+            subtypes = sorted(
+                set(concept_a.subtypes or []) | set(concept_b.subtypes or [])
+            )
+            generalized_from = list(
+                dict.fromkeys(
+                    list(concept_a.generalized_from or [])
+                    + list(concept_b.generalized_from or [])
+                )
+            )
+            composed = Concept(
+                name=candidate_name,
+                version=1,
+                status="provisional",
+                source="composed",
+                class_type="object",
+                supertype=concept_a.supertype or concept_b.supertype,
+                subtypes=subtypes,
+                object_slots=len(id_to_global),
+                temporal_horizon=max(
+                    int(getattr(concept_a, "temporal_horizon", 1) or 1),
+                    int(getattr(concept_b, "temporal_horizon", 1) or 1),
+                ),
+                generalized_from=generalized_from,
+                proposed_by="auto_composition",
+                layer_index=0,
+                parent_concept=None,
+                concept_chain=[name_a, name_b, candidate_name],
+                layer="composed",
+                human_rule=None,
+                recognizer_spec=None,
+                composition={
+                    "operator": "AND",
+                    "bases": bases,
+                    "parameters": {
+                        "shared_object": shared_roles[0],
+                        "shared_objects": shared_roles,
+                        "role_map": role_map,
+                    },
+                },
+                allowed_actions=[],
+                min_confidence=min(
+                    float(getattr(concept_a, "min_confidence", 0.5) or 0.5),
+                    float(getattr(concept_b, "min_confidence", 0.5) or 0.5),
+                ),
+                distance_threshold=0.3,
+                created_at=time.time(),
+                updated_at=time.time(),
+            )
+            book.add(composed)
+            existing_sigs.add(sig)
+            proposed.append(
+                {
+                    "name": candidate_name,
+                    "concept": candidate_name,
+                    "bases": bases,
+                    "role_map": role_map,
+                    "shared_objects": shared_roles,
+                    "objects": global_to_id,
+                    "status": "provisional",
+                }
+            )
+
+    return proposed
