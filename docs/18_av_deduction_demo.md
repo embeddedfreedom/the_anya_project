@@ -26,8 +26,10 @@ corridor-like setup — not autonomous-driving software.
 > `STOPS_AT` starts as `provisional` (read-only observation); toggling
 > **Promote STOPS_AT (active effect)** promotes it to `active` so
 > `AVProfile.apply_deduction_effect()` halts the ego and records
-> `must_yield_to` inside the Thought Copy. Outside this visualiser,
-> `enable_thought_deductions` defaults to `False`.
+> `must_yield_to` inside the Thought Copy. Co-occurring shared-object matches
+> can also be auto-proposed as `provisional` `AND` concepts via
+> `compose_concepts_from_matches()` when `EngineConfig.enable_auto_composition=True`.
+> Outside this visualiser, both flags default to `False`.
 
 To run:
 

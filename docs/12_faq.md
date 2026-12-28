@@ -208,6 +208,23 @@ interact. It is bounded by `max_induction_layers` (default 3) and
 rule are logged as `unruled_concept` discrepancies but never acted upon; a
 human must review and promote them.
 
+### Q: Do deduced concepts interact with the Thought Engine and auto-compose?
+
+Yes, when opted in (branch `deduction_world_interaction`):
+
+- Set `EngineConfig(enable_thought_deductions=True)` and pass `book=` to
+  `ThoughtEngine`. Each projection step runs a bounded bidirectional loop
+  inside `WorldState.deductions`: `profile.derive_relations()` refreshes
+  spatiotemporal relations, `evaluate_concept_chain()` records matches, and
+  **only `active` (human-promoted)** concepts invoke
+  `profile.apply_deduction_effect()` to mutate the Thought Copy. `provisional`
+  concepts remain read-only observations.
+- Set `EngineConfig(enable_auto_composition=True)` to let
+  `compose_concepts_from_matches()` automatically propose `provisional` `AND`
+  composed concepts whenever two distinct non-composed concepts match in the
+  same step and share an object ID. Auto-composed concepts are deduplicated and
+  never self-promote.
+
 ### Q: Can ANYA recognise object categories like "mountain terrain"?
 
 Yes. Terrain objects carry shape signatures (Fourier descriptors, Hu moments,

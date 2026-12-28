@@ -2592,3 +2592,47 @@ The `DecisionTrace` gains an `induction` summary field:
 `enabled`, `inductions_done`, `max_layers`, `budget_ms`, `elapsed_ms`,
 `budget_exhausted`, `records` (per-induction name, layer, status, chain,
 objects, rule flag, discrepancy ID), and `discrepancy_ids`.
+
+### 28.7 Bidirectional world ↔ deduction interaction & auto-composition (branch `deduction_world_interaction`)
+
+Deductions live inside each Thought Copy via `WorldState.deductions` (isolated
+by `copy_world()` so nothing leaks into the real world or sibling branches).
+Two optional `DomainProfile` hooks (default no-ops) connect the spatiotemporal
+world and the deductive layer:
+
+- **`derive_relations(world) -> int`** — recomputes spatiotemporal relations
+  (e.g. `approaches`, `blocks`, `hits`) from current positions, velocities,
+  and geometry before concepts are evaluated.
+- **`apply_deduction_effect(world, deduction) -> bool`** — applies an **active**
+  (human-promoted) deduction's consequence back onto the Thought Copy (returns
+  `True` when the world changed). `provisional` concepts are never passed here.
+
+When `EngineConfig.enable_thought_deductions` is `True` (default `False`) and
+a `book` is supplied to `ThoughtEngine`, `_run_thought_deduction_cycle()` runs
+after every projection step in `_project_candidate()`:
+
+1. **World → Deduction:** calls `profile.derive_relations(projected)`.
+2. **Evaluate:** binds executable concepts in `self.book` (single-role,
+   multi-role, and composed via `role_map`, including passive objects) using
+   `evaluate_concept_chain()`, bounded by `max_deduction_layers` (default 3)
+   and a per-concept binding cap.
+3. **Synchronous Deduction → World:** at the end of each pass (so pass order
+   never depends on concept name ordering), invokes
+   `profile.apply_deduction_effect(projected, record)` **only for
+   `status == "active"`** concepts. If the world changed, repeats up to
+   `max_deduction_passes` (default 2) so chained deductions can fire.
+4. **Trace:** records matches on `projected.deductions`,
+   `step_record["deductions"]`, `Candidate.deductions`, and
+   `DecisionTrace.deductions` (`enabled`, `max_passes`, `max_layers`,
+   `deductions_count`, `effects_applied`, `records`, `auto_composed`).
+   `include_provisional_deductions` (default `True`) controls whether
+   `provisional` matches are recorded as read-only observations.
+
+When `EngineConfig.enable_auto_composition` is `True` (default `False`),
+`compose_concepts_from_matches()` inspects pairs of distinct non-composed,
+non-retired concepts that matched in the same step and share at least one
+object ID (skipping self-pairs and parent/child lineage pairs), unifies roles
+deterministically into `obj_1`, `obj_2`, …, deduplicates by canonical
+`(bases, role_map)`, and proposes a **`status="provisional"`** composed `AND`
+concept (`proposed_by="auto_composition"`, bounded by `max_auto_compositions`,
+default 8, and `max_slots=6`). Auto-composed concepts never self-promote.

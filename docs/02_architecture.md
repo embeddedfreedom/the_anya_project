@@ -2066,6 +2066,43 @@ The `DecisionTrace` gains an `induction` summary field:
 `enabled`, `inductions_done`, `max_layers`, `budget_ms`, `elapsed_ms`,
 `budget_exhausted`, `records`, `discrepancy_ids`.
 
+#### Bidirectional Thought-Copy deductions & auto-composition (`deduction_world_interaction`)
+
+Deductions can participate directly inside each Thought Copy via
+`WorldState.deductions` (isolated by `copy_world()`). Two optional
+`DomainProfile` hooks (default no-ops) bridge geometry and concepts:
+
+- `derive_relations(world) -> int` — refreshes spatiotemporal relations
+  (`approaches`, `blocks`, `hits`, etc.) from current Thought Copy state.
+- `apply_deduction_effect(world, deduction) -> bool` — applies an **`active`**
+  (human-promoted) deduction's consequence back onto the Thought Copy.
+  `provisional` concepts are never passed here.
+
+When `EngineConfig.enable_thought_deductions=True` (default `False`) and
+`book` is passed to `ThoughtEngine`, `_run_thought_deduction_cycle()` runs
+after every projection step in `_project_candidate()` with synchronous
+end-of-pass effect application (so pass results never depend on concept name
+ordering), bounded by `max_deduction_passes` (default `2`) and
+`max_deduction_layers` (default `3`). Matches are recorded on
+`projected.deductions`, `step_record["deductions"]`, `Candidate.deductions`,
+and `DecisionTrace["deductions"]` (which also includes `auto_composed`).
+`include_provisional_deductions` (default `True`) keeps `provisional` matches
+visible as read-only observations.
+
+When `EngineConfig.enable_auto_composition=True` (default `False`),
+`compose_concepts_from_matches()` automatically proposes **`provisional`**
+`AND` composed concepts from pairs of distinct non-composed concepts that
+matched in the same step and share at least one object ID (deduplicated by
+canonical `(bases, role_map)`, skipping self/lineage/retired pairs, bounded
+by `max_auto_compositions`, default `8`, and `max_slots=6`).
+
+The reference AV profile (`domains/av/config.py`) implements both hooks:
+`AVProfile.derive_relations()` computes `approaches`, `blocks`, and `hits`
+from positions and velocities, and `AVProfile.apply_deduction_effect()` stops
+`obj_1` and records `must_yield_to` on active `STOPS_AT` or marks
+`impact_stopped` + `impacted` on active `COLLISION` (handled as a hard
+violation in `domains/av/constraints.py`).
+
 ---
 
 ### `core/persistence.py` — Atomic save/load

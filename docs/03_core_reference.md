@@ -589,13 +589,28 @@ class EngineConfig:
                  unknown_policy=None,
                  enable_inductive_generalisation=False,
                  max_induction_layers=3,
-                 induction_budget_ms=None)
+                 induction_budget_ms=None,
+                 enable_thought_deductions=False,
+                 max_deduction_passes=2,
+                 max_deduction_layers=3,
+                 include_provisional_deductions=True,
+                 enable_auto_composition=False,
+                 max_auto_compositions=8)
 ```
 
 `enable_inductive_generalisation` opts into runtime induction during agent
 interaction (Block 5 extension). `max_induction_layers` caps the induced
 layer index (`0` disables runtime induction); `induction_budget_ms` is the
 per-decision wall-clock budget for all runtime inductions combined.
+
+`enable_thought_deductions` opts into bidirectional world ↔ deduction passes
+inside each Thought Copy (`WorldState.deductions`). `max_deduction_passes`
+caps synchronous deduction-to-world passes per projection step;
+`max_deduction_layers` caps `evaluate_concept_chain()` depth;
+`include_provisional_deductions` records `provisional` matches as read-only
+observations (only `active` concepts invoke `profile.apply_deduction_effect()`).
+`enable_auto_composition` (bounded by `max_auto_compositions`) auto-proposes
+`provisional` `AND` composed concepts from co-occurring shared-object matches.
 
 **`UnknownPolicy`**
 
@@ -1317,6 +1332,17 @@ root evaluates to `False`; an unruled ancestor inside a chain is neutral.
 > `profile.apply_deduction_effect()` synchronously at the end of each pass
 > **only for `status == "active"` (human-promoted)** concepts. `provisional`
 > concepts are recorded for observation and never mutate the Thought Copy.
+
+**`compose_concepts_from_matches(matches, book, max_compositions=8,
+max_slots=6)`** — inspects pairs of distinct non-composed, non-retired
+concepts that matched in the same step and share at least one object ID
+(skipping self-pairs and parent/child lineage pairs), unifies object IDs into
+deterministic global roles (`obj_1`, `obj_2`, …), deduplicates by canonical
+`(sorted_bases, sorted_role_map)`, and adds a **`status="provisional"`**
+composed `Concept` (`operator="AND"`, `proposed_by="auto_composition"`,
+`layer="composed"`) to `book`. Never overwrites existing concepts (`::2`,
+`::3`, … on name collision) and never self-promotes. Returns summary dicts
+for newly proposed compositions.
 
 **`log_unruled_concept(memory, concept, domain, decision_trace_id=None,
 objects_involved=None, reason="concept has no executable rule",
@@ -2047,7 +2073,7 @@ when the same agent already has an action projected in this step. Defined in
 | `policy.py` | `AgentObservation`, `StrategyShift`, `AgentModel` | ✅ prediction flow | `StrategyShift` accessors, `AgentModel` additional methods |
 | `memory.py` | `Episode`, `UnknownCluster`, `UnknownBucket`, `MemorySystem`, `AssociativeIndex` | ✅ | `signature_distance` |
 | `teacher.py` | `Predicate`, `RuleAST`, `TeacherError` | ✅ `compile_rule` | `parse_rule`, `predicate_to_spec/from_spec`, `rule_to_spec/from_spec`, `match_rule_against_object`, `match_rule_spec`, `teach_instance`, `deduce_from` |
-| `generalize.py` | `InstanceDescriptor` | ✅ `generalise_from_multiple`, `generalise_instance`, `match_concept_against_objects`, `concept_has_executable_rule`, `evaluate_concept_chain`, `log_unruled_concept`, `induce_from_interaction`, `refine_concept`, `extract_instance_descriptor`, `extract_object_descriptor`, `align_instances` | — |
+| `generalize.py` | `InstanceDescriptor` | ✅ `generalise_from_multiple`, `generalise_instance`, `match_concept_against_objects`, `concept_has_executable_rule`, `evaluate_concept_chain`, `compose_concepts_from_matches`, `log_unruled_concept`, `induce_from_interaction`, `refine_concept`, `extract_instance_descriptor`, `extract_object_descriptor`, `align_instances` | — |
 | `persistence.py` | — | ✅ save/load functions | `enter_safe_mode`, `acknowledge_safe_mode`, `is_safe_mode`, `serialize_callable`, `is_registry_descriptor` (Appendix A/B) |
 | `errors.py` | All exception classes | ✅ | `AnyaError` (Appendix B) |
 

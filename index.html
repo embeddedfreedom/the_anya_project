@@ -87,7 +87,7 @@
                 <li><strong>Object Book</strong> — classical concept matching with explicit <code>MATCH</code>, <code>UNKNOWN</code>, and <code>DISPUTED</code> outcomes.</li>
                 <li><strong>Thought Copy</strong> — clones the world and projects candidate actions forward; reality is never mutated before commit.</li>
                 <li><strong>Thought Engine</strong> — evaluates goals, constraints, modes, and multi-agent projections (<code>active_agent_ids()</code> / <code>predict_agent_action()</code> hooks), then selects an action, switches mode, or invokes fail-safe.</li>
-                <li><strong>Memory &amp; Teaching</strong> — episodes, one-shot rule teaching (<code>teach_instance</code>), inductive generalisation (multi-example LGG with negative refinement), deductive concept chain evaluation (<code>evaluate_concept_chain</code>), Unknown Bucket clustering, and an append-only discrepancy log for human review.</li>
+                <li><strong>Memory &amp; Teaching</strong> — episodes, one-shot rule teaching (<code>teach_instance</code>), inductive generalisation (multi-example LGG with negative refinement), deductive concept chain evaluation (<code>evaluate_concept_chain</code>), automatic provisional composition (<code>compose_concepts_from_matches</code>), Unknown Bucket clustering, and an append-only discrepancy log for human review.</li>
             </ol>
         </section>
 
@@ -437,12 +437,15 @@ Summary (intersection)
                 in a side panel.
             </p>
             <p class="output-note" style="color: #f59e0b;">
-                Note: <code>enable_thought_deductions</code> defaults to <code>False</code>. When enabled
-                (as in <code>demos/visualize_av_deduction.py</code> on branch <code>deduction_world_interaction</code>),
-                each Thought Copy runs a bounded bidirectional loop: <code>derive_relations()</code> grounds
+                Note: <code>enable_thought_deductions</code> and <code>enable_auto_composition</code> default to
+                <code>False</code>. On branch <code>deduction_world_interaction</code>, enabling
+                <code>enable_thought_deductions</code> (as in <code>demos/visualize_av_deduction.py</code>) runs a
+                bounded bidirectional loop inside each Thought Copy: <code>derive_relations()</code> grounds
                 spatiotemporal relations, <code>evaluate_concept_chain()</code> records matches in
-                <code>WorldState.deductions</code>, and only human-promoted (<code>active</code>) concepts
-                apply effects back onto the Thought Copy.
+                <code>WorldState.deductions</code>, and only human-promoted (<code>active</code>) concepts apply
+                effects back onto the Thought Copy. Enabling <code>enable_auto_composition</code> lets
+                <code>compose_concepts_from_matches()</code> auto-propose <code>provisional</code>
+                <code>AND</code> concepts whenever distinct non-composed concepts share an object ID in the same step.
             </p>
             <div class="table-wrap">
                 <table>
@@ -505,9 +508,9 @@ Summary (intersection)
                     <h3>Core primitives and limits</h3>
                     <ul>
                         <li><strong>Used</strong> — deep-copied world state with time metadata, forward projection of candidate actions, <code>active_agent_ids()</code> / <code>predict_agent_action()</code> hooks, classical contour/movement signature extraction, and <code>Tracker</code> identity persistence in the corridor fixture loop.</li>
-                        <li><strong>Present but not wired</strong> — <code>derive_relations()</code> spatial relation predicates and generic kinematic projection helpers remain available but are not called by the engine or reference domains; the corridor fixture supplies caller-loop integration rather than adding core wiring.</li>
+                        <li><strong>Spatial relation hooks</strong> — <code>DomainProfile.derive_relations()</code> and <code>apply_deduction_effect()</code> are wired into <code>ThoughtEngine._run_thought_deduction_cycle()</code> (opt-in via <code>enable_thought_deductions=True</code>) and implemented in <code>AVProfile</code> (<code>approaches</code>, <code>blocks</code>, <code>hits</code>); other reference domains keep no-op defaults.</li>
                         <li><strong>Not spatial reasoning</strong> — Terrain extracts contour shape signatures for classification and teaching; it does not reason about object relations, navigation, or motion.</li>
-                        <li><strong>Deductive concept chains</strong> — <code>evaluate_concept_chain()</code> in <code>core/generalize.py</code> composes human and deduced concepts via AND/OR with role-map binding, evaluated against the live object bound on every tick of the <a href="#deduction-section">AV deduction visualiser</a>.</li>
+                        <li><strong>Deductive concept chains &amp; auto-composition</strong> — <code>evaluate_concept_chain()</code> in <code>core/generalize.py</code> walks human, deduced, and composed AND/OR chains with role-map binding, and <code>compose_concepts_from_matches()</code> auto-proposes <code>provisional</code> <code>AND</code> concepts from co-occurring shared-object matches (see the <a href="#deduction-section">AV deduction visualiser</a>).</li>
                     </ul>
                 </div>
             </div>
@@ -571,7 +574,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_corridor.py --sce
 # Optional AV deductive reasoning visualiser (requires pygame + PySide6)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_av_deduction.py
 
-# Full unit test suite (219 tests)
+# Full unit test suite (237 tests)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t . -q</code></pre>
             <a href="https://github.com/embeddedfreedom/the_anya_project/tree/master" class="github-btn" target="_blank" rel="noopener noreferrer">Clone from GitHub</a>
         </section>
