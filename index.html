@@ -509,6 +509,46 @@ Summary (intersection)
                     for the architecture, scene layout, tick loop, and extension guide.
                 </p>
             </div>
+            <pre class="domain-output"><code>$ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_deduction_headless.py
+
+==================================================================
+DEDUCTIVE REASONING — CONCEPT INTERACTION REPORT
+==================================================================
+── POSITIVE CASE (pedestrian BLOCKS intersection) ──
+  STOPS_AT matched:  True
+  Chain trace:       STOPS_AT → APPROACHES::L1 → APPROACHES → BLOCKS::L1 → BLOCKS
+
+  obj_1: car_2 (car)  rels: approaches→['intersection_2']
+  obj_2: intersection_2 (intersection)  rels: 
+  obj_3: pedestrian_2 (pedestrian)  rels: blocks→['intersection_2']
+
+── ATTRIBUTE FLOW ──
+  How object attributes join into predicates and compose into concepts
+
+  ▸ APPROACHES::L1  [deduced]  provisional  →  ✓ MATCHED  (10/10)
+    ├─ obj_1 (car)
+    │   ✓ supertype = 'rigid_body'
+    │   └─ has_property(obj_1.supertype, rigid_body)
+    │   ✓ material.rigid = True
+    │   └─ has_property(obj_1.material.rigid, True)
+    │   ✓ relations.approaches = ['intersection_2']
+    │   └─ relation(obj_1, approaches, obj_2)
+    │
+    ├─ obj_2 (intersection)
+    │   ✓ supertype = 'rigid_body'
+    │   └─ has_property(obj_2.supertype, rigid_body)
+    │   ✓ affordances = contains can_block
+    │   └─ has_property(obj_2.affordances, can_block)
+    │
+    └─ Result: ✓ MATCHED  (10/10 predicates)
+
+  ▸ STOPS_AT  [composed]  active
+    Composition: AND
+    ├─ ✓ APPROACHES::L1  [deduced]
+    ├─ ✓ BLOCKS::L1  [deduced]
+    └─ Result: ✓ MATCHED  (2/2 bases satisfied)
+
+</code></pre>
         </section>
 
         <section class="glass-card">
