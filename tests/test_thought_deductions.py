@@ -22,10 +22,11 @@ from typing import Any
 from core.book import Concept, ObjectBook
 from core.copy import WorldState, copy_world
 from core.engine import EngineConfig, ThoughtEngine
+from core.generalize import evaluate_concept_chain
 from core.memory import MemorySystem
 from core.object import Object
 from core.profile import ActionSchema, DomainProfile
-from core.teacher import teach_instance
+from core.teacher import compile_rule, teach_instance
 
 
 @dataclass
@@ -656,6 +657,296 @@ class TestThoughtDeductions(unittest.TestCase):
             if e.get("type") == "deduction_error"
         }
         self.assertEqual(err_stages, {"derive_relations", "apply_deduction_effect"})
+
+    def test_missing_and_unruled_composition_bases_fail_and(self) -> None:
+        book = ObjectBook()
+        spec = {
+            "op": "rule",
+            "roles": ["obj_1"],
+            "when": [
+                {
+                    "op": "has_property",
+                    "args": ["obj_1.supertype", "rigid_body"],
+                }
+            ],
+            "must_not": [],
+        }
+        book.add(Concept(name="EXISTS", status="active", recognizer_spec=spec))
+        book.add(
+            Concept(
+                name="PARTIAL_MISSING",
+                status="provisional",
+                composition={
+                    "operator": "AND",
+                    "bases": ["EXISTS", "MISSING_BASE"],
+                },
+            )
+        )
+        book.add(Concept(name="UNRULED", status="provisional"))
+        book.add(
+            Concept(
+                name="PARTIAL_UNRULED",
+                status="provisional",
+                composition={
+                    "operator": "AND",
+                    "bases": ["EXISTS", "UNRULED"],
+                },
+            )
+        )
+        book.add(
+            Concept(
+                name="EITHER_MISSING",
+                status="provisional",
+                composition={
+                    "operator": "OR",
+                    "bases": ["EXISTS", "MISSING_BASE"],
+                },
+            )
+        )
+        obj = _make_obj("thing_1", "thing")
+        bound = {"obj_1": obj}
+
+        matched, trace = evaluate_concept_chain(
+            book.concepts["PARTIAL_MISSING"], bound, book
+        )
+        self.assertFalse(matched)
+        self.assertIn("MISSING_BASE", trace)
+        self.assertFalse(
+            evaluate_concept_chain(
+                book.concepts["PARTIAL_UNRULED"], bound, book
+            )[0]
+        )
+        self.assertTrue(
+            evaluate_concept_chain(
+                book.concepts["EITHER_MISSING"], bound, book
+            )[0]
+        )
+
+    def test_teacher_rule_and_human_root_concepts_evaluated(self) -> None:
+        profile = _RigidPhysicsProfile(contact_dist=1.5)
+        teacher_book = ObjectBook()
+        compile_rule(
+            "concept rigid_thing:\n  when has_property(material.rigid, true)",
+            teacher_book,
+        )
+        teacher_engine = ThoughtEngine(
+            profile,
+            MemorySystem(),
+            EngineConfig(horizon=1, enable_thought_deductions=True),
+            book=teacher_book,
+        )
+        teacher_trace = teacher_engine.decide(
+            _make_world(car_x=0.0, car_vx=10.0, barrier_x=2.0),
+            profile,
+            trace_id="t_teacher_rule",
+        )
+        teacher_records = [
+            rec
+            for rec in teacher_trace["deductions"]["records"]
+            if rec["concept"] == "rigid_thing"
+        ]
+        self.assertTrue(
+            any(rec["objects"] == {"obj_1": "car_1"} for rec in teacher_records)
+        )
+
+        human_book = ObjectBook()
+        car = _make_obj(
+            "car_1", "car", affordances=["can_move", "can_collide"],
+            relations={"hits": ["barrier_1"]},
+        )
+        barrier = _make_obj("barrier_1", "barrier", affordances=["can_block"])
+        teach_instance(
+            {"car_1": car, "barrier_1": barrier},
+            label="COLLISION",
+            book=human_book,
+            steps=[0, 1, 2],
+        )
+        human_engine = ThoughtEngine(
+            profile,
+            MemorySystem(),
+            EngineConfig(horizon=1, enable_thought_deductions=True),
+            book=human_book,
+        )
+        human_trace = human_engine.decide(
+            _make_world(car_x=0.0, car_vx=10.0, barrier_x=2.0),
+            profile,
+            trace_id="t_human_root",
+        )
+        roots = [
+            rec
+            for rec in human_trace["deductions"]["records"]
+            if rec["concept"] == "COLLISION"
+        ]
+        self.assertTrue(
+            any(
+                rec["objects"] == {
+                    "obj_1": "car_1",
+                    "obj_2": "barrier_1",
+                }
+                for rec in roots
+            )
+        )
+        self.assertFalse(
+            any(
+                rec["objects"] == {
+                    "obj_1": "barrier_1",
+                    "obj_2": "car_1",
+                }
+                for rec in roots
+            )
+        )
+        self.assertFalse(
+            evaluate_concept_chain(
+                human_book.concepts["COLLISION"],
+                {"obj_1": barrier, "obj_2": car},
+                human_book,
+            )[0]
+        )
+        self.assertTrue(
+            evaluate_concept_chain(
+                human_book.concepts["COLLISION"],
+                {"obj_2": barrier, "obj_1": car},
+                human_book,
+            )[0]
+        )
+
+    def test_deduction_steps_see_matching_projected_step(self) -> None:
+        book = ObjectBook()
+        _teach_collision(book)
+        derive_calls: list[int] = []
+        profile = _RigidPhysicsProfile(
+            contact_dist=1.5, derive_calls=derive_calls
+        )
+        config = EngineConfig(
+            horizon=1, enable_thought_deductions=True
+        )
+        engine = ThoughtEngine(profile, MemorySystem(), config, book=book)
+        trace = engine.decide(
+            _make_world(car_x=0.0, car_vx=10.0, barrier_x=2.0),
+            profile,
+            trace_id="t_step_meta_1",
+        )
+        self.assertEqual(set(derive_calls), {1})
+        self.assertTrue(
+            any(rec["step"] == 1 for rec in trace["deductions"]["records"])
+        )
+
+        derive_calls_2: list[int] = []
+        profile2 = _RigidPhysicsProfile(
+            contact_dist=1.5,
+            derive_calls=derive_calls_2,
+            with_opponent=True,
+        )
+        config2 = EngineConfig(
+            horizon=2, enable_thought_deductions=True, max_deduction_passes=2
+        )
+        engine2 = ThoughtEngine(profile2, MemorySystem(), config2, book=book)
+        engine2.decide(
+            _make_world(
+                car_x=0.0, car_vx=10.0, barrier_x=2.0, with_observer=True
+            ),
+            profile2,
+            trace_id="t_step_meta_2",
+        )
+        self.assertNotIn(0, derive_calls_2)
+        self.assertIn(1, derive_calls_2)
+        self.assertIn(2, derive_calls_2)
+
+    def test_binding_cap_configurable_and_traced(self) -> None:
+        book = ObjectBook()
+        compile_rule(
+            "concept rigid_thing:\n  when has_property(material.rigid, true)",
+            book,
+        )
+        profile = _RigidPhysicsProfile(contact_dist=1.5)
+        world = _make_world(car_x=0.0, car_vx=10.0, barrier_x=2.0)
+        # Sorted object order visits barrier_1 first, then car_1.
+        world.objects["barrier_1"].material["rigid"] = False
+        config = EngineConfig(
+            horizon=1,
+            enable_thought_deductions=True,
+            max_deduction_bindings=1,
+        )
+        engine = ThoughtEngine(profile, MemorySystem(), config, book=book)
+        trace = engine.decide(world, profile, trace_id="t_cap")
+        self.assertGreater(trace["deductions"]["bindings_truncated"], 0)
+        self.assertFalse(
+            any(
+                rec["concept"] == "rigid_thing"
+                for rec in trace["deductions"]["records"]
+            )
+        )
+        trunc_events = [
+            event
+            for candidate in trace["candidates"]
+            for step in candidate["projection"]
+            for event in step.get("events", [])
+            if event.get("type") == "deduction_binding_truncated"
+        ]
+        self.assertTrue(trunc_events)
+
+        config_unlimited = EngineConfig(
+            horizon=1,
+            enable_thought_deductions=True,
+            max_deduction_bindings=0,
+        )
+        engine_unlimited = ThoughtEngine(
+            profile, MemorySystem(), config_unlimited, book=book
+        )
+        trace_unlimited = engine_unlimited.decide(
+            world, profile, trace_id="t_cap_unlimited"
+        )
+        self.assertEqual(trace_unlimited["deductions"]["bindings_truncated"], 0)
+        self.assertTrue(
+            any(
+                rec["concept"] == "rigid_thing"
+                and rec["objects"] == {"obj_1": "car_1"}
+                for rec in trace_unlimited["deductions"]["records"]
+            )
+        )
+
+    def test_concept_role_names_fallbacks(self) -> None:
+        self.assertEqual(
+            ThoughtEngine._concept_role_names(
+                Concept(name="RULE", recognizer_spec={"op": "rule"})
+            ),
+            ["obj_1"],
+        )
+        self.assertEqual(
+            ThoughtEngine._concept_role_names(
+                Concept(name="COMP", composition={"bases": ["RULE"]})
+            ),
+            ["obj_1"],
+        )
+        self.assertEqual(
+            ThoughtEngine._concept_role_names(
+                Concept(name="SLOTS", object_slots=3)
+            ),
+            ["obj_1", "obj_2", "obj_3"],
+        )
+
+    def test_disputed_concept_not_evaluated(self) -> None:
+        book = ObjectBook()
+        collision = _teach_collision(book)
+        collision.status = "disputed"
+        profile = _RigidPhysicsProfile(contact_dist=1.5)
+        engine = ThoughtEngine(
+            profile,
+            MemorySystem(),
+            EngineConfig(horizon=1, enable_thought_deductions=True),
+            book=book,
+        )
+        trace = engine.decide(
+            _make_world(car_x=0.0, car_vx=10.0, barrier_x=2.0),
+            profile,
+            trace_id="t_disputed",
+        )
+        self.assertFalse(
+            any(
+                rec["concept"] == collision.name
+                for rec in trace["deductions"]["records"]
+            )
+        )
 
 
 if __name__ == "__main__":

@@ -220,10 +220,17 @@ Yes, when opted in (branch `deduction_world_interaction`):
   `profile.apply_deduction_effect()` to mutate the Thought Copy. `provisional`
   concepts remain read-only observations.
 - Set `EngineConfig(enable_auto_composition=True)` to let
-  `compose_concepts_from_matches()` automatically propose `provisional` `AND`
-  composed concepts whenever two distinct non-composed concepts match in the
-  same step and share an object ID. Auto-composed concepts are deduplicated and
-  never self-promote.
+  `compose_concepts_from_matches()` propose `provisional` `AND` composed
+  concepts whenever two distinct non-composed concepts match in the same step
+  and share an object ID. During projection each proposal is recorded on
+  `DecisionTrace["deductions"]["auto_composed"]` with a serializable
+  `definition`; the shared `ObjectBook` is not mutated, and proposals are
+  deduplicated and never self-promote. A human can review a proposal and
+  explicitly add/promote it later.
+- Binding enumeration per concept and pass is capped by
+  `EngineConfig.max_deduction_bindings` (default `256`; `0` means unlimited).
+  Truncation is traced with `deduction_binding_truncated` step events and the
+  `bindings_truncated` decision-trace counter.
 
 ### Q: Can ANYA recognise object categories like "mountain terrain"?
 
@@ -323,7 +330,7 @@ Projection cost scales with `horizon × candidates × steps`. See
 Set `PYTHONPATH=.` and run from the repository root:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
 ```
 
 See `11_troubleshooting.md` for the full list.

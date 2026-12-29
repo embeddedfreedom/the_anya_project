@@ -18,7 +18,7 @@ To run the maze tests or optional GUI visualizer:
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.domains.test_maze tests.test_maze -v
 # Optional GUI visualizer (requires pygame and PySide6):
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 visualize_maze.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 domains/maze/visualiser/visualize_maze.py
 ```
 
 Assumes you have read `01_introduction.md` and `02_architecture.md`.
@@ -666,4 +666,4 @@ by walls (fail-safe freezes it).
 
 - Code: `domains/maze/` on `master` (pulled from the `maze` branch).
 - Optional visualizer: `visualize_maze.py` (PySide6 + PyGame GUI).
-- Tests: `tests/domains/test_maze.py` and `tests/test_maze.py` (186 total tests pass on `master`).
+- Tests: `tests/domains/test_maze.py` and `tests/test_maze.py`.

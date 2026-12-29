@@ -256,6 +256,15 @@ class VersioningTests(unittest.TestCase):
         book.retire("pawn", "system")
         self.assertEqual(book.concepts["pawn"].status, "retired")
 
+    def test_demote_returns_to_provisional_and_records_version(self) -> None:
+        book = ObjectBook([make_concept("pawn", status="active")])
+        book.demote("pawn", "human")
+        self.assertEqual(book.concepts["pawn"].status, "provisional")
+        self.assertEqual(len(book.concepts["pawn"].version_history), 1)
+        self.assertEqual(
+            book.concepts["pawn"].version_history[0]["change_type"], "demote"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

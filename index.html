@@ -4,6 +4,14 @@
   it under the terms of the GNU General Public License as published by
   the Free Software Foundation, either version 3 of the License, or
   (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 -->
 <!DOCTYPE html>
 <html lang="en">
@@ -59,7 +67,7 @@
                         <li>A deterministic sandbox with explicit object state, multi-step projection, constraints, goals, modes, and fail-safe handling.</li>
                         <li>Four spatial reference domains: <code>chess</code>, <code>maze</code>, <code>av</code>, and <code>tictactoe</code>, plus a terrain shape-learning teaching demo.</li>
                         <li>A corridor end-to-end pipeline fixture and visualiser (<code>demos/corridor_pipeline_demo.py</code>, <code>demos/visualize_corridor.py</code>) wiring all five blocks through a steppable caller loop over one worked scenario, five presets, and new scenarios you can build.</li>
-                        <li><strong>Inductive generalisation &amp; deductive concept chain evaluation</strong> — one-shot teaching via <code>teach_instance()</code>, multi-example LGG with negative refinement, and live concept chain evaluation (<code>APPROACHES ∧ BLOCKS → STOPS_AT</code>) in the AV deduction visualiser (<code>demos/visualize_av_deduction.py</code>).</li>
+                        <li><strong>Inductive generalisation &amp; deductive concept chain evaluation</strong> — one-shot teaching via <code>teach_instance()</code>, multi-example LGG with negative refinement, live concept chain evaluation (<code>APPROACHES ∧ BLOCKS → STOPS_AT</code>), versioned <code>promote()</code>/<code>demote()</code> concept status, and trace-only provisional auto-composition. The AV deduction visualiser (<code>demos/visualize_av_deduction.py</code>) demonstrates promoted effects versus read-only provisional observations.</li>
                         <li>A teaching and portfolio codebase: Python standard library first, with optional visualisers.</li>
                     </ul>
                 </div>
@@ -79,15 +87,15 @@
             <h2 class="section-title">Architecture — the five blocks</h2>
             <div class="flow">Reader → Object Book → Thought Copy → Thought Engine → DecisionTrace</div>
             <figure class="diagram">
-                <img src="docs/anya_architecture.png" alt="ANYA architecture diagram: five blocks — Object Reader, Object Book, Thought Copy, Thought Engine, and Memory, One-Shot Teaching &amp; Persistence — connected by the DecisionTrace and DomainProfile contract" loading="lazy">
-                <figcaption>ANYA architecture — the five blocks and their data flow.</figcaption>
+                <img src="docs/anya_architecture.png" alt="ANYA architecture diagram: five blocks — Object Reader, Object Book, Thought Copy, Thought Engine, and Memory, Teaching, Induction &amp; Persistence — connected by the DecisionTrace and DomainProfile contract, including derive_relations and apply_deduction_effect hooks" loading="lazy">
+                <figcaption>ANYA architecture — the five blocks, Thought-Copy deductions and their data flow.</figcaption>
             </figure>
             <ol class="block-list">
                 <li><strong>Object Reader</strong> — turns structured or visual input into explicit objects with <code>domain_state</code>, signatures, <code>space</code>, and kinematics.</li>
                 <li><strong>Object Book</strong> — classical concept matching with explicit <code>MATCH</code>, <code>UNKNOWN</code>, and <code>DISPUTED</code> outcomes.</li>
                 <li><strong>Thought Copy</strong> — clones the world and projects candidate actions forward; reality is never mutated before commit.</li>
                 <li><strong>Thought Engine</strong> — evaluates goals, constraints, modes, and multi-agent projections (<code>active_agent_ids()</code> / <code>predict_agent_action()</code> hooks), then selects an action, switches mode, or invokes fail-safe.</li>
-                <li><strong>Memory &amp; Teaching</strong> — episodes, one-shot rule teaching (<code>teach_instance</code>), inductive generalisation (multi-example LGG with negative refinement), deductive concept chain evaluation (<code>evaluate_concept_chain</code>), automatic provisional composition (<code>compose_concepts_from_matches</code>), Unknown Bucket clustering, and an append-only discrepancy log for human review.</li>
+                <li><strong>Memory &amp; Teaching</strong> — episodes, one-shot rule teaching (<code>teach_instance</code>), inductive generalisation (multi-example LGG with negative refinement), deductive concept chain evaluation (<code>evaluate_concept_chain</code>, including rule-backed concepts and AND/OR compositions), automatic provisional composition (<code>compose_concepts_from_matches</code>), versioned concept status (<code>promote()</code> / <code>demote()</code> / <code>retire()</code>), Unknown Bucket clustering, atomic persistence (world snapshots round-trip <code>WorldState.deductions</code> while <code>state_hash()</code> excludes derived observations), and an append-only discrepancy log for human review.</li>
             </ol>
         </section>
 
@@ -441,11 +449,29 @@ Summary (intersection)
                 <code>False</code>. On branch <code>deduction_world_interaction</code>, enabling
                 <code>enable_thought_deductions</code> (as in <code>demos/visualize_av_deduction.py</code>) runs a
                 bounded bidirectional loop inside each Thought Copy: <code>derive_relations()</code> grounds
-                spatiotemporal relations, <code>evaluate_concept_chain()</code> records matches in
-                <code>WorldState.deductions</code>, and only human-promoted (<code>active</code>) concepts apply
-                effects back onto the Thought Copy. Enabling <code>enable_auto_composition</code> lets
-                <code>compose_concepts_from_matches()</code> auto-propose <code>provisional</code>
-                <code>AND</code> concepts whenever distinct non-composed concepts share an object ID in the same step.
+                spatiotemporal relations, <code>evaluate_concept_chain()</code> evaluates rule-backed concepts and
+                compositions in <code>active</code>/<code>provisional</code> status, and records matches in
+                <code>WorldState.deductions</code>; only human-promoted (<code>active</code>) concepts apply effects
+                back onto the Thought Copy via <code>apply_deduction_effect()</code>, while <code>provisional</code>
+                matches remain read-only observations. The visualiser composes <code>STOPS_AT</code> manually, does
+                not enable auto-composition, and toggles <code>STOPS_AT</code> between provisional and active with
+                versioned <code>ObjectBook.promote()</code>/<code>demote()</code>. Separately, enabling
+                <code>enable_auto_composition</code> lets <code>compose_concepts_from_matches()</code> propose
+                <code>provisional</code> <code>AND</code> concepts on the decision trace whenever distinct
+                non-composed concepts share an object ID in the same step; each proposal carries a serializable
+                <code>definition</code> and trace-only proposals never mutate the shared <code>ObjectBook</code>.
+            </p>
+            <p class="output-note">
+                Evaluation admits recognizer-spec rules, human rules and compositions; <code>disputed</code> and
+                <code>retired</code> concepts are skipped. For explicit compositions, missing, cyclic or unruled
+                bases evaluate to <code>False</code> (<code>AND</code> requires every base; <code>OR</code> succeeds
+                when any base matches), while an unruled parent lineage remains neutral. Binding permutations are
+                capped by <code>max_deduction_bindings</code> (default <code>256</code>; <code>0</code> unlimited),
+                with truncation surfaced through <code>deduction_binding_truncated</code> step events and
+                <code>DecisionTrace["deductions"]["bindings_truncated"]</code>. Each projected step advances before
+                its deduction cycle so record steps align with <code>world.step</code>; deductions round-trip
+                through <code>save_world()</code>/<code>load_world()</code> but are excluded from
+                <code>state_hash()</code>.
             </p>
             <div class="table-wrap">
                 <table>
@@ -510,7 +536,7 @@ Summary (intersection)
                         <li><strong>Used</strong> — deep-copied world state with time metadata, forward projection of candidate actions, <code>active_agent_ids()</code> / <code>predict_agent_action()</code> hooks, classical contour/movement signature extraction, and <code>Tracker</code> identity persistence in the corridor fixture loop.</li>
                         <li><strong>Spatial relation hooks</strong> — <code>DomainProfile.derive_relations()</code> and <code>apply_deduction_effect()</code> are wired into <code>ThoughtEngine._run_thought_deduction_cycle()</code> (opt-in via <code>enable_thought_deductions=True</code>) and implemented in <code>AVProfile</code> (<code>approaches</code>, <code>blocks</code>, <code>hits</code>); other reference domains keep no-op defaults.</li>
                         <li><strong>Not spatial reasoning</strong> — Terrain extracts contour shape signatures for classification and teaching; it does not reason about object relations, navigation, or motion.</li>
-                        <li><strong>Deductive concept chains &amp; auto-composition</strong> — <code>evaluate_concept_chain()</code> in <code>core/generalize.py</code> walks human, deduced, and composed AND/OR chains with role-map binding, and <code>compose_concepts_from_matches()</code> auto-proposes <code>provisional</code> <code>AND</code> concepts from co-occurring shared-object matches (see the <a href="#deduction-section">AV deduction visualiser</a>).</li>
+                        <li><strong>Deductive concept chains &amp; auto-composition</strong> — <code>evaluate_concept_chain()</code> in <code>core/generalize.py</code> walks human, deduced, and composed AND/OR chains with role-map binding and executable rule support; only <code>active</code>/<code>provisional</code> concepts are evaluated, provisional matches are read-only, and only active concepts invoke <code>apply_deduction_effect()</code>. <code>compose_concepts_from_matches()</code> proposes <code>provisional</code> <code>AND</code> concepts from co-occurring shared-object matches; during projection proposals are trace-only (each with a serializable <code>definition</code>) and never mutate the shared <code>ObjectBook</code> (see the <a href="#deduction-section">AV deduction visualiser</a>).</li>
                     </ul>
                 </div>
             </div>
@@ -547,7 +573,7 @@ Summary (intersection)
                 <div class="domain-card">
                     <span class="tag">deductive reasoning</span>
                     <h3>AV Deduction Visualiser</h3>
-                    <p>Intersection scene with live concept chain evaluation (APPROACHES ∧ BLOCKS → STOPS_AT), Thought Engine decision trace, candidates panel, and per-tick deduction overlay.</p>
+                    <p>Intersection scene with live concept chain evaluation (APPROACHES ∧ BLOCKS → STOPS_AT), Thought Engine decision trace, candidates panel, per-tick deduction records, and a versioned promote/demote control for STOPS_AT (<code>ObjectBook.promote()</code> / <code>demote()</code>).</p>
                     <code>demos/visualize_av_deduction.py</code>
                 </div>
             </div>
@@ -574,7 +600,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_corridor.py --sce
 # Optional AV deductive reasoning visualiser (requires pygame + PySide6)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_av_deduction.py
 
-# Full unit test suite (237 tests)
+# Full unit test suite (245 tests)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t . -q</code></pre>
             <a href="https://github.com/embeddedfreedom/the_anya_project/tree/master" class="github-btn" target="_blank" rel="noopener noreferrer">Clone from GitHub</a>
         </section>

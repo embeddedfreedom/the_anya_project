@@ -124,6 +124,14 @@ class WorldPersistenceTests(unittest.TestCase):
                     hard=True,
                 )
             ],
+            deductions=[
+                {
+                    "concept": "COLLISION::L1",
+                    "objects": {"obj_1": "wp_e2", "obj_2": "bp_e3"},
+                    "step": 1,
+                    "status": "provisional",
+                }
+            ],
         )
         save_world(world, self.path)
         loaded = load_world(self.path)
@@ -139,6 +147,7 @@ class WorldPersistenceTests(unittest.TestCase):
         self.assertEqual(loaded.goals[0].description, "checkmate the opponent")
         self.assertEqual(len(loaded.constraints), 1)
         self.assertEqual(loaded.constraints[0].category, "king_safety")
+        self.assertEqual(loaded.deductions, world.deductions)
 
 
 class EpisodePersistenceTests(unittest.TestCase):

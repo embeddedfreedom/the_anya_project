@@ -37,7 +37,7 @@ from __future__ import annotations
 import copy
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from core.book import Concept
@@ -914,14 +914,55 @@ def _match_generalised_text(
             rest = line[len("when "):].strip()
             if " hits " in rest:
                 left, right = rest.split(" hits ", 1)
+                left = left.strip()
                 right = right.split(" over steps", 1)[0].strip()
                 saw_constraint = True
-                ids = {
-                    str(getattr(obj, "id", ""))
-                    for obj in bound_objects.values()
-                }
-                if left.strip() not in ids or right not in ids:
-                    matched = False
+                if left in bound_objects and right in bound_objects:
+                    left_obj = bound_objects[left]
+                    right_obj = bound_objects[right]
+                    relations = getattr(left_obj, "relations", None) or {}
+                    targets = (
+                        relations.get("hits", [])
+                        if isinstance(relations, dict)
+                        else []
+                    )
+                    if not isinstance(targets, (list, tuple, set)):
+                        targets = [targets]
+                    target_ids = {str(target) for target in targets}
+                    if str(getattr(right_obj, "id", "")) not in target_ids:
+                        matched = False
+                else:
+                    # Literal object IDs from the taught-instance human layer.
+                    # Both IDs must be bound in the taught order; reversed
+                    # role bindings must not satisfy the rule.
+                    def _role_order_key(role: str) -> tuple[str, int, str]:
+                        prefix, sep, suffix = str(role).rpartition("_")
+                        if sep and suffix.isdigit():
+                            return prefix, int(suffix), str(role)
+                        return str(role), 0, str(role)
+
+                    roles = sorted(
+                        bound_objects.keys(), key=_role_order_key
+                    )
+                    left_roles = [
+                        role
+                        for role in roles
+                        if str(getattr(bound_objects[role], "id", ""))
+                        == left
+                    ]
+                    right_roles = [
+                        role
+                        for role in roles
+                        if str(getattr(bound_objects[role], "id", ""))
+                        == right
+                    ]
+                    if (
+                        not left_roles
+                        or not right_roles
+                        or roles.index(left_roles[0])
+                        >= roles.index(right_roles[0])
+                    ):
+                        matched = False
             continue
         if line.startswith("then concept"):
             continue
@@ -1174,6 +1215,8 @@ def _evaluate_chain(
         for base_name in bases:
             base = getattr(book, "concepts", {}).get(base_name)
             if base is None or base.name in visited:
+                chain_trace.append(str(base_name))
+                base_matches.append(False)
                 continue
             base_bound = bound_objects
             if isinstance(role_map, dict):
@@ -1199,8 +1242,9 @@ def _evaluate_chain(
                 visited | {base.name},
             )
             chain_trace.extend(base_trace)
-            if base_match is not None:
-                base_matches.append(base_match)
+            # A composition base that cannot be evaluated (no executable
+            # rule, e.g. an unruled concept) does not satisfy the base.
+            base_matches.append(bool(base_match))
         if base_matches:
             composition_match = (
                 any(base_matches) if operator == "OR" else all(base_matches)
@@ -1604,14 +1648,25 @@ def compose_concepts_from_matches(
     book: Any,
     max_compositions: int = 8,
     max_slots: int = 6,
+    *,
+    add_to_book: bool = True,
+    existing_proposals: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Auto-propose provisional composed concepts from co-occurring matches.
 
     Inspects pairs of distinct non-composed concepts that matched in the same
     thought step and share at least one object ID.  For each new canonical
     ``(bases, role_map)`` combination, creates a ``status="provisional"``
-    composed ``Concept`` (operator ``"AND"``) in ``book`` with unified global
-    role names (``obj_1``, ``obj_2``, ...).
+    composed ``Concept`` (operator ``"AND"``) with unified global role names
+    (``obj_1``, ``obj_2``, ...).
+
+    When ``add_to_book`` is true (default) the provisional concept is added
+    to ``book``.  When false, ``book`` is treated as read-only: the concept
+    is only returned in the proposal summaries (which include a
+    JSON-serializable ``definition`` that can be passed to
+    ``Concept(**definition)`` after review).  ``existing_proposals`` lets
+    non-committing callers deduplicate against proposals made earlier in the
+    same decision.
 
     Safety & anti-explosion invariants:
     - Never self-promotes: every proposed concept stays ``provisional`` until
@@ -1631,6 +1686,7 @@ def compose_concepts_from_matches(
     if not concepts_dict:
         return []
 
+    used_names: set[str] = set(concepts_dict.keys())
     # Build deduplication set of existing AND compositions in the book.
     existing_sigs: set[Any] = set()
     for existing in concepts_dict.values():
@@ -1644,6 +1700,21 @@ def compose_concepts_from_matches(
         rmap = params.get("role_map") if isinstance(params, dict) else {}
         if isinstance(rmap, dict) and bases:
             existing_sigs.add(_composition_signature(bases, rmap))
+
+    # Deduplicate against earlier non-committing proposals (e.g. other
+    # candidates/steps in the same decision).
+    for proposal in existing_proposals or []:
+        if not isinstance(proposal, dict):
+            continue
+        proposal_name = proposal.get("name")
+        if isinstance(proposal_name, str) and proposal_name:
+            used_names.add(proposal_name)
+        proposal_bases = [str(b) for b in (proposal.get("bases") or [])]
+        proposal_rmap = proposal.get("role_map")
+        if proposal_bases and isinstance(proposal_rmap, dict):
+            existing_sigs.add(
+                _composition_signature(proposal_bases, proposal_rmap)
+            )
 
     # Filter to valid atomic/deduced match entries with non-empty object bindings.
     eligible: list[tuple[str, Concept, dict[str, str]]] = []
@@ -1720,7 +1791,7 @@ def compose_concepts_from_matches(
             )
             candidate_name = base_name
             suffix = 2
-            while candidate_name in concepts_dict:
+            while candidate_name in used_names:
                 candidate_name = f"{base_name}::{suffix}"
                 suffix += 1
 
@@ -1772,7 +1843,9 @@ def compose_concepts_from_matches(
                 created_at=time.time(),
                 updated_at=time.time(),
             )
-            book.add(composed)
+            if add_to_book:
+                book.add(composed)
+            used_names.add(candidate_name)
             existing_sigs.add(sig)
             proposed.append(
                 {
@@ -1783,6 +1856,7 @@ def compose_concepts_from_matches(
                     "shared_objects": shared_roles,
                     "objects": global_to_id,
                     "status": "provisional",
+                    "definition": asdict(composed),
                 }
             )
 

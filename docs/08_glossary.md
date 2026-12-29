@@ -117,15 +117,19 @@ bound-object names (e.g. mapping a base `obj_1` to global `obj_3`).
 
 **Thought-Copy deduction** — Deduction recorded inside `WorldState.deductions`
 during projection when `EngineConfig.enable_thought_deductions=True`.
-Isolated per Thought Copy by `copy_world()`. `provisional` matches are
-read-only observations; only `active` (human-promoted) concepts invoke
+Isolated per Thought Copy by `copy_world()` and persisted in world snapshots.
+Only `active` and `provisional` concepts are evaluated; `provisional` matches
+are read-only observations, and only `active` (human-promoted) concepts invoke
 `DomainProfile.apply_deduction_effect()` to update the projected world.
+Binding enumeration is capped by `EngineConfig.max_deduction_bindings`.
 
 **Auto-composition** — Automatic proposal of `provisional` `AND` composed
 concepts from pairs of distinct non-composed concepts that matched in the same
 thought step and share at least one object ID (`compose_concepts_from_matches()`,
-opt-in via `EngineConfig.enable_auto_composition`). Deduplicated by canonical
-`(bases, role_map)` and never self-promotes.
+opt-in via `EngineConfig.enable_auto_composition`). During projection proposals
+are trace-only (each carries a serializable `definition`) and never mutate the
+shared `ObjectBook`; direct helper calls keep `add_to_book=True` by default.
+Deduplicated by canonical `(bases, role_map)` and never self-promotes.
 
 **Concept lifecycle** — The states a concept passes through:
 `active` (usable for recognition), `provisional` (tentatively usable),
@@ -299,7 +303,8 @@ made of (squares, grid cells, lanes, slots).
 Copies.
 
 **State hash** — A content-addressed hash of a world state, used for change
-detection and cache keys. Defined in `core/signature.py` (`state_hash`).
+detection and cache keys. Excludes derived/volatile data, including
+`WorldState.deductions`. Defined in `core/signature.py` (`state_hash`).
 
 **Thought Copy** — A private deep copy of the world used to project
 candidates without touching reality. Defined in `core/copy.py` (`copy_world`).

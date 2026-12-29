@@ -650,7 +650,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest tests.test_e2e_pipeli
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-The full suite reports 237 tests on `deduction_world_interaction` (`219` on `inductive_generalisation`, `197` on `master`). Optional visualiser smoke test (offscreen):
+The full suite reports 245 tests on `deduction_world_interaction` (`219` on `inductive_generalisation`, `197` on `master`). Optional visualiser smoke test (offscreen):
 
 ```bash
 QT_QPA_PLATFORM=offscreen SDL_VIDEODRIVER=dummy PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. \

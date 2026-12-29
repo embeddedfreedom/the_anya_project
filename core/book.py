@@ -499,6 +499,21 @@ class ObjectBook:
             previous_snapshot=prior,
         )
 
+    def demote(self, concept_name: str, author: str = "system") -> None:
+        """Return a promoted concept to provisional status and record it."""
+        concept = self.concepts.get(concept_name)
+        if concept is None:
+            return
+        prior = concept_snapshot(concept)
+        concept.status = "provisional"
+        self.record_version(
+            concept_name,
+            "demote",
+            f"demoted to provisional by {author}",
+            author,
+            previous_snapshot=prior,
+        )
+
     def retire(self, concept_name: str, author: str = "system") -> None:
         """Retire a concept (Section 6.2 source semantics)."""
         concept = self.concepts.get(concept_name)

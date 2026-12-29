@@ -15,7 +15,7 @@ likely cause and a step-by-step fix.
 1. Find the symptom that matches what you see.
 2. Follow the **Check** steps in order.
 3. Apply the **Fix** when the check confirms the cause.
-4. Re-run `python3 main.py` and the test suite to confirm.
+4. Re-run `python3 run_domain.py chess` and the test suite to confirm.
 
 ---
 
@@ -25,7 +25,7 @@ likely cause and a step-by-step fix.
 |---|---------|---------|
 | 1 | `ModuleNotFoundError: No module named 'core'` | 11.1 |
 | 2 | `ImportError` for any core module | 11.1 |
-| 3 | `python3 main.py` prints nothing or exits silently | 11.2 |
+| 3 | `python3 run_domain.py chess` prints nothing or exits silently | 11.2 |
 | 4 | All candidates are `FEASIBLE=False` | 11.3 |
 | 5 | The engine keeps switching modes | 11.4 |
 | 6 | Fail-safe is invoked when you don't expect it | 11.5 |
@@ -63,18 +63,18 @@ If it is empty or does not contain the repository root, that is the cause.
 
 ```bash
 export PYTHONPATH=/path/to/your/anya/repository
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
 ```
 
 Or from within the repository root:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
 ```
 
 ---
 
-## 11.2 — `python3 main.py` prints nothing or exits silently
+## 11.2 — `python3 run_domain.py chess` prints nothing or exits silently
 
 **Symptom:** The command runs but produces no output, or exits with code 0
 and nothing printed.
@@ -87,7 +87,7 @@ block in the domain's `generate_candidates` or `apply_candidate`.
 Run with full traceback output:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -X dev main.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -X dev run_domain.py chess
 ```
 
 Or wrap the call to catch exceptions:
@@ -95,9 +95,13 @@ Or wrap the call to catch exceptions:
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -c "
 import traceback
+from core.engine import EngineConfig, ThoughtEngine
+from core.memory import MemorySystem
+from domains.chess import PROFILE, make_world
 try:
-    import main
-    main.main()
+    engine = ThoughtEngine(PROFILE, MemorySystem(), EngineConfig(horizon=2))
+    trace = engine.decide(make_world(), PROFILE, trace_id='debug')
+    from trace.log import print_trace; print_trace(trace)
 except Exception:
     traceback.print_exc()
 "
@@ -362,7 +366,7 @@ file <file-path>
 **Fix:**
 
 - Use the JSON form: `trace.to_dict()` gives a full dictionary.
-- Use `trace.log.print_trace(trace)` (already used by `main.py`) for the
+- Use `trace.log.print_trace(trace)` (already used by `run_domain.py`) for the
   formatted text rendering.
 - Filter to the fields you care about:
 

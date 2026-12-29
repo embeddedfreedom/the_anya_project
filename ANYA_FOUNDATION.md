@@ -7,7 +7,7 @@
 # ANYA Foundation Specification
 
 **Version:** 2.0 — gap-closure revision  
-**Status:** Implemented on `master`. All five core blocks and reference domains are complete and tested.  
+**Status:** Core five blocks and reference domains are implemented on `master`; branch `deduction_world_interaction` adds the opt-in deductive interaction extension described in §28.7.\
 **Language:** Python 3.11+ (standard library first; optional NumPy/OpenCV only for classical array and image math in the AV perception layer).  
 **Hard rule:** No neural networks. No LLMs. No learned embeddings. No gradient-based training. Ever.
 
@@ -15,7 +15,7 @@
 
 **Domain maturity:** All domain profiles (chess, maze, AV, tic-tac-toe) are **reference implementations** created to prove ANYA's domain-neutrality — they are **not hardened production systems**. The core engine (`core/`) is the hardened, domain-neutral component; each `domains/<name>/` is a proof-of-concept showing how the same five blocks apply to a different problem area.
 
-**Revision note:** This revision closes the 45 specification gaps and 5 consistency defects identified in v1. The full ledger is in Section 26. All changes are implemented on `master`.
+**Revision note:** This revision closes the 45 specification gaps and 5 consistency defects identified in v1. The full ledger is in Section 26. The v1 gap-closure changes are implemented on `master`; the later deductive interaction extension is described in §28.7.
 
 ---
 
@@ -134,7 +134,7 @@ If ANYA sees something it does not recognize, the object enters the **Unknown Bu
 | **Deterministic by default**            | Equal inputs and equal configuration produce equal traces and equal choices.                                                                     |
 | **Fail safe, never silent**             | If no feasible action exists, a domain fail-safe hook is called and the reason is traced.                                                        |
 | **Derived state is recomputed**         | Relations, collisions, and salience are derived from current records; stale copies are never trusted.                                            |
-| **No silent mutation of shared state**  | The Thought Engine mutates only the Thought Copy, never the real world or shared concept library.                                                |
+| **No silent mutation of shared state**  | The Thought Engine mutates only the Thought Copy, never the real world or shared concept library; provisional deductions and auto-composition proposals stay trace-only until human-promoted. |
 | **Requirements traceability**           | Every user requirement maps to a section and an exit criterion (Section 25).                                                                     |
 
 ---
@@ -1521,7 +1521,7 @@ canonical = {
 state_hash = sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
 ```
 
-Excluded from the hash: salience, recognition confidence, memory links, trace ids, relations, and any derived value.
+Excluded from the hash: salience, recognition confidence, memory links, trace ids, relations, `WorldState.deductions` (they are derived observations), and any derived value.
 
 `action_hash` uses the same canonical JSON approach over `{schema, parameters, agent_id}`.
 
@@ -2597,8 +2597,11 @@ objects, rule flag, discrepancy ID), and `discrepancy_ids`.
 
 Deductions live inside each Thought Copy via `WorldState.deductions` (isolated
 by `copy_world()` so nothing leaks into the real world or sibling branches).
-Two optional `DomainProfile` hooks (default no-ops) connect the spatiotemporal
-world and the deductive layer:
+World snapshots persist and restore deductions through
+`save_world()`/`load_world()`; `state_hash()` intentionally excludes deductions
+because they are derived observations rather than state identity. Two optional
+`DomainProfile` hooks (default no-ops) connect the spatiotemporal world and the
+deductive layer:
 
 - **`derive_relations(world) -> int`** — recomputes spatiotemporal relations
   (e.g. `approaches`, `blocks`, `hits`) from current positions, velocities,
@@ -2612,21 +2615,32 @@ a `book` is supplied to `ThoughtEngine`, `_run_thought_deduction_cycle()` runs
 after every projection step in `_project_candidate()`:
 
 1. **World → Deduction:** calls `profile.derive_relations(projected)`.
-2. **Evaluate:** binds executable concepts in `self.book` (single-role,
-   multi-role, and composed via `role_map`, including passive objects) using
-   `evaluate_concept_chain()`, bounded by `max_deduction_layers` (default 3)
-   and a per-concept binding cap.
+2. **Evaluate:** binds executable concepts in `self.book` — recognizer specs,
+   human/teacher rule concepts, and compositions resolved via `role_map`,
+   including passive objects — against object bindings using
+   `evaluate_concept_chain()`. Only `active` and `provisional` concepts are
+   evaluated (`disputed`/`retired` are skipped). Evaluation is bounded by
+   `max_deduction_layers` (default 3) and `max_deduction_bindings` (default
+   256 binding permutations per concept per pass; `0` means unlimited).
+   Truncated binding enumeration emits a `deduction_binding_truncated` step
+   event and increments `DecisionTrace.deductions.bindings_truncated`. For
+   composition bases, missing, cyclic, or unruled bases evaluate to `False`
+   (`AND` requires all bases; `OR` succeeds when any base matches), while an
+   unruled parent lineage remains neutral and an unruled root is `False`.
 3. **Synchronous Deduction → World:** at the end of each pass (so pass order
    never depends on concept name ordering), invokes
    `profile.apply_deduction_effect(projected, record)` **only for
    `status == "active"`** concepts. If the world changed, repeats up to
    `max_deduction_passes` (default 2) so chained deductions can fire.
-4. **Trace:** records matches on `projected.deductions`,
+4. **Trace:** each projected step advances `projected.step`/`timestamp` before
+   running the cycle so `world.step` matches each record's `step` (1..N).
+   Matches are recorded on `projected.deductions`,
    `step_record["deductions"]`, `Candidate.deductions`, and
    `DecisionTrace.deductions` (`enabled`, `max_passes`, `max_layers`,
-   `deductions_count`, `effects_applied`, `records`, `auto_composed`).
-   `include_provisional_deductions` (default `True`) controls whether
-   `provisional` matches are recorded as read-only observations.
+   `max_bindings`, `bindings_truncated`, `deductions_count`, `effects_applied`,
+   `records`, `auto_composed`). `include_provisional_deductions` (default
+   `True`) controls whether `provisional` matches are recorded as read-only
+   observations.
 
 When `EngineConfig.enable_auto_composition` is `True` (default `False`),
 `compose_concepts_from_matches()` inspects pairs of distinct non-composed,
@@ -2635,4 +2649,9 @@ object ID (skipping self-pairs and parent/child lineage pairs), unifies roles
 deterministically into `obj_1`, `obj_2`, …, deduplicates by canonical
 `(bases, role_map)`, and proposes a **`status="provisional"`** composed `AND`
 concept (`proposed_by="auto_composition"`, bounded by `max_auto_compositions`,
-default 8, and `max_slots=6`). Auto-composed concepts never self-promote.
+default 8, and `max_slots=6`). During projection the engine calls the helper
+with `add_to_book=False`: proposals are emitted only on
+`DecisionTrace.deductions.auto_composed` (each with a serializable `definition`)
+and are deduplicated across the decision, so projection never mutates the
+shared `ObjectBook`. Direct callers retain the default `add_to_book=True`.
+Auto-composed concepts never self-promote.

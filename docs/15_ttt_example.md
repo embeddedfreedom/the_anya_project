@@ -524,5 +524,5 @@ Budget: projections=0, elapsed_ms=0.1, exhausted=False
 - Code: `domains/tictactoe/` on `master` (~707 lines across 10 files).
 - Entry point: `domains/tictactoe/run.py` (runs one decision through `ThoughtEngine`).
 - Policy helpers: `domains/tictactoe/policy.py` (`winning_move_available`, `center_is_free`).
-- Tests: there is **no dedicated** `tests/domains/test_tictactoe.py` suite yet — the domain is a lightweight reference profile, not a full showcase like chess or maze. See `01_introduction.md` line 306.
+- Tests: `tests/domains/test_tictactoe.py` verifies the domain plugs into all five ANYA blocks with zero edits to core. The domain is a lightweight reference profile, not a full showcase like chess or maze.
 - Related docs: `05_chess_example.md`, `06_maze_example.md`, `07_terrain_example.md`.

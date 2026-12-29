@@ -35,6 +35,7 @@ ever stored or loaded from data files.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shutil
@@ -566,6 +567,7 @@ def _world_payload(world: WorldState) -> dict[str, Any]:
             _serialize_constraint(constraint) for constraint in world.constraints
         ],
         "attachments": world.attachments,
+        "deductions": copy.deepcopy(list(world.deductions)),
     }
 
 
@@ -599,6 +601,13 @@ def _world_from_payload(payload: dict[str, Any]) -> WorldState:
         goals=goals,
         constraints=constraints,
         attachments=payload.get("attachments", {}),
+        deductions=copy.deepcopy(
+            [
+                item
+                for item in (payload.get("deductions", []) or [])
+                if isinstance(item, dict)
+            ]
+        ),
     )
 
 

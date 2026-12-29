@@ -310,7 +310,9 @@ def action_hash(...) -> str
 Content-addressed hashes produced by canonicalizing world state and action
 data via `canonicalize_value` (which sorts dict keys, normalizes floats, etc.),
 then serializing to JSON and computing a SHA-256 hash. Used for snapshot
-identity, cache keys, and change detection.
+identity, cache keys, and change detection. Derived/volatile data is excluded
+from `state_hash()`, including `WorldState.deductions` and other deduction
+observations.
 
 ---
 
@@ -601,12 +603,14 @@ Sort by:
 - Top two candidates within 0.05 confidence → `DISPUTED` (both record a dispute)
 - Otherwise → `MATCH` (top concept records a match)
 
-#### `record_version` / `restore` / `promote` / `retire`
+#### `record_version` / `restore` / `promote` / `demote` / `retire`
 
 - `record_version(concept_name, change_type, summary, ...)` — Snapshot the
   current concept, increment its version, append to `version_history`.
 - `restore(concept_name, ...)` — Revert to a previous snapshot.
 - `promote(concept_name)` — Change `provisional` → `active`, record version.
+- `demote(concept_name)` — Return a promoted concept to `provisional`, record
+  version (`change_type="demote"`).
 - `retire(concept_name)` — Change status → `retired`, record version.
 
 Retired concepts are skipped by `active_concepts()` and `classify()`.
@@ -1139,6 +1143,13 @@ class EngineConfig:
     # Opt-in runtime induction during agent interaction (Block 5 extension)
     max_induction_layers: int = 3            # Max induced layer index; 0 disables
     induction_budget_ms: float | None = None # Wall-clock budget per decision
+    enable_thought_deductions: bool = False  # Opt-in bidirectional world↔deduction passes
+    max_deduction_passes: int = 2            # Max deduction cycles per projection step
+    max_deduction_layers: int = 3            # Max evaluate_concept_chain() depth
+    max_deduction_bindings: int = 256        # Cap on binding permutations per concept per pass
+    include_provisional_deductions: bool = True  # Record provisional matches as read-only
+    enable_auto_composition: bool = False    # Opt-in provisional AND concept proposals
+    max_auto_compositions: int = 8           # Cap on auto-composition proposals per cycle
 ```
 
 **Default salience weights:**
@@ -2042,7 +2053,10 @@ present, and parent lineage contributes provenance and fallback. Composition
 `parameters.role_map` (base name → `{base_role: bound_role}`) remaps base
 concept roles onto shared bound objects (e.g. a base `obj_1` can bind to
 global `obj_3`). An unruled root evaluates to `False`; an unruled ancestor
-inside a chain is neutral.
+inside a parent chain is neutral. For explicit composition bases, however,
+missing, cyclic, or unruled bases evaluate as `False`: `AND` requires every
+base to match (so a missing/unruled base fails the composition), while `OR`
+matches when any base matches.
 
 > **Live demo:** `demos/visualize_av_deduction.py` (see
 > `docs/18_av_deduction_demo.md`) evaluates `APPROACHES ∧ BLOCKS → STOPS_AT`
@@ -2082,19 +2096,34 @@ When `EngineConfig.enable_thought_deductions=True` (default `False`) and
 `book` is passed to `ThoughtEngine`, `_run_thought_deduction_cycle()` runs
 after every projection step in `_project_candidate()` with synchronous
 end-of-pass effect application (so pass results never depend on concept name
-ordering), bounded by `max_deduction_passes` (default `2`) and
-`max_deduction_layers` (default `3`). Matches are recorded on
+ordering), bounded by `max_deduction_passes` (default `2`),
+`max_deduction_layers` (default `3`), and `max_deduction_bindings` (default
+`256` binding permutations per concept per pass; `0` = unlimited). Only
+`active` and `provisional` concepts are evaluated (`disputed`/`retired` are
+skipped); rule-backed concepts (`recognizer_spec` or `human_rule`) and
+compositions are both admitted. Truncated binding enumeration appends a
+`deduction_binding_truncated` step event and increments
+`DecisionTrace["deductions"]["bindings_truncated"]`. Matches are recorded on
 `projected.deductions`, `step_record["deductions"]`, `Candidate.deductions`,
-and `DecisionTrace["deductions"]` (which also includes `auto_composed`).
-`include_provisional_deductions` (default `True`) keeps `provisional` matches
-visible as read-only observations.
+and `DecisionTrace["deductions"]` (which also includes `max_bindings`,
+`bindings_truncated`, and `auto_composed`). `include_provisional_deductions`
+(default `True`) keeps `provisional` matches visible as read-only observations.
+Each projected step advances `projected.step`/`timestamp` before running the
+cycle so `world.step` matches each record's `step` (1..N). Deduction records
+round-trip through `save_world()`/`load_world()` but are excluded from
+`state_hash()` as derived observations.
 
 When `EngineConfig.enable_auto_composition=True` (default `False`),
-`compose_concepts_from_matches()` automatically proposes **`provisional`**
-`AND` composed concepts from pairs of distinct non-composed concepts that
-matched in the same step and share at least one object ID (deduplicated by
-canonical `(bases, role_map)`, skipping self/lineage/retired pairs, bounded
-by `max_auto_compositions`, default `8`, and `max_slots=6`).
+`compose_concepts_from_matches()` proposes **`provisional`** `AND` composed
+concepts from pairs of distinct non-composed concepts that matched in the same
+step and share at least one object ID (deduplicated by canonical
+`(bases, role_map)`, skipping self/lineage/retired pairs, bounded by
+`max_auto_compositions`, default `8`, and `max_slots=6`). During projection the
+engine calls the helper with `add_to_book=False`: proposals are emitted only on
+the decision trace (each includes a serializable `definition`) and are
+deduplicated across the decision, so projection never mutates the shared
+`ObjectBook`. Direct callers retain the default `add_to_book=True` when they
+explicitly want to add a provisional concept.
 
 The reference AV profile (`domains/av/config.py`) implements both hooks:
 `AVProfile.derive_relations()` computes `approaches`, `blocks`, and `hits`

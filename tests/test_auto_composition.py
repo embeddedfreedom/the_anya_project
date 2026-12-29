@@ -201,6 +201,25 @@ class TestAutoComposition(unittest.TestCase):
             [],
         )
 
+    def test_non_committing_proposal_leaves_book_untouched(self) -> None:
+        book, col_name, back_name = self._teach_collision_and_backed()
+        matches = [
+            {"concept": col_name, "objects": {"obj_1": "a", "obj_2": "s"}},
+            {"concept": back_name, "objects": {"obj_1": "b", "obj_2": "s"}},
+        ]
+        before = set(book.concepts)
+        first = compose_concepts_from_matches(matches, book, add_to_book=False)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(set(book.concepts), before)
+        self.assertIn("definition", first[0])
+        second = compose_concepts_from_matches(
+            matches,
+            book,
+            add_to_book=False,
+            existing_proposals=first,
+        )
+        self.assertEqual(second, [])
+
     def test_thought_engine_auto_composes_approaches_and_blocks(self) -> None:
         book = ObjectBook()
         car = _make_obj(
@@ -243,14 +262,23 @@ class TestAutoComposition(unittest.TestCase):
             ),
             book=book,
         )
+        before_book = set(book.concepts)
         trace = engine.decide(world, PROFILE, trace_id="t_autocomp")
 
         auto = trace["deductions"]["auto_composed"]
         self.assertEqual(len(auto), 1)
         self.assertEqual(auto[0]["name"], "APPROACHES_AND_BLOCKS")
         self.assertEqual(auto[0]["status"], "provisional")
-        self.assertIn("APPROACHES_AND_BLOCKS", book.concepts)
-        self.assertEqual(book.concepts["APPROACHES_AND_BLOCKS"].status, "provisional")
+        # Projection must not mutate the shared ObjectBook: proposals are
+        # trace-only until a human explicitly commits them.
+        self.assertEqual(set(book.concepts), before_book)
+        self.assertNotIn("APPROACHES_AND_BLOCKS", book.concepts)
+        self.assertIn("definition", auto[0])
+        self.assertEqual(auto[0]["definition"]["status"], "provisional")
+        from core.book import Concept
+
+        proposal = Concept(**auto[0]["definition"])
+        self.assertEqual(proposal.name, "APPROACHES_AND_BLOCKS")
         # Auto-composed concepts stay provisional and never mutate the Thought Copy.
         self.assertEqual(trace["deductions"]["effects_applied"], 0)
 

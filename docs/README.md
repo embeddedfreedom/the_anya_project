@@ -70,5 +70,5 @@ Run the full test suite from the repository root:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 237 tests pass on `deduction_world_interaction` (`219` on `inductive_generalisation`, `197` on `master`).
+All 245 tests pass on `deduction_world_interaction` (`219` on `inductive_generalisation`, `197` on `master`).
 

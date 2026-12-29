@@ -117,7 +117,7 @@ Documentation lives under [`docs/`](docs/README.md):
 │   └── log.py            # DecisionTrace renderer
 ├── config/
 │   └── settings.py       # framework defaults
-├── tests/                # unit tests (237 tests)
+├── tests/                # unit tests (245 tests)
 └── ANYA_FOUNDATION.md    # design specification and rationale
 ```
 
@@ -161,15 +161,18 @@ Documentation lives under [`docs/`](docs/README.md):
   intersection scene (road, vehicles, signals, pedestrians) with live
   deductive concept-chain evaluation (`APPROACHES ∧ BLOCKS → STOPS_AT`).
   Side-panel tabs show the Thought Engine's decision trace, candidate
-  evaluations, and live Thought-Copy deductions per tick (with a toggle to
-  promote `STOPS_AT` from `provisional` observation to an `active` effect).
+  evaluations, and live Thought-Copy deductions per tick (with a versioned
+  toggle to promote/demote `STOPS_AT` between `provisional` observation and
+  `active` effect via `ObjectBook.promote()` / `ObjectBook.demote()`).
   Requires `pygame` and `PySide6`. **Teaching visualiser, not a reference domain.**
   On branch `deduction_world_interaction`, `enable_thought_deductions=True`
   feeds **active (human-promoted)** deductions back into each Thought Copy;
-  `provisional` deductions remain read-only observations. Auto-composition of
-  co-occurring shared-object matches into `provisional` `AND` concepts is
-  available via `compose_concepts_from_matches()` and
-  `EngineConfig.enable_auto_composition=True`.
+  `provisional` deductions remain read-only observations. The visualiser
+  enables thought deductions only and composes `STOPS_AT` manually.
+  Auto-composition of co-occurring shared-object matches into `provisional`
+  `AND` concepts is a separate opt-in (`compose_concepts_from_matches()` and
+  `EngineConfig.enable_auto_composition=True`); during projection it emits
+  trace-only proposals and never mutates the shared `ObjectBook`.
 - **Reference profiles** — AV (`domains/av/`), tic-tac-toe (`domains/tictactoe/`): lightweight stubs with reader, objects, actions, constraints, modes, fail-safe, and `DomainProfile`. AV includes working collision avoidance, speed limit, traffic light, and comfort constraints. Minimal compared to the full showcases (`chess`, `maze`). Tic-tac-toe has a walkthrough in `docs/15_ttt_example.md`.
   **Reference implementations — demonstrate domain-neutrality, not production systems.**
 - **Inductive generalisation** (branch `inductive_generalisation`) —
@@ -240,4 +243,4 @@ See [`docs/09_quick_start.md`](docs/09_quick_start.md) for running `ThoughtEngin
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 237 tests pass on `deduction_world_interaction` (`219` on `inductive_generalisation`, `197` on `master`).
+All 245 tests pass on `deduction_world_interaction` (`219` on `inductive_generalisation`, `197` on `master`).

@@ -23,13 +23,21 @@ corridor-like setup — not autonomous-driving software.
 > computes `approaches`, `blocks`, and `hits` from actual positions and
 > velocities inside the Thought Copy, and `evaluate_concept_chain()` records
 > matching concepts in `WorldState.deductions` and `DecisionTrace["deductions"]`.
-> `STOPS_AT` starts as `provisional` (read-only observation); toggling
-> **Promote STOPS_AT (active effect)** promotes it to `active` so
+> Only `active` and `provisional` concepts are evaluated (`disputed`/`retired`
+> are skipped), including rule-backed concepts and compositions. `STOPS_AT`
+> starts as `provisional` (read-only observation); toggling **Promote STOPS_AT
+> (active effect)** calls `ObjectBook.promote()` to make it `active` so
 > `AVProfile.apply_deduction_effect()` halts the ego and records
-> `must_yield_to` inside the Thought Copy. Co-occurring shared-object matches
-> can also be auto-proposed as `provisional` `AND` concepts via
-> `compose_concepts_from_matches()` when `EngineConfig.enable_auto_composition=True`.
-> Outside this visualiser, both flags default to `False`.
+> `must_yield_to` inside the Thought Copy. Unchecking calls `ObjectBook.demote()`
+> to return it to `provisional`; both record a version-history entry.
+> Binding enumeration is capped by `max_deduction_bindings` (default `256`;
+> `0` = unlimited) with truncation traced. Deduction records round-trip through
+> `save_world()`/`load_world()` but are excluded from `state_hash()`.
+> The visualiser composes `STOPS_AT` manually and does not enable automatic
+> composition. The separate opt-in `EngineConfig.enable_auto_composition`
+> feature proposes `provisional` `AND` concepts from co-occurring shared-object
+> matches on the decision trace without mutating the shared `ObjectBook`. Both
+> flags default to `False`.
 
 To run:
 
@@ -42,7 +50,7 @@ headless demos remain standard-library only.
 
 Assumes you have read `01_introduction.md`, `02_architecture.md`,
 `03_core_reference.md` (especially the `evaluate_concept_chain` and
-`learn_instance` sections), and `17_corridor_demo.md`.
+`teach_instance` sections), and `17_corridor_demo.md`.
 
 ---
 
@@ -64,9 +72,11 @@ The visualiser merges two views of ANYA's reasoning into one window:
 **Decision & deduction panels** (PySide6 widgets, right):
 
 - Three tabbed panels: **Decision** (Thought Engine trace), **Concept Chain**
-  (per-concept match status), **Candidates** (all evaluated actions with
+  (per-concept match status, why-no-match details, and a summary of Thought
+  Engine deduction records), **Candidates** (all evaluated actions with
   costs and violations).
-- Play/Pause/Step/Reset controls and speed slider.
+- Play/Pause/Step/Reset controls, **Show concept chain**, **Promote STOPS_AT
+  (active effect)** (promote/demote), and speed slider.
 
 ---
 
@@ -76,7 +86,7 @@ The visualiser is built from four classes, each with a single responsibility:
 
 | Class | File location | Role |
 |---|---|---|
-| `DeductionPipeline` | `demos/visualize_av_deduction.py` | Teaches APPROACHES and BLOCKS via `teach_instance()`, composes STOPS_AT from them, and evaluates the chain against live scene objects |
+| `DeductionPipeline` | `demos/visualize_av_deduction.py` | Teaches APPROACHES and BLOCKS via `teach_instance()`, composes STOPS_AT from them, promotes/demotes STOPS_AT via `ObjectBook.promote()`/`demote()`, and evaluates the chain against live scene objects |
 | `AVSceneState` | `demos/visualize_av_deduction.py` | Builds a custom AV world with the ego far behind the intersection, runs the Thought Engine loop, and advances all objects visually |
 | `SceneRenderer` | `demos/visualize_av_deduction.py` | Draws the full scene on a pygame surface — road, vehicles, signals, HUD bar, concept overlay |
 | `AVDeductionVisualizer` | `demos/visualize_av_deduction.py` | PySide6 `QMainWindow` that composes the canvas QLabel, control panel, and tabbed info panels |
@@ -120,6 +130,22 @@ In `DeductionPipeline.__init__()`:
    `role_map` that binds the shared object (`obj_2` = intersection) across
    both base concepts.
 
+### Concept status, promotion, and effects
+
+The human layers (`APPROACHES` and `BLOCKS`) are created as `active`, while
+their deduced layers (`APPROACHES::L1`, `BLOCKS::L1`) start as `provisional`.
+`STOPS_AT` is also added as `provisional`. The engine evaluates both `active`
+and `provisional` concepts, but **only `active` concepts may invoke
+`profile.apply_deduction_effect()`**; provisional matches are read-only
+observations recorded in `WorldState.deductions`.
+
+The **Promote STOPS_AT (active effect)** checkbox flips the composed concept
+through `ObjectBook.promote()` and `ObjectBook.demote()` (with version-history
+entries) rather than assigning `Concept.status` directly. When active,
+`AVProfile.apply_deduction_effect()` halts the ego in the Thought Copy and
+records `must_yield_to`; when demoted back to `provisional`, the deduction is
+still observed on the trace but has no effect on projected state.
+
 ### Live evaluation
 
 Every tick, `build_deduction_bound()` maps the live world objects into the
@@ -134,6 +160,13 @@ The trace returns concept names like
 and the visualiser re-evaluates each concept's recognizer_spec against the
 live bound objects (with role-map remapping) to show each as matched (✓)
 or not matched (✗) — independently of the chain's overall verdict.
+
+Composition bases that are missing, cyclic, or unruled evaluate as `False`
+for an explicit composition (`AND` requires every base; `OR` succeeds when
+any base matches), while an unruled parent lineage remains neutral. The
+Thought Engine's per-projection deduction summary is exposed in
+`DecisionTrace["deductions"]` alongside `max_bindings`, `bindings_truncated`,
+`deductions_count`, `effects_applied`, `records`, and `auto_composed`.
 
 ---
 
@@ -176,6 +209,7 @@ collision avoidance).
 | **Play / Pause** | Toggle automatic stepping at the configured interval |
 | **Reset** | Rebuild the world, engine, and deduction pipeline from scratch |
 | **Show concept chain** | Enable/disable the concept overlay on the scene and the Concept Chain tab |
+| **Promote STOPS_AT (active effect)** | Promote `STOPS_AT` to `active` (apply deduction effects in Thought Copies) or demote it back to `provisional` (read-only), recording version history via `ObjectBook.promote()`/`demote()` |
 | **Speed slider** | Adjust step delay from 50 ms to 2000 ms |
 
 ### Tabbed panels
@@ -192,6 +226,10 @@ collision avoidance).
 - The bound objects and their properties (id, class, position, relations)
 - Why no match: when BLOCKS::L1 fails, the explanation shows which relation
   or property was missing
+- Live `DecisionTrace["deductions"]` summary: match count, effects applied,
+  current `STOPS_AT` status, and per-projection records
+  (`s{step}p{pass} {action}: {concept} {objects}`, marking active effects with
+  `→ WORLD UPDATED`)
 
 **Candidates** — Lists every candidate action evaluated this tick:
 - Action ID, feasibility status (FEASIBLE/REJECTED), cost, rejection reason
@@ -216,7 +254,10 @@ Each call to `AVSceneState.tick()` performs these steps in order:
 ```
 1. Engine decides on current world state
    └─ ThoughtEngine.decide(world, profile)
-   └─ Returns DecisionTrace with candidates, selected action, budget
+   └─ Projects candidates on Thought Copies; each projected step advances
+      step/timestamp before running the deduction cycle so record steps
+      align with world.step, then returns DecisionTrace with candidates,
+      selected action, budget, and deductions summary
 
 2. Apply the selected action
    └─ apply_candidate(world, candidate_action(selected))
@@ -242,6 +283,37 @@ Each call to `AVSceneState.tick()` performs these steps in order:
 ---
 
 ## 7. Key design notes
+
+**Provisional deductions stay read-only.** A concept match only invokes
+`profile.apply_deduction_effect()` when the concept is `active`
+(human-promoted). `provisional` matches are still evaluated and recorded in
+`WorldState.deductions` for observation, but they never mutate projected
+objects, the real world, or sibling Thought Copies. The visualiser uses
+`ObjectBook.promote()`/`demote()`, so every toggle appends a version-history
+entry instead of silently editing status.
+
+**Binding limits and truncation are explicit.** `max_deduction_bindings`
+(default `256` permutations per concept per pass; `0` means unlimited) bounds
+role-binding enumeration. If a concept's bindings are cut off, the engine
+appends a `deduction_binding_truncated` step event and increments
+`DecisionTrace["deductions"]["bindings_truncated"]`, so truncation is visible
+rather than silent.
+
+**Deduction observations persist but do not change state identity.**
+`save_world()`/`load_world()` round-trip `WorldState.deductions` through JSON,
+including in the Thought Copy records. `state_hash()` deliberately excludes
+deduction records because they are derived observations; active deduction
+effects that change object state or context still change the hash through
+those canonical fields.
+
+**Auto-composition is trace-only during projection by default.** The
+visualiser composes `STOPS_AT` manually and leaves
+`enable_auto_composition=False`. When enabled elsewhere,
+`compose_concepts_from_matches()` receives `add_to_book=False` from the
+engine: proposals stay `provisional` on
+`DecisionTrace["deductions"]["auto_composed"]`, include a serializable
+`definition`, and never mutate the shared `ObjectBook` until a human reviews
+and commits them.
 
 **Why the velocity override?** The engine's `apply_candidate()` selects
 `stop(ego)` because it has the lowest cost (0.7500 vs 0.7558 for
@@ -302,3 +374,13 @@ cross-traffic indicators, speed-limit signs).
 
 Add tabs to the `QTabWidget` in `AVDeductionVisualizer.__init__()` and
 populate them in `_update_hud()`.
+
+### Reviewing a trace proposal
+
+If you later enable auto-composition, inspect
+`DecisionTrace["deductions"]["auto_composed"]`. Each proposal carries a
+serializable `definition`; after review, reconstruct it with
+`Concept(**definition)` and add it to the book as `provisional` via
+`book.add(...)`. Promote it with `book.promote(name, author=...)` only after
+human approval, and demote with `book.demote(name, author=...)` when the
+active effect should stop.

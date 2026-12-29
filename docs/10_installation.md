@@ -44,7 +44,7 @@ git checkout master
 git pull
 ```
 
-Work on `master` — it contains the core, all domains (chess, maze, AV, and tic-tac-toe), the terrain bucket demo (`demos/terrain_bucket_demo.py`), the corridor pipeline demo (`demos/corridor_pipeline_demo.py`), the optional visualizers (`demos/visualize_corridor.py`, `demos/visualize_av_deduction.py`, `domains/maze/visualiser/visualize_maze.py`), and all documentation.
+`master` contains the core, all domains (chess, maze, AV, and tic-tac-toe), the terrain bucket demo (`demos/terrain_bucket_demo.py`), the corridor pipeline demo (`demos/corridor_pipeline_demo.py`), the optional visualizers (`demos/visualize_corridor.py`, `demos/visualize_av_deduction.py`, `domains/maze/visualiser/visualize_maze.py`), and all documentation. For the deductive world-interaction extension described in §28.7, use branch `deduction_world_interaction`.
 
 ---
 
@@ -65,7 +65,7 @@ Debian/Ubuntu, `brew install python` on macOS).
 From the repository root:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
 ```
 
 Success looks like:
@@ -91,8 +91,8 @@ If you see a traceback or an error, see `11_troubleshooting.md`.
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-Success prints `Ran 237 tests in X.XXXs` followed by `OK`.
-All 237 tests pass on `deduction_world_interaction` (`219` on `inductive_generalisation`, `197` on `master`). If any test fails, see
+Success prints `Ran 245 tests in X.XXXs` followed by `OK`.
+All 245 tests pass on `deduction_world_interaction` (`219` on `inductive_generalisation`, `197` on `master`). If any test fails, see
 `11_troubleshooting.md`.
 
 ---
@@ -108,7 +108,7 @@ from core.book import ObjectBook
 from core.copy import WorldState
 from core.engine import EngineConfig, ThoughtEngine
 from core.memory import MemorySystem
-from domains.chess import PROFILE, make_world
+from domains.chess import PROFILE, make_book, make_world
 from trace.log import print_trace
 
 world = make_world()
@@ -135,7 +135,7 @@ To isolate ANYA from your system Python:
 python3 -m venv .venv
 source .venv/bin/activate        # Linux/macOS
 # .venv\Scripts\activate         # Windows
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 main.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 run_domain.py chess
 ```
 
 No `pip install` is needed inside the virtual environment either.

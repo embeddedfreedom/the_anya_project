@@ -238,7 +238,8 @@ def action_hash(...) -> str
 ```
 
 Canonical, content-addressed hashes of a world state and an action (Section
-11.6). Used for snapshots, cache keys, and change detection.
+11.6). Used for snapshots, cache keys, and change detection. `WorldState`
+deduction records are derived observations and are excluded from `state_hash()`.
 
 ### SignatureChannel (`core/profile.py`)
 
@@ -420,7 +421,14 @@ class WorldState:
     goals: list = field(default_factory=list)
     constraints: list = field(default_factory=list)
     attachments: dict = field(default_factory=dict)
+    deductions: list = field(default_factory=list)
 ```
+
+`deductions` holds Thought-Copy deduction records produced when
+`EngineConfig.enable_thought_deductions=True`. Records are deep-copied with the
+world by `copy_world()`, round-trip through `save_world()`/`load_world()`, and
+are intentionally excluded from `state_hash()` because they are derived
+observations rather than world-state identity.
 
 ```python
 def copy_world(world: WorldState,
@@ -593,6 +601,7 @@ class EngineConfig:
                  enable_thought_deductions=False,
                  max_deduction_passes=2,
                  max_deduction_layers=3,
+                 max_deduction_bindings=256,
                  include_provisional_deductions=True,
                  enable_auto_composition=False,
                  max_auto_compositions=8)
@@ -607,10 +616,18 @@ per-decision wall-clock budget for all runtime inductions combined.
 inside each Thought Copy (`WorldState.deductions`). `max_deduction_passes`
 caps synchronous deduction-to-world passes per projection step;
 `max_deduction_layers` caps `evaluate_concept_chain()` depth;
+`max_deduction_bindings` caps binding permutations per concept per pass
+(default `256`; `0` means unlimited), with truncation reported through
+`deduction_binding_truncated` step events and
+`DecisionTrace["deductions"]["bindings_truncated"]`;
 `include_provisional_deductions` records `provisional` matches as read-only
 observations (only `active` concepts invoke `profile.apply_deduction_effect()`).
-`enable_auto_composition` (bounded by `max_auto_compositions`) auto-proposes
-`provisional` `AND` composed concepts from co-occurring shared-object matches.
+Only `active` and `provisional` concepts are evaluated; `disputed` and
+`retired` concepts are skipped. `enable_auto_composition` (bounded by
+`max_auto_compositions`) proposes `provisional` `AND` composed concepts from
+co-occurring shared-object matches on the decision trace; during projection the
+proposals are trace-only (with a serializable `definition`) and never mutate
+the shared `ObjectBook`.
 
 **`UnknownPolicy`**
 
@@ -1315,7 +1332,10 @@ match when present, and parent lineage contributes provenance/fallback.
 Composition `parameters.role_map` maps each base concept's roles onto the
 global bound-object names (`{base_name: {base_role: bound_role}}`), so base
 concepts created on different local templates can share objects. An unruled
-root evaluates to `False`; an unruled ancestor inside a chain is neutral.
+root evaluates to `False`; an unruled ancestor inside a parent chain is neutral.
+For explicit composition bases, missing, cyclic, or unruled bases evaluate as
+`False`: `AND` requires every base to match (a missing/unruled base fails the
+composition), while `OR` succeeds if any base matches.
 
 > **Live demo:** `demos/visualize_av_deduction.py` (see
 > `docs/18_av_deduction_demo.md`) evaluates `APPROACHES ∧ BLOCKS → STOPS_AT`
@@ -1327,22 +1347,33 @@ root evaluates to `False`; an unruled ancestor inside a chain is neutral.
 > (`enable_thought_deductions=False`), the Thought Engine does not call
 > `evaluate_concept_chain()`. When `enable_thought_deductions=True` and a
 > `book` is supplied, `_run_thought_deduction_cycle()` evaluates executable
-> concepts inside each Thought Copy (`WorldState.deductions`), calling
-> `profile.derive_relations()` before evaluation and
+> concepts in `active`/`provisional` status — including rule-backed concepts
+> and compositions — inside each Thought Copy (`WorldState.deductions`),
+> calling `profile.derive_relations()` before evaluation and
 > `profile.apply_deduction_effect()` synchronously at the end of each pass
 > **only for `status == "active"` (human-promoted)** concepts. `provisional`
 > concepts are recorded for observation and never mutate the Thought Copy.
 
 **`compose_concepts_from_matches(matches, book, max_compositions=8,
-max_slots=6)`** — inspects pairs of distinct non-composed, non-retired
-concepts that matched in the same step and share at least one object ID
-(skipping self-pairs and parent/child lineage pairs), unifies object IDs into
-deterministic global roles (`obj_1`, `obj_2`, …), deduplicates by canonical
-`(sorted_bases, sorted_role_map)`, and adds a **`status="provisional"`**
-composed `Concept` (`operator="AND"`, `proposed_by="auto_composition"`,
-`layer="composed"`) to `book`. Never overwrites existing concepts (`::2`,
-`::3`, … on name collision) and never self-promotes. Returns summary dicts
-for newly proposed compositions.
+max_slots=6, *, add_to_book=True, existing_proposals=None)`** — inspects pairs
+of distinct non-composed, non-retired concepts that matched in the same step
+and share at least one object ID (skipping self-pairs and parent/child lineage
+pairs), unifies object IDs into deterministic global roles (`obj_1`, `obj_2`,
+…), deduplicates by canonical `(sorted_bases, sorted_role_map)`, and creates a
+**`status="provisional"`** composed `Concept` (`operator="AND"`,
+`proposed_by="auto_composition"`, `layer="composed"`). With `add_to_book=True`
+(default) it is added to `book`; with `add_to_book=False` the book is left
+untouched and the proposal is returned only in the summary. `existing_proposals`
+lets non-committing callers deduplicate against earlier proposals. Each summary
+includes `name`, `bases`, `role_map`, `objects`, `status`, and a serializable
+`definition` (`Concept(**definition)` can reconstruct it after review). Never
+overwrites existing concepts (`::2`, `::3`, … on name collision) and never
+self-promotes. Returns summary dicts for newly proposed compositions.
+
+During Thought-Copy projection the engine calls this helper with
+`add_to_book=False` and accumulates proposals on
+`DecisionTrace["deductions"]["auto_composed"]`; the shared `ObjectBook` is
+never mutated by projection.
 
 **`log_unruled_concept(memory, concept, domain, decision_trace_id=None,
 objects_involved=None, reason="concept has no executable rule",
@@ -1414,6 +1445,12 @@ Serialization helpers: `_serialize_object`, `_deserialize_object`,
 `_serialize_goal`, `_deserialize_goal`, `_serialize_constraint`,
 `_deserialize_constraint`, `_jsonl_header`, `_write_jsonl_file`,
 `_append_jsonl_record`, `_load_jsonl_records`.
+
+`save_world()`/`load_world()` include `WorldState.deductions` (deep-copied
+deduction record dicts), so Thought-Copy deduction observations round-trip.
+Deduction records are intentionally excluded from `state_hash()`, which hashes
+only canonical world state; active deduction effects that mutate object state
+or context are still reflected through those fields.
 
 ### JSONL record types
 
@@ -1688,6 +1725,16 @@ def promote(self, concept_name: str, author: str = "system") -> None
 
 Promote a `provisional` concept to `active`, incrementing its version and
 recording a version-history entry with change type `"promoted"`.
+
+### `ObjectBook.demote`
+
+```python
+def demote(self, concept_name: str, author: str = "system") -> None
+```
+
+Return a promoted concept to `provisional` status, incrementing its version
+and recording a version-history entry with change type `"demote"`. Used by the
+AV visualiser instead of assigning `Concept.status` directly.
 
 ### `ObjectBook.retire`
 

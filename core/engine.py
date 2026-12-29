@@ -440,6 +440,7 @@ class EngineConfig:
         enable_thought_deductions: bool = False,
         max_deduction_passes: int = 2,
         max_deduction_layers: int = 3,
+        max_deduction_bindings: int = 256,
         include_provisional_deductions: bool = True,
         enable_auto_composition: bool = False,
         max_auto_compositions: int = 8,
@@ -462,6 +463,7 @@ class EngineConfig:
         self.enable_thought_deductions = bool(enable_thought_deductions)
         self.max_deduction_passes = max(1, int(max_deduction_passes))
         self.max_deduction_layers = max(0, int(max_deduction_layers))
+        self.max_deduction_bindings = max(0, int(max_deduction_bindings))
         self.include_provisional_deductions = bool(
             include_provisional_deductions
         )
@@ -504,6 +506,7 @@ class ThoughtEngine:
         self._induction_keys: set[tuple[str, str, str]] = set()
         self._deduction_records: list[dict[str, Any]] = []
         self._auto_composed_records: list[dict[str, Any]] = []
+        self._deduction_bindings_truncated = 0
         self._current_trace_id: str | None = None
         self._current_episode_id: str | None = None
 
@@ -1015,6 +1018,8 @@ class ThoughtEngine:
             record_projection_error(1, exc)
             return candidate, projected
 
+        projected.step += 1
+        projected.timestamp += projected.time_step
         state_hash = self._hash_state(projected)
         mem_keys = [
             ("state_hash", state_hash),
@@ -1047,8 +1052,6 @@ class ThoughtEngine:
             )
             step1_record["world_state_hash"] = self._hash_state(projected)
         steps.append(step1_record)
-        projected.step += 1
-        projected.timestamp += projected.time_step
 
         # Steps 2..horizon: predict other agents through the domain policy.
         for step in range(2, horizon + 1):
@@ -1346,8 +1349,12 @@ class ThoughtEngine:
     def _concept_role_names(concept: Any) -> list[str]:
         """Return the ordered role names needed to bind a concept."""
         spec = getattr(concept, "recognizer_spec", None)
-        if isinstance(spec, dict) and spec.get("roles"):
-            return [str(r) for r in spec["roles"]]
+        if isinstance(spec, dict):
+            if spec.get("roles"):
+                return [str(r) for r in spec["roles"]]
+            if spec:
+                # Teacher-compiled rule specs are single-object rules.
+                return ["obj_1"]
         composition = getattr(concept, "composition", None)
         if isinstance(composition, dict):
             params = composition.get("parameters") or {}
@@ -1359,10 +1366,11 @@ class ThoughtEngine:
                         roles.update(str(gr) for gr in mapping.values())
                 if roles:
                     return sorted(roles)
-            slots = int(getattr(concept, "object_slots", 0) or 0)
-            if slots > 0:
-                return [f"obj_{i + 1}" for i in range(slots)]
-        return []
+        slots = int(getattr(concept, "object_slots", 0) or 0)
+        if slots > 0:
+            return [f"obj_{i + 1}" for i in range(slots)]
+        # Rule/composition concepts without explicit slots default to one slot.
+        return ["obj_1"]
 
     def _run_thought_deduction_cycle(
         self,
@@ -1397,9 +1405,12 @@ class ThoughtEngine:
             return
 
         import itertools
-        from core.generalize import evaluate_concept_chain
+        from core.generalize import (
+            concept_has_executable_rule,
+            evaluate_concept_chain,
+        )
 
-        max_bindings = 256
+        max_bindings = self.config.max_deduction_bindings
         seen_in_step: set[tuple[str, tuple[tuple[str, str], ...]]] = set()
         applied_in_step: set[tuple[str, tuple[tuple[str, str], ...]]] = set()
         step_deductions: list[dict[str, Any]] = []
@@ -1408,17 +1419,18 @@ class ThoughtEngine:
         candidate_concepts = []
         for concept in concepts_dict.values():
             status = getattr(concept, "status", "provisional")
-            if status == "retired":
+            if status not in ("active", "provisional"):
                 continue
-            if status != "active" and not self.config.include_provisional_deductions:
+            if (
+                status == "provisional"
+                and not self.config.include_provisional_deductions
+            ):
                 continue
-            has_spec = isinstance(getattr(concept, "recognizer_spec", None), dict) and bool(
-                concept.recognizer_spec.get("roles")
-            )
             has_comp = isinstance(getattr(concept, "composition", None), dict) and bool(
                 concept.composition.get("bases")
             )
-            if not (has_spec or has_comp):
+            has_rule = concept_has_executable_rule(concept)
+            if not (has_rule or has_comp):
                 continue
             candidate_concepts.append(concept)
 
@@ -1462,10 +1474,12 @@ class ThoughtEngine:
                     continue
 
                 bindings_checked = 0
+                truncated = False
                 for combo in itertools.permutations(obj_ids, len(roles)):
-                    bindings_checked += 1
-                    if bindings_checked > max_bindings:
+                    if max_bindings and bindings_checked >= max_bindings:
+                        truncated = True
                         break
+                    bindings_checked += 1
                     obj_map = {role: oid for role, oid in zip(roles, combo)}
                     key = (concept.name, tuple(sorted(obj_map.items())))
                     if key in seen_in_step:
@@ -1513,6 +1527,18 @@ class ThoughtEngine:
                         "source": "deduction",
                     }
                     pass_records.append((key, record))
+
+                if truncated:
+                    self._deduction_bindings_truncated += 1
+                    step_record.setdefault("events", []).append(
+                        {
+                            "type": "deduction_binding_truncated",
+                            "concept": concept.name,
+                            "step": step,
+                            "pass": pass_idx,
+                            "max_bindings": max_bindings,
+                        }
+                    )
 
             # 4. Deduction -> World (synchronous end-of-pass): ONLY active
             # (human-promoted) concepts can mutate the Thought Copy so pass
@@ -1570,10 +1596,15 @@ class ThoughtEngine:
                 self.config.max_auto_compositions
                 - len(self._auto_composed_records)
             )
+            # Propose only: the shared ObjectBook is never mutated during
+            # projection. Proposals stay provisional on the trace until a
+            # human reviews/commits them.
             newly_composed = compose_concepts_from_matches(
                 step_deductions,
                 self.book,
                 max_compositions=remaining,
+                add_to_book=False,
+                existing_proposals=self._auto_composed_records,
             )
             for comp_rec in newly_composed:
                 comp_entry = dict(comp_rec)
@@ -2308,6 +2339,7 @@ class ThoughtEngine:
         self._induction_keys = set()
         self._deduction_records = []
         self._auto_composed_records = []
+        self._deduction_bindings_truncated = 0
         decision_timestamp = time.time()
         self._current_goals = list(world.goals)
 
@@ -2882,6 +2914,8 @@ class ThoughtEngine:
                 "enabled": self.config.enable_thought_deductions,
                 "max_passes": self.config.max_deduction_passes,
                 "max_layers": self.config.max_deduction_layers,
+                "max_bindings": self.config.max_deduction_bindings,
+                "bindings_truncated": self._deduction_bindings_truncated,
                 "deductions_count": len(self._deduction_records),
                 "effects_applied": sum(
                     1

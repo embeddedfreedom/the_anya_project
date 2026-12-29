@@ -230,7 +230,7 @@ class DeductionPipeline:
         if active:
             self.book.promote(self.composed.name, author="human")
         else:
-            self.composed.status = "provisional"
+            self.book.demote(self.composed.name, author="human")
 
     def evaluate(self, bound: dict[str, Object]
                  ) -> tuple[bool, list[str]]:
