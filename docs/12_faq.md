@@ -210,7 +210,7 @@ human must review and promote them.
 
 ### Q: Do deduced concepts interact with the Thought Engine and auto-compose?
 
-Yes, when opted in (branch `deduction_world_interaction`):
+Yes, when opted in:
 
 - Set `EngineConfig(enable_thought_deductions=True)` and pass `book=` to
   `ThoughtEngine`. Each projection step runs a bounded bidirectional loop

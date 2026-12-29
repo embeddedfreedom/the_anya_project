@@ -322,7 +322,10 @@ implementations live directly on `master`.
 | `12_faq.md` | Plain-language answers to common questions | Quick answers |
 | `13_performance.md` | Cost model, tuning knobs, scaling recommendations | Performance |
 | `14_diagrams.md` | ASCII architecture diagrams | Visual reference |
-| *`inductive_generalisation`* | *Inductive generalisation demos (branch `inductive_generalisation`)* | *Multi-example concept learning, runtime induction during agent interaction* |
+| `15_ttt_example.md` | Tic-tac-toe domain walkthrough (`domains/tictactoe/`) | Concrete example 4 — runnable |
+| `16_anya_for_mdcs_engineers.md` | ANYA for MDCS engineers: comparisons, deployment, ownership path | Engineering cross-reference |
+| `17_corridor_demo.md` | Corridor pipeline walkthrough (full five-block loop) | Integration example |
+| `18_av_deduction_demo.md` | AV deductive reasoning visualiser walkthrough | Deduction example |
 
 ---
 
@@ -334,19 +337,43 @@ Run the full test suite from the repository root:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 245 tests pass on `deduction_world_interaction` (`219` on `inductive_generalisation`, `197` on `master`).
+All 245 tests pass on `master`.
 
 ---
 
-## Branch notes
+## Feature notes
 
-All domain implementations are on `master`:
+Everything ships on `master`:
 
-- `master` — contains core, docs, reference domains (`chess`, `maze`, `tictactoe`, `av`), `demos/terrain_bucket_demo.py`, and `domains/maze/visualiser/visualize_maze.py`.
-- `av` is a lightweight reference profile with tests under `tests/domains/test_av.py`. It runs through `ThoughtEngine` but is minimal compared to the full showcases (`chess`, `maze`, `tictactoe`).
-- `inductive_generalisation` — adds `core/generalize.py` (multi-example Least General Generalisation with negative refinement, structural alignment, compiled executable predicates), new fields on `Object` (`supertype`, `trajectory`) and `Concept` (`layer_index`, `parent_concept`, `concept_chain`, `layer`), `teach_instance()`/`deduce_from()` in `core/teacher.py`, and runtime inductive generalisation during agent interaction in `core/engine.py` (opt-in via `EngineConfig.enable_inductive_generalisation`, `max_induction_layers`, `induction_budget_ms`). Deduction depth is capped; induced concepts with no executable rule are logged as `unruled_concept` discrepancies and never acted upon. All inductive generalisation demos live under `demos/`, including the AV deductive reasoning visualiser (`demos/visualize_av_deduction.py`, documented in `docs/18_av_deduction_demo.md`). See §28 of `ANYA_FOUNDATION.md`, `02_architecture.md`, and `03_core_reference.md`.
-
-- `deduction_world_interaction` — builds on `inductive_generalisation` and adds bidirectional world ↔ deduction interaction inside Thought Copies (`WorldState.deductions`, `DomainProfile.derive_relations()` and `apply_deduction_effect()`, opt-in via `EngineConfig.enable_thought_deductions`), automatic provisional concept composition (`compose_concepts_from_matches()`, opt-in via `EngineConfig.enable_auto_composition`; during projection proposals are trace-only and never mutate the shared `ObjectBook`), live AV domain hooks (`domains/av/config.py`, `constraints.py`, `objects.py`), and a live-wired `demos/visualize_av_deduction.py` with a versioned `provisional` ↔ `active` promote/demote toggle (`ObjectBook.promote()` / `ObjectBook.demote()`). All 245 unit tests pass.
+- **Reference domains** — `chess`, `maze`, `tictactoe`, and `av` all live under
+  `domains/`, alongside `demos/terrain_bucket_demo.py` and
+  `domains/maze/visualiser/visualize_maze.py`. `av` is a lightweight reference
+  profile with tests under `tests/domains/test_av.py`; it runs through
+  `ThoughtEngine` but is minimal compared to the full showcases (`chess`,
+  `maze`, `tictactoe`).
+- **Inductive generalisation** — `core/generalize.py` provides multi-example
+  Least General Generalisation with negative refinement, structural alignment,
+  and compiled executable predicates. New fields on `Object` (`supertype`,
+  `trajectory`) and `Concept` (`layer_index`, `parent_concept`,
+  `concept_chain`, `layer`) support layered concepts, and
+  `teach_instance()`/`deduce_from()` in `core/teacher.py` drive teaching.
+  Runtime inductive generalisation during agent interaction in `core/engine.py`
+  is opt-in via `EngineConfig.enable_inductive_generalisation`,
+  `max_induction_layers`, and `induction_budget_ms`. Deduction depth is capped;
+  induced concepts with no executable rule are logged as `unruled_concept`
+  discrepancies and never acted upon. See §28 of `ANYA_FOUNDATION.md`.
+- **Thought-Copy deductions & auto-composition** — bidirectional world ↔
+  deduction interaction inside Thought Copies (`WorldState.deductions`,
+  `DomainProfile.derive_relations()` and `apply_deduction_effect()`, opt-in via
+  `EngineConfig.enable_thought_deductions`), plus automatic provisional
+  concept composition (`compose_concepts_from_matches()`, opt-in via
+  `EngineConfig.enable_auto_composition`; during projection proposals are
+  trace-only and never mutate the shared `ObjectBook`). Live AV domain hooks
+  live in `domains/av/config.py`, `constraints.py`, and `objects.py`, and
+  `demos/visualize_av_deduction.py` provides a versioned `provisional` ↔
+  `active` promote/demote toggle (`ObjectBook.promote()` /
+  `ObjectBook.demote()`). All inductive generalisation and deduction demos live
+  under `demos/`.
 
 **Domain maturity note:** None of the domain profiles (chess, maze, AV, tic-tac-toe) are
 hardened production systems. They are reference implementations demonstrating that ANYA's

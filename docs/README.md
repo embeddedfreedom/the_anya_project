@@ -26,13 +26,14 @@ the actual code.
 | `06_maze_example.md` | Maze domain walkthrough (`domains/maze/`) | Concrete example 2 |
 | `07_terrain_example.md` | Terrain bucket demo walkthrough (`demos/terrain_bucket_demo.py`) | Concrete example 3 |
 | `08_glossary.md` | Plain-English definitions of every term | Quick reference |
-| *`inductive_generalisation`* | *Inductive generalisation demos under `demos/` (branch `inductive_generalisation`)* | *Multi-example concept learning, runtime induction* |
 | `09_quick_start.md` | Your first thirty minutes: run, read output, make a change | First run |
 | `10_installation.md` | Install, verify, run tests, virtual environments | Setup |
 | `11_troubleshooting.md` | Symptoms, causes, and fixes for common problems | Debugging |
 | `12_faq.md` | Plain-language answers to common questions | Quick answers |
 | `13_performance.md` | Cost model, tuning knobs, scaling recommendations | Performance |
 | `14_diagrams.md` | ASCII architecture, data flow, and decision-cycle diagrams | Visual reference |
+| `15_ttt_example.md` | Tic-tac-toe domain walkthrough (`domains/tictactoe/`) | Concrete example 4 |
+| `16_anya_for_mdcs_engineers.md` | ANYA for MDCS engineers: comparisons, deployment, ownership path | Engineering cross-reference |
 | `17_corridor_demo.md` | Corridor pipeline walkthrough: world building, loop, scenarios, visualiser, tests | Integration example |
 | `18_av_deduction_demo.md` | AV deductive reasoning visualiser walkthrough: concept chain, live Thought-Copy deductions (`enable_thought_deductions=True`), scene, UI, tick loop. | Integration example |
 
@@ -43,7 +44,7 @@ the actual code.
 - **Maze** (`06_maze_example.md`) documents `domains/maze/`,
   `tests/domains/test_maze.py`, `tests/test_maze.py`, and `visualize_maze.py`.
 - **Terrain** (`07_terrain_example.md`) documents `demos/terrain_bucket_demo.py`.
-- **Inductive generalisation** (branch `inductive_generalisation`) — demos under `demos/` show multi-example concept learning, N-layer concept chaining, concept interaction, runtime induction during agent interaction, and terrain concept induction:
+- **Inductive generalisation** — demos under `demos/` show multi-example concept learning, N-layer concept chaining, concept interaction, runtime induction during agent interaction, and terrain concept induction:
   - `demos/full_inductive_demo.py` — multi-example LGG with negative refinement
   - `demos/inductive_generalization_demo.py` — human-in-the-loop correction and refinement flow
   - `demos/simple_induction_demo.py` — single-instance generalisation
@@ -73,5 +74,5 @@ Run the full test suite from the repository root:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 245 tests pass on `deduction_world_interaction` (`219` on `inductive_generalisation`, `197` on `master`).
+All 245 tests pass on `master`.
 

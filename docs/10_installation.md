@@ -19,9 +19,9 @@ hardened component, and each `domains/<name>/` is a proof-of-concept.
 
 | Requirement | Minimum | Notes |
 |-------------|---------|-------|
-| Python | 3.11 | Checked with `python3 --version` |
+| Python | 3.10 | Checked with `python3 --version` |
 | Operating system | Linux, macOS, Windows | Pure Python; no C extensions |
-| Memory | ~50 MB | Tiny runtime footprint |
+| Memory | ~20 MB core / ~80 MB with a GUI visualizer | Tiny runtime footprint |
 | Disk | ~20 MB | Repository checkout only |
 | Network | None | No downloads or pip installs required |
 
@@ -44,7 +44,7 @@ git checkout master
 git pull
 ```
 
-`master` contains the core, all domains (chess, maze, AV, and tic-tac-toe), the terrain bucket demo (`demos/terrain_bucket_demo.py`), the corridor pipeline demo (`demos/corridor_pipeline_demo.py`), the optional visualizers (`demos/visualize_corridor.py`, `demos/visualize_av_deduction.py`, `domains/maze/visualiser/visualize_maze.py`), and all documentation. For the deductive world-interaction extension described in §28.7, use branch `deduction_world_interaction`.
+`master` contains the core, all domains (chess, maze, AV, and tic-tac-toe), the terrain bucket demo (`demos/terrain_bucket_demo.py`), the corridor pipeline demo (`demos/corridor_pipeline_demo.py`), the optional visualizers (`demos/visualize_corridor.py`, `demos/visualize_av_deduction.py`, `domains/maze/visualiser/visualize_maze.py`), and all documentation. The deductive world-interaction extension described in §28.7 is part of `master` too — enable it with `EngineConfig(enable_thought_deductions=True)`.
 
 ---
 
@@ -54,7 +54,7 @@ git pull
 python3 --version
 ```
 
-You need Python 3.11+. If you get a lower version, install a newer Python
+You need Python 3.10+. If you get a lower version, install a newer Python
 from python.org or your package manager (e.g. `apt install python3` on
 Debian/Ubuntu, `brew install python` on macOS).
 
@@ -92,7 +92,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t 
 ```
 
 Success prints `Ran 245 tests in X.XXXs` followed by `OK`.
-All 245 tests pass on `deduction_world_interaction` (`219` on `inductive_generalisation`, `197` on `master`). If any test fails, see
+All 245 tests pass on `master`. If any test fails, see
 `11_troubleshooting.md`.
 
 ---

@@ -7,8 +7,8 @@
 # ANYA Foundation Specification
 
 **Version:** 2.0 — gap-closure revision  
-**Status:** Core five blocks and reference domains are implemented on `master`; branch `deduction_world_interaction` adds the opt-in deductive interaction extension described in §28.7.\
-**Language:** Python 3.11+ (standard library first; optional NumPy/OpenCV only for classical array and image math in the AV perception layer).  
+**Status:** Core five blocks, reference domains, and the opt-in deductive interaction extension described in §28.7 are all implemented on `master`.\
+**Language:** Python 3.10+ (standard library first; optional NumPy/OpenCV only for classical array and image math in the AV perception layer).  
 **Hard rule:** No neural networks. No LLMs. No learned embeddings. No gradient-based training. Ever.
 
 **Purpose:** A domain-independent thinking framework. Chess, maze, tic-tac-toe, and autonomous vehicles are reference profiles; the same five core blocks support any domain that supplies a reader and a DomainProfile.
@@ -2593,7 +2593,7 @@ The `DecisionTrace` gains an `induction` summary field:
 `budget_exhausted`, `records` (per-induction name, layer, status, chain,
 objects, rule flag, discrepancy ID), and `discrepancy_ids`.
 
-### 28.7 Bidirectional world ↔ deduction interaction & auto-composition (branch `deduction_world_interaction`)
+### 28.7 Bidirectional world ↔ deduction interaction & auto-composition
 
 Deductions live inside each Thought Copy via `WorldState.deductions` (isolated
 by `copy_world()` so nothing leaks into the real world or sibling branches).

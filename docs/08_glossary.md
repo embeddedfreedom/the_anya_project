@@ -355,6 +355,6 @@ actively reasoning about in a decision cycle. Defined in `core/engine.py`
 
 ## Branch terms
 
-**`master`** — The main branch. Contains core, docs, all domains
-(chess, maze, AV, tic-tac-toe), `demos/terrain_bucket_demo.py`,
-and `domains/maze/visualiser/visualize_maze.py`.
+**`master`** — The main (and only) branch. Contains the core, all docs and
+domains (chess, maze, AV, tic-tac-toe), the corridor/terrain/deduction demos,
+the optional visualisers, and the full test suite.

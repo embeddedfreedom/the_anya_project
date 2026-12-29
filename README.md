@@ -6,7 +6,7 @@
 
 # ANYA
 
-Python 3.11+ implementation of the domain-neutral classical-recognition
+Python 3.10+ implementation of the domain-neutral classical-recognition
 framework specified in [ANYA_FOUNDATION.md](ANYA_FOUNDATION.md).
 
 > **Showcase project:** ANYA is a reference showcase for a deterministic,
@@ -60,6 +60,8 @@ Documentation lives under [`docs/`](docs/README.md):
 - [`docs/12_faq.md`](docs/12_faq.md) — frequently asked questions
 - [`docs/13_performance.md`](docs/13_performance.md) — cost model, tuning, scaling
 - [`docs/14_diagrams.md`](docs/14_diagrams.md) — architecture and data-flow diagrams
+- [`docs/15_ttt_example.md`](docs/15_ttt_example.md) — tic-tac-toe domain walkthrough (`domains/tictactoe/`)
+- [`docs/16_anya_for_mdcs_engineers.md`](docs/16_anya_for_mdcs_engineers.md) — ANYA for MDCS engineers
 - [`docs/17_corridor_demo.md`](docs/17_corridor_demo.md) — corridor end-to-end pipeline walkthrough, world building, and scenario extension guide
 - [`docs/18_av_deduction_demo.md`](docs/18_av_deduction_demo.md) — AV corridor deductive reasoning visualiser walkthrough, concept chain evaluation, and scene architecture
 
@@ -167,8 +169,8 @@ Documentation lives under [`docs/`](docs/README.md):
   toggle to promote/demote `STOPS_AT` between `provisional` observation and
   `active` effect via `ObjectBook.promote()` / `ObjectBook.demote()`).
   Requires `pygame` and `PySide6`. **Teaching visualiser, not a reference domain.**
-  On branch `deduction_world_interaction`, `enable_thought_deductions=True`
-  feeds **active (human-promoted)** deductions back into each Thought Copy;
+  With `enable_thought_deductions=True`, deductions (when the concept is
+  **active**, i.e. human-promoted) are fed back into each Thought Copy;
   `provisional` deductions remain read-only observations. The visualiser
   enables thought deductions only and composes `STOPS_AT` manually.
   Auto-composition of co-occurring shared-object matches into `provisional`
@@ -177,7 +179,7 @@ Documentation lives under [`docs/`](docs/README.md):
   trace-only proposals and never mutates the shared `ObjectBook`.
 - **Reference profiles** — AV (`domains/av/`), tic-tac-toe (`domains/tictactoe/`): lightweight stubs with reader, objects, actions, constraints, modes, fail-safe, and `DomainProfile`. AV includes working collision avoidance, speed limit, traffic light, and comfort constraints. Minimal compared to the full showcases (`chess`, `maze`). Tic-tac-toe has a walkthrough in `docs/15_ttt_example.md`.
   **Reference implementations — demonstrate domain-neutrality, not production systems.**
-- **Inductive generalisation** (branch `inductive_generalisation`) —
+- **Inductive generalisation** —
   `core/generalize.py` adds multi-example Least General Generalisation (LGG)
   with negative example refinement, structural alignment across instances, and
   compiled executable predicates for runtime matching. Runtime induction during
@@ -247,4 +249,4 @@ See [`docs/09_quick_start.md`](docs/09_quick_start.md) for running `ThoughtEngin
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests -t .
 ```
 
-All 245 tests pass on `deduction_world_interaction` (`219` on `inductive_generalisation`, `197` on `master`).
+All 245 tests pass on `master`.

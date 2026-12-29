@@ -462,8 +462,7 @@ Step 6 — Generalization: new drawings never seen before
 
 ## Implementation note
 
-- Demo: `demos/terrain_bucket_demo.py` on `master` (pulled from the `terrain`
-  branch).
+- Demo: `demos/terrain_bucket_demo.py` on `master`.
 - The AV domain (`domains/av/`) on `master` is a related physical-profile
   reference that also uses shape/movement/acceleration signatures from
   `core/signature.py`.

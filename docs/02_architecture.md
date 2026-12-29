@@ -2080,7 +2080,7 @@ The `DecisionTrace` gains an `induction` summary field:
 `enabled`, `inductions_done`, `max_layers`, `budget_ms`, `elapsed_ms`,
 `budget_exhausted`, `records`, `discrepancy_ids`.
 
-#### Bidirectional Thought-Copy deductions & auto-composition (`deduction_world_interaction`)
+#### Bidirectional Thought-Copy deductions & auto-composition
 
 Deductions can participate directly inside each Thought Copy via
 `WorldState.deductions` (isolated by `copy_world()`). Two optional

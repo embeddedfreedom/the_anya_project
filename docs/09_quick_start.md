@@ -22,7 +22,7 @@ problem area.
 
 ## What you need
 
-- Python 3.11 or later
+- Python 3.10 or later
 - A terminal
 - About five minutes
 
