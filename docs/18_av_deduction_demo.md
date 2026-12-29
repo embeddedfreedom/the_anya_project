@@ -45,8 +45,9 @@ To run:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_av_deduction.py
 ```
 
-Requires `pygame` and `PySide6`. The core engine, domain profiles, and
-headless demos remain standard-library only.
+Requires `pygame` and `PySide6`. The core engine and domain profiles remain
+standard-library only; the headless deduction demo needs `pygame` to
+rasterise PNG frames but opens no window and does not need `PySide6`.
 
 Assumes you have read `01_introduction.md`, `02_architecture.md`,
 `03_core_reference.md` (especially the `evaluate_concept_chain` and

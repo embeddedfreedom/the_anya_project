@@ -190,7 +190,8 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_av_deduction.py
 ```
 
 AV deduction headless demo (same deduction chain, outputs to terminal
-and saves frames to `demos/frames/` — no GUI libraries needed):
+and saves frames to `demos/frames/`; no window and no PySide6 needed —
+pygame only rasterises the PNG frames):
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_deduction_headless.py

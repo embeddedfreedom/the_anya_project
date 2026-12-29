@@ -38,23 +38,43 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import pygame
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import (
-    QApplication,
-    QCheckBox,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QSlider,
-    QTabWidget,
-    QTextEdit,
-    QTreeWidget,
-    QTreeWidgetItem,
-    QVBoxLayout,
-    QWidget,
-)
+
+try:  # Qt is optional so headless/pygame demos can import shared helpers
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtGui import QImage, QPixmap
+    from PySide6.QtWidgets import (
+        QApplication,
+        QCheckBox,
+        QFrame,
+        QHBoxLayout,
+        QLabel,
+        QPushButton,
+        QSlider,
+        QTabWidget,
+        QTextEdit,
+        QTreeWidget,
+        QTreeWidgetItem,
+        QVBoxLayout,
+        QWidget,
+    )
+    _QT_AVAILABLE = True
+except ImportError:  # pragma: no cover - exercised only without PySide6
+    _QT_AVAILABLE = False
+    Qt = QTimer = QImage = QPixmap = None
+
+    class _MissingQt:  # stand-in base so the module still imports
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise RuntimeError(
+                "PySide6 is required for the interactive Qt visualiser; "
+                "use visualize_deduction_headless.py or "
+                "visualize_deduction_pygame.py instead."
+            )
+
+    QApplication = QCheckBox = QFrame = QHBoxLayout = QLabel = QPushButton = (
+        QSlider
+    ) = QTabWidget = QTextEdit = QTreeWidget = QTreeWidgetItem = (
+        QVBoxLayout
+    ) = QWidget = _MissingQt
 
 from core.book import Concept, ObjectBook
 from core.generalize import evaluate_concept_chain
@@ -1124,6 +1144,11 @@ class DeductiveIntersectionVisualizer(QWidget):
 
 
 def main() -> None:
+    if not _QT_AVAILABLE:
+        raise SystemExit(
+            "visualize_concept_interaction.py requires PySide6; "
+            "try demos/visualize_deduction_pygame.py instead."
+        )
     app = QApplication(sys.argv)
     window = DeductiveIntersectionVisualizer()
     window.show()

@@ -59,7 +59,6 @@ from demos.visualize_concept_interaction import (
     ConceptPipelineResult,
     ConceptSceneRenderer,
     build_attribute_flow_text,
-    _qcol,
 )
 
 # ---------------------------------------------------------------------------

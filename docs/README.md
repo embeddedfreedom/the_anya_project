@@ -62,8 +62,9 @@ the actual code.
   AV corridor deductive reasoning visualiser in
   `demos/visualize_av_deduction.py`, the concept chain evaluation via
   `core/generalize.py`, and the scene/UI architecture.
-  Also available: headless terminal output (`demos/visualize_deduction_headless.py`,
-  no GUI dependencies) and pygame-only visualiser
+  Also available: headless terminal report + PNG frames
+  (`demos/visualize_deduction_headless.py`; pygame rasterises the frames,
+  no window and no PySide6) and pygame-only visualiser
   (`demos/visualize_deduction_pygame.py`, no PySide6 required).
 
 ## Testing

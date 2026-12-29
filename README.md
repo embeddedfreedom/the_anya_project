@@ -112,7 +112,7 @@ Documentation lives under [`docs/`](docs/README.md):
 │   ├── corridor_pipeline_demo.py  # scenario presets; runs to destination (headless)
 │   ├── visualize_corridor.py      # optional PySide6 + pygame corridor visualiser
 │   ├── visualize_av_deduction.py          # optional AV corridor + deductive concept chain visualiser (PySide6+pygame)
-│   ├── visualize_deduction_headless.py    # same deduction chain, terminal output only (no GUI libs)
+│   ├── visualize_deduction_headless.py    # same deduction chain, terminal report + PNG frames (pygame rasteriser, no PySide6)
 │   ├── visualize_deduction_pygame.py      # same deduction chain, pygame-only GUI (no PySide6)
 │   ├── visualize_concept_interaction.py   # optional composition reasoning visualiser
 │   └── terrain_bucket_demo.py             # Unknown Bucket + one-shot teaching demo
@@ -192,8 +192,9 @@ Documentation lives under [`docs/`](docs/README.md):
   `concept_interaction.py` (deductive shared-intersection composition),
   `runtime_induction_demo.py`, `show_deduction.py`,
   `terrain_concept_demo.py`. Deduction visualisers:
-  `demos/visualize_deduction_headless.py` (terminal, no GUI deps),
-  `demos/visualize_deduction_pygame.py` (pygame-only).
+  `demos/visualize_deduction_headless.py` (terminal report + PNG frames;
+  uses pygame to rasterise, no window and no PySide6),
+  `demos/visualize_deduction_pygame.py` (pygame-only GUI).
 
 **Deliberately excluded by design:** neural networks, LLMs, embeddings,
 gradient training, minimax/alpha-beta, transposition tables, iterative
