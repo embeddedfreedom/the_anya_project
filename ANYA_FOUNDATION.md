@@ -8,7 +8,7 @@
 
 **Version:** 2.0 — gap-closure revision  
 **Status:** Core five blocks, reference domains, and the opt-in deductive interaction extension described in §28.7 are all implemented on `master`.\
-**Language:** Python 3.10+ (standard library first; optional NumPy/OpenCV only for classical array and image math in the AV perception layer).  
+**Language:** Python 3.10+ (standard library only; no NumPy, OpenCV, or other third-party runtime dependencies).  
 **Hard rule:** No neural networks. No LLMs. No learned embeddings. No gradient-based training. Ever.
 
 **Purpose:** A domain-independent thinking framework. Chess, maze, tic-tac-toe, and autonomous vehicles are reference profiles; the same five core blocks support any domain that supplies a reader and a DomainProfile.
@@ -2216,7 +2216,7 @@ anya/
 └── main.py
 ```
 
-Dependencies: Python standard library only. Optional NumPy/OpenCV for classical array and image math in the AV reader; no ML models.
+Dependencies: Python standard library only; no NumPy, OpenCV, or ML models.
 
 ---
 
