@@ -197,12 +197,6 @@ pygame only rasterises the PNG frames):
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_deduction_headless.py
 ```
 
-AV deduction pygame visualizer (same deduction chain, pygame-only GUI —
-no PySide6 required):
-
-```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_deduction_pygame.py
-```
 
 Maze visualizer:
 

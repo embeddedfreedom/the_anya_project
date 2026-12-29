@@ -180,7 +180,7 @@ BLOCKS::L1 ✓    ──┘
 ```
 
 The **Attribute Flow** tab (PySide6 visualiser) or the **Attribute Flow**
-section (headless/pygame visualisers) shows this mapping live: each line
+section (headless visualiser) shows this mapping live: each line
 lists the object, its attribute value, the predicate that checks it, and
 a ✓ or ✗ indicating whether that specific predicate passed.
 

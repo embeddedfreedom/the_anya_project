@@ -113,7 +113,6 @@ Documentation lives under [`docs/`](docs/README.md):
 │   ├── visualize_corridor.py      # optional PySide6 + pygame corridor visualiser
 │   ├── visualize_av_deduction.py          # optional AV corridor + deductive concept chain visualiser (PySide6+pygame)
 │   ├── visualize_deduction_headless.py    # same deduction chain, terminal report + PNG frames (pygame rasteriser, no PySide6)
-│   ├── visualize_deduction_pygame.py      # same deduction chain, pygame-only GUI (no PySide6)
 │   ├── visualize_concept_interaction.py   # optional composition reasoning visualiser
 │   └── terrain_bucket_demo.py             # Unknown Bucket + one-shot teaching demo
 ├── docs/                 # documentation (see list above)
@@ -193,8 +192,7 @@ Documentation lives under [`docs/`](docs/README.md):
   `runtime_induction_demo.py`, `show_deduction.py`,
   `terrain_concept_demo.py`. Deduction visualisers:
   `demos/visualize_deduction_headless.py` (terminal report + PNG frames;
-  uses pygame to rasterise, no window and no PySide6),
-  `demos/visualize_deduction_pygame.py` (pygame-only GUI).
+  uses pygame to rasterise, no window and no PySide6).
 
 **Deliberately excluded by design:** neural networks, LLMs, embeddings,
 gradient training, minimax/alpha-beta, transposition tables, iterative

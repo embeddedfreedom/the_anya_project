@@ -64,8 +64,7 @@ the actual code.
   `core/generalize.py`, and the scene/UI architecture.
   Also available: headless terminal report + PNG frames
   (`demos/visualize_deduction_headless.py`; pygame rasterises the frames,
-  no window and no PySide6) and pygame-only visualiser
-  (`demos/visualize_deduction_pygame.py`, no PySide6 required).
+  no window and no PySide6).
 
 ## Testing
 

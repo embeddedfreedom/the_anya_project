@@ -39,7 +39,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import pygame
 
-try:  # Qt is optional so headless/pygame demos can import shared helpers
+try:  # Qt is optional so the headless demo can import shared helpers
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtGui import QImage, QPixmap
     from PySide6.QtWidgets import (
@@ -66,8 +66,7 @@ except ImportError:  # pragma: no cover - exercised only without PySide6
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             raise RuntimeError(
                 "PySide6 is required for the interactive Qt visualiser; "
-                "use visualize_deduction_headless.py or "
-                "visualize_deduction_pygame.py instead."
+                "use visualize_deduction_headless.py instead."
             )
 
     QApplication = QCheckBox = QFrame = QHBoxLayout = QLabel = QPushButton = (
@@ -1147,7 +1146,7 @@ def main() -> None:
     if not _QT_AVAILABLE:
         raise SystemExit(
             "visualize_concept_interaction.py requires PySide6; "
-            "try demos/visualize_deduction_pygame.py instead."
+            "try demos/visualize_deduction_headless.py instead."
         )
     app = QApplication(sys.argv)
     window = DeductiveIntersectionVisualizer()
