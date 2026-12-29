@@ -189,6 +189,20 @@ candidates panel, and per-tick deduction overlay):
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_av_deduction.py
 ```
 
+AV deduction headless demo (same deduction chain, outputs to terminal
+and saves frames to `demos/frames/` — no GUI libraries needed):
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_deduction_headless.py
+```
+
+AV deduction pygame visualizer (same deduction chain, pygame-only GUI —
+no PySide6 required):
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 demos/visualize_deduction_pygame.py
+```
+
 Maze visualizer:
 
 ```bash
