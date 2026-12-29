@@ -38,6 +38,7 @@ from demos.visualize_concept_interaction import (
     SCENE_H,
     ConceptPipelineResult,
     ConceptSceneRenderer,
+    build_attribute_flow_text,
 )
 
 OUT_DIR = REPO_ROOT / "demos" / "frames"
@@ -217,12 +218,18 @@ def main() -> None:
         print(f"  {line}")
     print()
 
-    # Predicate trace
-    print("── PREDICATE TRACE ──")
-    trace_lines = _predicate_trace_text(data, show_negative=False)
-    for line in trace_lines:
-        print(f"  {line}")
+    # Attribute flow: attributes → predicates → concepts
+    print("── ATTRIBUTE FLOW ──")
+    print("  How object attributes join into predicates and compose into concepts")
     print()
+    bound = data.pos_bound
+    for cname in ["APPROACHES::L1", "BLOCKS::L1", "STOPS_AT"]:
+        flow_lines = build_attribute_flow_text(
+            cname, data.book, bound, composed_concept=data.composed,
+        )
+        for line in flow_lines:
+            print(f"  {line}")
+        print()
 
     # All concepts in book
     print("── ALL CONCEPTS IN OBJECT BOOK ──")

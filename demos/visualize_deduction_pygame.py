@@ -58,6 +58,7 @@ from demos.visualize_concept_interaction import (
     COL_WARN,
     ConceptPipelineResult,
     ConceptSceneRenderer,
+    build_attribute_flow_text,
     _qcol,
 )
 
@@ -313,22 +314,31 @@ def main() -> None:
 
         y += 8
 
-        # ── Predicate trace ──
-        # Draw predicate trace below a separator
+        # ── Attribute flow: attributes → predicates → concepts ──
         sep_y = WIN_H - 210
         pygame.draw.line(screen, COL_BORDER, (x, sep_y), (HUD_X + HUD_W - 10, sep_y), 1)
-        t = font_small.render("Predicate Trace (scroll ↓)", True, COL_DEDUCED)
+        t = font_small.render("Attribute Flow (↓)", True, COL_DEDUCED)
         screen.blit(t, (x, sep_y + 6))
 
-        pred_lines = _build_predicate_lines(data, show_negative)
+        bound = data.neg_bound if show_negative else data.pos_bound
+        flow_lines: list[str] = []
+        for cname in ["APPROACHES::L1", "BLOCKS::L1", "STOPS_AT"]:
+            flow_lines.extend(build_attribute_flow_text(
+                cname, data.book, bound, composed_concept=data.composed,
+            ))
+            flow_lines.append("")
         py = sep_y + 26
-        for line in pred_lines[-14:]:  # show last 14 lines
+        for line in flow_lines[-18:]:  # show last 18 lines
             col = COL_HUD_TEXT
             if line.startswith("▸"):
                 col = COL_DEDUCED
-            elif line.startswith("  ✓"):
+            elif "✓ MATCHED" in line:
                 col = COL_GOOD
-            elif line.startswith("  ✗"):
+            elif "NOT MATCHED" in line:
+                col = COL_BAD
+            elif "✓" in line:
+                col = COL_GOOD
+            elif "✗" in line:
                 col = COL_BAD
             t = font_tiny.render(f"  {line}", True, col)
             screen.blit(t, (x, py))

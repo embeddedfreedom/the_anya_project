@@ -489,6 +489,188 @@ class ConceptSceneRenderer:
 
 
 # ---------------------------------------------------------------------------
+# Attribute-flow helpers (shared by pygame and headless visualisers)
+# ---------------------------------------------------------------------------
+
+def _resolve_attr(obj: Any, attr_path: str) -> Any:
+    """Resolve a dotted attribute path on an Object (e.g. 'material.rigid')."""
+    if obj is None or not attr_path:
+        return None
+    parts = attr_path.split(".")
+    current = obj
+    for part in parts:
+        if isinstance(current, dict):
+            current = current.get(part)
+        elif hasattr(current, part):
+            current = getattr(current, part)
+        else:
+            return None
+    return current
+
+
+def build_attribute_flow_text(
+    concept_name: str,
+    book: Any,
+    bound_objects: dict[str, Object],
+    composed_concept: Any | None = None,
+) -> list[str]:
+    """Build text showing attribute→predicate flow for one concept.
+
+    Groups predicates by the object role they reference so the reader can
+    see how each object attribute maps to a predicate check and whether
+    that predicate passed or failed.
+    """
+    from core.generalize import evaluate_concept_chain, match_concept_against_objects
+
+    concept = book.concepts.get(concept_name)
+    if concept is None:
+        return [f"  [concept {concept_name} not found]"]
+
+    lines: list[str] = []
+    layer_tag = getattr(concept, "layer", "?")
+    status_tag = getattr(concept, "status", "?")
+
+    spec = concept.recognizer_spec
+
+    # ── Composed concept (STOPS_AT) — show composition bases ──
+    if concept.composition and not spec:
+        lines.append(f"▸ {concept_name}  [{layer_tag}]  {status_tag}")
+        op = concept.composition.get("operator", "AND")
+        bases = concept.composition.get("bases", [])
+        lines.append(f"  Composition: {op}")
+        try:
+            matched, chain_trace = evaluate_concept_chain(
+                concept, bound_objects, book, max_layers=3,
+            )
+        except Exception:
+            matched = False
+            chain_trace = []
+        for base_name in bases:
+            base = book.concepts.get(base_name)
+            base_ok = base_name in chain_trace if chain_trace else False
+            icon = "✓" if base_ok else "✗"
+            base_layer = getattr(base, "layer", "?") if base else "?"
+            lines.append(f"  ├─ {icon} {base_name}  [{base_layer}]")
+        total = len(bases)
+        passed = sum(1 for b in bases if b in (chain_trace or []))
+        lines.append(f"  └─ Result: {'✓ MATCHED' if matched else '✗ NOT MATCHED'}  ({passed}/{total} bases satisfied)")
+        return lines
+
+    # ── No recognizer_spec — nothing to trace ──
+    if not spec or not isinstance(spec, dict) or "roles" not in spec:
+        return [f"  {concept_name}  [{layer_tag}]  (no executable predicates)"]
+
+    # ── Apply role_map for base concepts inside a composition ──
+    raw_bound = bound_objects
+    bound: dict[str, Object] = raw_bound
+    if composed_concept and getattr(composed_concept, "composition", None):
+        rm = composed_concept.composition.get("parameters", {}).get("role_map", {})
+        bound = {}
+        for base_name, mapping in rm.items():
+            if base_name == concept_name:
+                for base_role, global_role in mapping.items():
+                    if global_role in raw_bound:
+                        bound[str(base_role)] = raw_bound[global_role]
+        if not bound:
+            bound = raw_bound
+
+    # ── Evaluate overall concept ──
+    try:
+        matched = match_concept_against_objects(spec, bound, book=book)
+    except Exception:
+        matched = False
+
+    # ── Group predicates by role ──
+    role_predicates: dict[str, list[tuple[str, Any, Any, str, bool]]] = {}
+    for pred in spec.get("when", []):
+        op = pred.get("op", "?")
+        args = pred.get("args", [])
+
+        if op == "has_property" and len(args) >= 2:
+            first_arg = str(args[0])
+            expected = args[1]
+            if "." in first_arg:
+                role, attr_path = first_arg.split(".", 1)
+            else:
+                role = first_arg
+                attr_path = ""
+
+            try:
+                ok = match_concept_against_objects(
+                    {"op": "rule", "roles": spec.get("roles", []),
+                     "when": [pred], "must_not": [],
+                     "properties": {}, "actions": [], "threshold": 0.3},
+                    bound, book=book,
+                ) if spec.get("roles") else True
+            except Exception:
+                ok = False
+
+            actual = _resolve_attr(bound.get(role), attr_path)
+            role_predicates.setdefault(role, []).append(
+                (attr_path, actual, expected,
+                 f"has_property({first_arg}, {expected})", ok)
+            )
+
+        elif op == "relation" and len(args) >= 3:
+            role = str(args[0])
+            rel_name = str(args[1])
+            target = str(args[2])
+
+            try:
+                ok = match_concept_against_objects(
+                    {"op": "rule", "roles": spec.get("roles", []),
+                     "when": [pred], "must_not": [],
+                     "properties": {}, "actions": [], "threshold": 0.3},
+                    bound, book=book,
+                ) if spec.get("roles") else True
+            except Exception:
+                ok = False
+
+            obj = bound.get(role)
+            actual_rels: list[str] = []
+            if obj and obj.relations:
+                actual_rels = list(obj.relations.get(rel_name, []))
+            role_predicates.setdefault(role, []).append(
+                (f"relations.{rel_name}", actual_rels, [target],
+                 f"relation({role}, {rel_name}, {target})", ok)
+            )
+
+    total = sum(len(items) for items in role_predicates.values())
+    passed = sum(1 for items in role_predicates.values()
+                 for _, _, _, _, ok in items if ok)
+
+    lines.append(
+        f"▸ {concept_name}  [{layer_tag}]  {status_tag}  "
+        f"→  {'✓ MATCHED' if matched else '✗ NOT MATCHED'}  ({passed}/{total})"
+    )
+
+    for role in sorted(role_predicates.keys()):
+        obj = bound.get(role)
+        class_name = obj.class_name if obj else "?"
+        lines.append(f"  ├─ {role} ({class_name})")
+        for attr_path, actual, expected, pred_text, ok in role_predicates[role]:
+            icon = "✓" if ok else "✗"
+            # Format actual value for display
+            if attr_path.startswith("relations."):
+                actual_str = str(actual) if actual else "[]"
+            elif attr_path == "affordances":
+                actual_str = f"contains {expected}"
+            elif attr_path == "supertype":
+                actual_str = repr(actual) if actual else "?"
+            else:
+                actual_str = repr(actual) if actual is not None else "?"
+            lines.append(f"  │   {icon} {attr_path} = {actual_str}")
+            lines.append(f"  │   └─ {pred_text}")
+        lines.append("  │")
+
+    lines.append(
+        f"  └─ Result: {'✓ MATCHED' if matched else '✗ NOT MATCHED'}  "
+        f"({passed}/{total} predicates)"
+    )
+    return lines
+
+
+# ---------------------------------------------------------------------------
 # PySide6 window
 # ---------------------------------------------------------------------------
 
@@ -703,6 +885,20 @@ class DeductiveIntersectionVisualizer(QWidget):
         trace_layout.addWidget(self.txt_predicate_trace)
         self.tabs.addTab(trace_tab, "Predicate Trace")
 
+        # Tab 4: Attribute Flow (attribute → predicate → concept)
+        flow_tab = QWidget()
+        flow_layout = QVBoxLayout(flow_tab)
+        flow_layout.setContentsMargins(4, 4, 4, 4)
+        self.txt_attribute_flow = QTextEdit()
+        self.txt_attribute_flow.setReadOnly(True)
+        self.txt_attribute_flow.setMinimumHeight(240)
+        self.txt_attribute_flow.setStyleSheet(
+            "background-color: #0e161b; color: #e0e3f5; "
+            "border: none; font-family: monospace; font-size: 12px;"
+        )
+        flow_layout.addWidget(self.txt_attribute_flow)
+        self.tabs.addTab(flow_tab, "Attribute Flow")
+
         panel_layout.addWidget(self.tabs, stretch=1)
         main.addWidget(panel, stretch=2)
 
@@ -873,6 +1069,17 @@ class DeductiveIntersectionVisualizer(QWidget):
 
         # Update predicate trace
         self.txt_predicate_trace.setPlainText(self._build_predicate_trace())
+
+        # Update attribute flow
+        d = self.data
+        bound = d.neg_bound if self.show_negative else d.pos_bound
+        flow_lines: list[str] = []
+        for cname in ["APPROACHES::L1", "BLOCKS::L1", "STOPS_AT"]:
+            flow_lines.extend(build_attribute_flow_text(
+                cname, d.book, bound, composed_concept=d.composed,
+            ))
+            flow_lines.append("")
+        self.txt_attribute_flow.setPlainText("\n".join(flow_lines))
 
     def _toggle_case(self) -> None:
         self.show_negative = not self.show_negative

@@ -130,6 +130,59 @@ In `DeductionPipeline.__init__()`:
    `role_map` that binds the shared object (`obj_2` = intersection) across
    both base concepts.
 
+### How attributes flow into predicates
+
+Every concept's `recognizer_spec` contains a `when` list — predicates compiled
+from the object attributes of the taught instance. Each predicate checks one
+specific property of a bound object. This is the chain:
+
+**APPROACHES::L1** checks these predicates against the bound objects:
+
+```
+obj_1 (car)                          obj_2 (intersection)
+┌──────────────────────────────┐     ┌─────────────────────┐
+│ supertype = "rigid_body"     │────→│ has_property(supertype, rigid_body)     │
+│ material.rigid = True        │────→│ has_property(material.rigid, True)      │
+│ material.deformable = False  │────→│ has_property(material.deformable, False)│
+│ affordances = [can_move]     │────→│ has_property(affordances, can_move)     │
+│ affordances = [can_collide]  │────→│ has_property(affordances, can_collide)  │
+│ relations.approaches→obj_2   │────→│ relation(approaches, obj_2)             │
+└──────────────────────────────┘     └─────────────────────────────────────────┘
+                                     supertype = "rigid_body"     │
+                                     affordances = [can_block]    │
+                                     └────────────────────────────┘
+```
+
+**BLOCKS::L1** checks:
+
+```
+obj_1 (pedestrian)                     obj_2 (intersection)
+┌──────────────────────────────┐     ┌─────────────────────┐
+│ supertype = "rigid_body"     │────→│ has_property(supertype, rigid_body)    │
+│ material.rigid = True        │────→│ has_property(material.rigid, True)     │
+│ material.deformable = False  │────→│ has_property(material.deformable, False)│
+│ affordances = [can_block]    │────→│ has_property(affordances, can_block)   │
+│ affordances = [can_move]     │────→│ has_property(affordances, can_move)    │
+│ relations.blocks→obj_2       │────→│ relation(blocks, obj_2)                │
+└──────────────────────────────┘     └────────────────────────────────────────┘
+                                     supertype = "rigid_body"    │
+                                     affordances = [can_block]   │
+                                     └───────────────────────────┘
+```
+
+**STOPS_AT** then composes these via AND:
+
+```
+APPROACHES::L1 ✓  ──┐
+                     ├── AND ──→  STOPS_AT ✓
+BLOCKS::L1 ✓    ──┘
+```
+
+The **Attribute Flow** tab (PySide6 visualiser) or the **Attribute Flow**
+section (headless/pygame visualisers) shows this mapping live: each line
+lists the object, its attribute value, the predicate that checks it, and
+a ✓ or ✗ indicating whether that specific predicate passed.
+
 ### Concept status, promotion, and effects
 
 The human layers (`APPROACHES` and `BLOCKS`) are created as `active`, while
